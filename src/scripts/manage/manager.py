@@ -274,7 +274,7 @@ class WikiSourceManager:
         dry_run: bool = False,
     ) -> dict:
         """Add one Zotero item as a wiki source page."""
-        item = self.zotero(f"/items/{urllib.parse.quote(item_key)}")
+        item = self.zotero_item(item_key)
         data = item.get("data", item)
         if not data or data.get("itemType") in {"attachment", "note"}:
             return {"success": False, "error": f"not a top-level Zotero item: {item_key}"}

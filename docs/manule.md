@@ -320,7 +320,7 @@ python src/scripts/main.py manage publish --source-file sources/example.md --ris
 python src/scripts/main.py manage tag --from-report reports/researcher-zotero-audit.md --dry-run
 ```
 
-`publish` 仅接受具备 DOI、ISBN、arXiv、PMID 等强标识符的 source，或用户提供的正式 RIS/BibTeX；标题或作者年份近似匹配不会触发创建。`refresh` 只更新允许的 Zotero 元数据字段，保留 source 的人工正文。
+`publish` 仅接受具备 DOI、ISBN、arXiv、PMID 等强标识符的 source，或用户提供的正式 RIS/BibTeX；source 与交换文件的强标识符、标题或年份冲突时会拒绝创建。标题或作者年份近似匹配不会触发创建。`refresh` 只更新允许的 Zotero 元数据字段，保留 source 的人工正文。`backfill`、`bind`、`refresh` 与 `publish` 在实际写入 source 前均创建并验证 wiki ZIP 备份。
 
 ## 返回格式
 

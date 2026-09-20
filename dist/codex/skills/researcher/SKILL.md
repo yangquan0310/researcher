@@ -145,7 +145,7 @@ python skills/scripts/main.py manage tag --dry-run
 
 `manage push` 会先预览 HTML；页面含表格、引用块、任务、图片或 wikilink 时，必须额外指定 `--allow-lossy` 才能允许有损转换写入 Zotero。
 
-`audit` 只读核对 Zotero、`sources/` 与 `syntheses/` 的三方绑定；Zotero 不可访问时返回 `blocked`，不得视为一致。所有 `manage` 命令均返回标准 JSON 信封；`success` 只表示命令执行状态，`consistent` 表示一致性。仅 `--strict` 会因一致性问题返回非零退出码。`backfill`、`bind`、`refresh`、`publish` 和 `tag` 默认不写入，必须先 `--dry-run` 预览，再用 `--yes` 确认。
+`audit` 只读核对 Zotero、`sources/` 与 `syntheses/` 的三方绑定；synthesis 引文会记录 DOI、arXiv、PMID、ISBN 与 source wikilink 的原文和行号。Zotero 不可访问时返回 `blocked`，不得视为一致。所有 `manage` 命令均返回标准 JSON 信封；`success` 只表示命令执行状态，`consistent` 表示一致性。仅 `--strict` 会因一致性问题返回非零退出码。`backfill`、`bind`、`refresh`、`publish` 和 `tag` 默认不写入，必须先 `--dry-run` 预览，再用 `--yes` 确认；`backfill`、`bind`、`refresh` 和 `publish` 的实际 source 写入会先验证 wiki ZIP 备份。
 
 ### Obsidian 笔记操作
 
