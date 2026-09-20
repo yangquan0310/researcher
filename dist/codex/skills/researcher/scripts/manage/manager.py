@@ -1,0 +1,1290 @@
+"""manager.py - Codex wiki workbench.
+
+This module is the single script entry point for managing the Codex wiki from
+the researcher skill. It keeps operations evidence-oriented and mostly
+read-only: scan, validate, lint, search, and write objective reports.
+"""
+
+from __future__ import annotations
+
+import re
+import json
+import urllib.parse
+import urllib.request
+import urllib.error
+from html import escape
+from html.parser import HTMLParser
+from datetime import datetime
+from pathlib import Path
+
+from scripts.utils import config, frontmatter, WIKI_ROOT
+
+
+class WikiSourceManager:
+    """Codex wiki workbench: source list, validation, lint, cross-search."""
+
+    def __init__(self, cfg: dict | None = None):
+        self.cfg = cfg or config()
+        wiki_root = self.cfg.get("wiki_root") or self.cfg.get("wiki", {}).get("root")
+        self.wiki_root = Path(wiki_root).expanduser() if wiki_root and not str(wiki_root).startswith("${") else WIKI_ROOT
+        self.sources_dir = self.wiki_root / "sources"
+        self.syntheses_dir = self.wiki_root / "syntheses"
+        self.concepts_dir = self.wiki_root / "concepts"
+        self.entities_dir = self.wiki_root / "entities"
+        self.reports_dir = self.wiki_root / "reports"
+        self.raw_papers_dir = self.wiki_root / "raw" / "papers"
+        self.zotero_api_url = self.cfg.get("zotero", {}).get(
+            "local_api_url",
+            "http://127.0.0.1:23119/api/users/0",
+        ).rstrip("/")
+        zotero_cfg = self.cfg.get("zotero", {})
+        self.zotero_web_api_url = zotero_cfg.get("web_api_url", "https://api.zotero.org").rstrip("/")
+        self.zotero_library_type = zotero_cfg.get("library_type", "users").strip("/")
+        self.zotero_library_id = str(zotero_cfg.get("library_id") or zotero_cfg.get("library_id_env") or "").strip()
+        self.zotero_api_key = str(zotero_cfg.get("api_key") or zotero_cfg.get("api_key_env") or "").strip()
+        self.zotero_pull_excluded_parent_titles = {
+            str(title).strip()
+            for title in zotero_cfg.get("pull_excluded_parent_titles", ["Addon Item"])
+            if str(title).strip()
+        }
+        self.required_dirs = ["concepts", "entities", "raw", "reports", "sources", "syntheses"]
+        self.required_files = ["AGENTS.md"]
+        self.forbidden_root_items = list(self.cfg.get("validation", {}).get("forbidden_root_items", []))
+
+    def _scan(self) -> list[dict]:
+        """扫描 wiki sources/ 返回所有 source 摘要"""
+        result = []
+        if not self.sources_dir.exists():
+            return result
+        for f in sorted(self.sources_dir.glob("*.md")):
+            if f.name.startswith("_") or f.name == "index.md":
+                continue
+            content = f.read_text(encoding="utf-8")
+            meta, _ = frontmatter(content)
+            if not meta.get("id"):
+                continue
+            zotero_item_key = clean(meta.get("zotero_item_key"))
+            zotero_doi = clean(meta.get("zotero_doi"))
+            result.append({
+                "id": meta.get("id"),
+                "file": f.name,
+                "title": meta.get("title", ""),
+                "zotero_item_key": zotero_item_key,
+                "zotero_doi": zotero_doi,
+                "pageType": meta.get("pageType", "source"),
+            })
+        return result
+
+    def pages(self) -> list[Path]:
+        pages: list[Path] = []
+        for dirname in ["sources", "syntheses", "concepts", "entities", "reports"]:
+            root = self.wiki_root / dirname
+            if root.exists():
+                pages.extend(sorted(root.rglob("*.md")))
+        return pages
+
+    def rel(self, path: Path) -> str:
+        return path.relative_to(self.wiki_root).as_posix()
+
+    def title(self, path: Path) -> str:
+        try:
+            lines = path.read_text(encoding="utf-8-sig", errors="ignore").splitlines()[:80]
+        except Exception:
+            return path.stem
+        for line in lines:
+            m = re.match(r'\s*title:\s*"?(.+?)"?\s*$', line)
+            if m:
+                return m.group(1).strip('"')
+        for line in lines:
+            m = re.match(r"#\s+(.+?)\s*$", line)
+            if m:
+                return m.group(1)
+        return path.stem
+
+    def type(self, path: Path) -> str:
+        rel = self.rel(path)
+        try:
+            lines = path.read_text(encoding="utf-8-sig", errors="ignore").splitlines()[:50]
+        except Exception:
+            return rel.split("/")[0].rstrip("s")
+        for line in lines:
+            m = re.match(r"\s*pageType:\s*(.+?)\s*$", line)
+            if m:
+                return m.group(1).strip()
+        return rel.split("/")[0].rstrip("s")
+
+    def project(self, rel: str, line_text: str) -> str:
+        m = re.match(r"reports/([^/]+?)-all-papers-\d{4}-\d{2}-\d{2}\.md$", rel)
+        if m:
+            return m.group(1)
+        m = re.match(r"reports/([^/]+?)-topics-\d{4}-\d{2}-\d{2}/", rel)
+        if m:
+            return m.group(1)
+        m = re.search(r"\(([^()]+?)\s+project(?:,\s*[^)]*)?\)", line_text)
+        if m:
+            return m.group(1)
+        return "wiki-general"
+
+    def list(self) -> list[dict]:
+        """列出所有 wiki source"""
+        return self._scan()
+
+    def get(self, source_id: str) -> dict:
+        """单篇详情（含完整 frontmatter）"""
+        sources = self._scan()
+        match = next((s for s in sources if s["id"] == source_id), None)
+        if not match:
+            return {"success": False, "error": f"未找到 source: {source_id}"}
+        fpath = self.sources_dir / match["file"]
+        content = fpath.read_text(encoding="utf-8")
+        meta, body = frontmatter(content)
+        return {
+            "success": True,
+            "source": {
+                **match,
+                "frontmatter": meta,
+                "body_preview": body[:500],
+                "file_path": str(fpath),
+            },
+        }
+
+    def filter(self, conditions: dict) -> list[dict]:
+        """按条件筛选
+
+        conditions 支持的 key:
+        - has_zotero_key: bool
+        - has_doi: bool
+        - pageType: str
+        """
+        sources = self._scan()
+        result = []
+        for s in sources:
+            ok = True
+            if "has_zotero_key" in conditions:
+                if bool(conditions["has_zotero_key"]) != bool(s.get("zotero_item_key")):
+                    ok = False
+            if "has_doi" in conditions:
+                if bool(conditions["has_doi"]) != bool(s.get("zotero_doi")):
+                    ok = False
+            if "pageType" in conditions:
+                if s.get("pageType") != conditions["pageType"]:
+                    ok = False
+            if ok:
+                result.append(s)
+        return result
+
+    def merge(self, source_ids: list[str]) -> list[dict]:
+        """按 zotero_item_key 去重合并"""
+        sources = self._scan()
+        by_id = {s["id"]: s for s in sources}
+        by_zk: dict[str, dict] = {}
+        result = []
+        for sid in source_ids:
+            s = by_id.get(sid)
+            if not s:
+                continue
+            zk = s.get("zotero_item_key")
+            if zk and zk in by_zk:
+                continue
+            if zk:
+                by_zk[zk] = s
+            result.append(s)
+        return result
+
+    def stats(self) -> dict:
+        """统计 wiki 现状"""
+        sources = self._scan()
+        with_zk = sum(1 for s in sources if s.get("zotero_item_key"))
+        with_doi = sum(1 for s in sources if s.get("zotero_doi"))
+        page_types: dict[str, int] = {}
+        for s in sources:
+            pt = s.get("pageType", "unknown")
+            page_types[pt] = page_types.get(pt, 0) + 1
+        return {
+            "wiki_root": str(self.wiki_root),
+            "total_sources": len(sources),
+            "sources_with_zotero_key": with_zk,
+            "sources_with_doi": with_doi,
+            "sources_by_pageType": page_types,
+            "total_syntheses": len(list(self.syntheses_dir.glob("*.md"))) if self.syntheses_dir.exists() else 0,
+            "total_concepts": len(list(self.concepts_dir.glob("*.md"))) if self.concepts_dir.exists() else 0,
+            "total_entities": len(list(self.entities_dir.glob("*.md"))) if self.entities_dir.exists() else 0,
+            "total_reports": len(list(self.reports_dir.glob("*.md"))) if self.reports_dir.exists() else 0,
+            "raw_papers": len(list(self.raw_papers_dir.glob("*.pdf"))) if self.raw_papers_dir.exists() else 0,
+            "computed_at": datetime.now().isoformat(timespec="seconds"),
+        }
+
+    def index(self) -> dict:
+        """保留历史 API，但当前 wiki 规则禁止生成 index.md。"""
+        return {
+            "success": False,
+            "error": "index.md generation is disabled; use Obsidian graph, Bases, or obsidian-cli instead",
+        }
+
+    def catalog(self, dirname: str, pages: list[Path]) -> list[str]:
+        title = dirname.capitalize()
+        lines = [
+            "---",
+            "pageType: index",
+            f"id: index.{dirname}",
+            f"title: {title}",
+            f"updatedAt: \"{datetime.now().isoformat(timespec='seconds')}\"",
+            "---",
+            "",
+            f"# {title}",
+            "",
+            f"> researcher 自动生成。页面数：{len(pages)}",
+            "",
+        ]
+        grouped: dict[str, list[Path]] = {}
+        for page in pages:
+            grouped.setdefault(self.type(page), []).append(page)
+        for page_type in sorted(grouped):
+            lines.append(f"## {page_type}")
+            lines.append("")
+            for page in sorted(grouped[page_type], key=lambda p: (self.title(p).lower(), self.rel(p).lower())):
+                rel = self.rel(page).removesuffix(".md")
+                lines.append(f"- [[{rel}|{self.title(page)}]]")
+            lines.append("")
+        return lines
+
+    def files(self, root: Path) -> list[Path]:
+        if not root.exists():
+            return []
+        return [
+            p for p in sorted(root.glob("*.md"))
+            if p.name != "index.md" and not p.name.startswith("_")
+        ]
+
+    def search(self, keyword: str) -> list[dict]:
+        """按 title 模糊搜索"""
+        sources = self._scan()
+        kw = keyword.lower()
+        return [s for s in sources if kw in s.get("title", "").lower()]
+
+    def add(
+        self,
+        item_key: str,
+        slug: str | None = None,
+        title: str | None = None,
+        note_title: str | None = None,
+        fulltext: bool = True,
+        overwrite: bool = False,
+        dry_run: bool = False,
+    ) -> dict:
+        """Add one Zotero item as a wiki source page."""
+        item = self.zotero(f"/items/{urllib.parse.quote(item_key)}")
+        data = item.get("data", item)
+        if not data or data.get("itemType") in {"attachment", "note"}:
+            return {"success": False, "error": f"not a top-level Zotero item: {item_key}"}
+
+        zotero_key = item.get("key") or data.get("key") or item_key
+        existing = next((s for s in self._scan() if s.get("zotero_item_key") == zotero_key), None)
+        if existing and not overwrite:
+            return {
+                "success": False,
+                "error": "zotero item already has a source",
+                "file": f"sources/{existing['file']}",
+                "source_id": existing["id"],
+                "zotero_item_key": zotero_key,
+            }
+        paper_title = title or data.get("title") or note_title or zotero_key
+        year = self.year(data.get("date"))
+        creators = self.names(data.get("creators", []))
+        first_creator = self.family(creators[0]) if creators else "source"
+        page_slug = slug or self.slug(f"{first_creator}-{year or 'n-d'}-{paper_title}")
+        source_id = f"source.{page_slug}"
+        path = self.sources_dir / f"{page_slug}.md"
+        if path.exists() and not overwrite:
+            return {
+                "success": False,
+                "error": "source already exists",
+                "file": self.rel(path),
+                "source_id": source_id,
+            }
+
+        bibtex = self.bib(zotero_key)
+        citekey = self.cite(bibtex)
+        doi = clean(data.get("DOI")) or self.doi(bibtex)
+        item_type = self.kind(data.get("itemType"))
+        attachment = self.pdf(zotero_key)
+        raw_path = None
+        fulltext_chars = None
+        if fulltext and attachment:
+            raw_path, fulltext_chars = self.text(attachment["key"], page_slug, dry_run=dry_run)
+
+        content = self.source(
+            source_id=source_id,
+            page_title=note_title or self.note(creators, year, paper_title),
+            paper_title=paper_title,
+            item_key=zotero_key,
+            citekey=citekey,
+            attachment=attachment,
+            item_type=item_type,
+            doi=doi,
+            raw_path=raw_path,
+            creators=creators,
+            year=year,
+            publication=data.get("publicationTitle") or data.get("bookTitle"),
+            volume=data.get("volume"),
+            issue=data.get("issue"),
+            pages=data.get("pages"),
+            abstract=data.get("abstractNote"),
+            url=data.get("url"),
+        )
+
+        if not dry_run:
+            self.sources_dir.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+
+        return {
+            "success": True,
+            "dry_run": dry_run,
+            "file": self.rel(path),
+            "source_id": source_id,
+            "title": paper_title,
+            "zotero_item_key": zotero_key,
+            "zotero_citekey": citekey,
+            "zotero_attachment_key": attachment["key"] if attachment else None,
+            "raw_path": raw_path,
+            "fulltext_chars": fulltext_chars,
+        }
+
+    def pull(
+        self,
+        note_key: str | None = None,
+        parent_key: str | None = None,
+        overwrite: bool = False,
+        dry_run: bool = False,
+        as_synthesis: bool = False,
+    ) -> dict:
+        """Pull Zotero notes to their parent source; syntheses require explicit opt-in."""
+        if not note_key and not parent_key:
+            return {"success": False, "error": "note_key or parent_key is required"}
+        notes = []
+        if note_key:
+            item = self.zotero(f"/items/{urllib.parse.quote(note_key)}")
+            data = item.get("data", item)
+            if data.get("itemType") != "note":
+                return {"success": False, "error": f"not a Zotero note: {note_key}"}
+            notes.append(item)
+        if parent_key:
+            for child in self.zotero(f"/items/{urllib.parse.quote(parent_key)}/children"):
+                data = child.get("data", child)
+                if data.get("itemType") == "note":
+                    notes.append(child)
+
+        written = []
+        skipped = []
+        for note in notes:
+            data = note.get("data", note)
+            key = note.get("key") or data.get("key")
+            parent = data.get("parentItem") or parent_key
+            parent_item = self.zotero(f"/items/{urllib.parse.quote(parent)}") if parent else {}
+            parent_data = parent_item.get("data", parent_item)
+            parent_title = clean(parent_data.get("title"))
+            if self.excluded_zotero_pull_parent(parent_title):
+                skipped.append({
+                    "note_key": key,
+                    "parent_key": parent,
+                    "parent_title": parent_title,
+                    "reason": "excluded parent title",
+                })
+                continue
+            title = self.html_title(data.get("note", "")) or f"Zotero Note {key}"
+            if as_synthesis:
+                slug = self.slug(f"{title}-{key}")
+                existing = self.find_synthesis_by_note(key)
+                path = existing or (self.syntheses_dir / f"{slug}.md")
+                if path.exists() and not overwrite and not existing:
+                    skipped.append({"note_key": key, "file": self.rel(path), "reason": "file exists"})
+                    continue
+                content = self.zotero_note_synthesis(note, parent_item, title)
+                if not dry_run:
+                    self.syntheses_dir.mkdir(parents=True, exist_ok=True)
+                    path.write_text(content, encoding="utf-8")
+            else:
+                path = self.find_source_by_zotero_item(parent)
+                if not path:
+                    skipped.append({"note_key": key, "parent_key": parent, "reason": "parent source page not found"})
+                    continue
+                current = path.read_text(encoding="utf-8-sig", errors="ignore")
+                marker = f"<!-- researcher:zotero-note:{key} -->"
+                if marker in current and not overwrite:
+                    skipped.append({"note_key": key, "file": self.rel(path), "reason": "note already imported"})
+                    continue
+                note_body = self.html_to_markdown(data.get("note", "")).strip()
+                addition = f"\n\n## Zotero 笔记：{title}\n\n{marker}\n\n{note_body}\n"
+                if not dry_run:
+                    if marker in current:
+                        current = re.sub(
+                            rf"\n\n## Zotero 笔记：.*?{re.escape(marker)}.*?(?=\n\n## |\Z)",
+                            "",
+                            current,
+                            flags=re.S,
+                        )
+                    path.write_text(current.rstrip() + addition, encoding="utf-8")
+            written.append({
+                "note_key": key,
+                "parent_key": parent,
+                "file": self.rel(path),
+                "title": title,
+                "dry_run": dry_run,
+            })
+        return {"success": True, "written": written, "skipped": skipped}
+
+    def find_source_by_zotero_item(self, item_key: str | None) -> Path | None:
+        if not item_key:
+            return None
+        for source in self._scan():
+            if source.get("zotero_item_key") == item_key:
+                return self.sources_dir / source["file"]
+        return None
+
+    def push(
+        self,
+        file: str,
+        parent_key: str | None = None,
+        yes: bool = False,
+        dry_run: bool = False,
+        allow_lossy: bool = False,
+    ) -> dict:
+        """Push one wiki synthesis page into a Zotero note."""
+        path = Path(file).expanduser()
+        if not path.is_absolute():
+            path = self.wiki_root / file
+        if not path.exists():
+            return {"success": False, "error": f"file not found: {file}"}
+        text = path.read_text(encoding="utf-8-sig", errors="ignore")
+        meta, body = frontmatter(text)
+        title = clean(meta.get("title")) or self.title(path)
+        note_key = clean(meta.get("zotero_note_key"))
+        parent = parent_key or clean(meta.get("zotero_parent_key"))
+        if not note_key and not parent:
+            return {"success": False, "error": "zotero_parent_key or --parent-key is required for new Zotero note"}
+        unsupported = self.unsupported_markdown(body)
+        if unsupported and not allow_lossy:
+            return {
+                "success": False,
+                "error": "unsupported Markdown requires --allow-lossy before Zotero push",
+                "file": self.rel(path),
+                "unsupported_markdown": unsupported,
+            }
+        note_html = self.markdown_note_html(title, body)
+        if note_key:
+            current = self.zotero(f"/items/{urllib.parse.quote(note_key)}")
+            data = current.get("data", current)
+            if data.get("itemType") != "note":
+                return {"success": False, "error": f"not a Zotero note: {note_key}"}
+            updated = dict(data)
+            updated["note"] = note_html
+            if parent and not updated.get("parentItem"):
+                updated["parentItem"] = parent
+            action = "update"
+            payload = updated
+            target = note_key
+        else:
+            payload = {"itemType": "note", "parentItem": parent, "note": note_html}
+            action = "create"
+            target = parent
+        planned = {
+            "action": action,
+            "target": target,
+            "file": self.rel(path),
+            "title": title,
+            "html_preview": note_html,
+            "unsupported_markdown": unsupported,
+        }
+        if dry_run or not yes:
+            planned["requires_yes"] = not yes
+            return {"success": True, "planned": planned}
+        if action == "create":
+            response = self.zotero_web_post("/items", [payload])
+            created = response.get("successful", {}).get("0") or {}
+            new_key = created.get("key")
+            if not new_key:
+                return {"success": False, "planned": planned, "response": response, "error": "Zotero note creation returned no item key"}
+            data = created.get("data", {})
+            self.update_frontmatter(path, {
+                "origin": clean(meta.get("origin")) or "local-wiki-note",
+                "zotero_note_key": new_key,
+                "zotero_note_version": data.get("version") or created.get("version"),
+                "zotero_parent_key": parent,
+                "updatedAt": datetime.now().isoformat(timespec="seconds"),
+            })
+            return {
+                "success": True,
+                "action": action,
+                "file": self.rel(path),
+                "zotero_note_key": new_key,
+                "zotero_parent_key": parent,
+                "zotero_note_version": data.get("version") or created.get("version"),
+            }
+
+        current = self.zotero_web_get(f"/items/{urllib.parse.quote(note_key)}")
+        data = current.get("data", current)
+        if data.get("itemType") != "note":
+            return {"success": False, "error": f"not a Zotero note: {note_key}"}
+        data["note"] = note_html
+        if parent and not data.get("parentItem"):
+            data["parentItem"] = parent
+        version = data.get("version") or current.get("version")
+        response = self.zotero_web_put(f"/items/{urllib.parse.quote(note_key)}", data, version=version)
+        updated = self.zotero_web_get(f"/items/{urllib.parse.quote(note_key)}")
+        updated_data = updated.get("data", updated)
+        self.update_frontmatter(path, {
+            "zotero_note_key": note_key,
+            "zotero_note_version": updated_data.get("version") or updated.get("version"),
+            "updatedAt": datetime.now().isoformat(timespec="seconds"),
+        })
+        return {
+            "success": True,
+            "action": action,
+            "file": self.rel(path),
+            "zotero_note_key": note_key,
+            "zotero_note_version": updated_data.get("version") or updated.get("version"),
+            "response": response,
+        }
+
+    def validate(self, source_wiki: str | None = None) -> dict:
+        """Validate six-directory Codex wiki structure and forbidden root items."""
+        missing_dirs = [d for d in self.required_dirs if not (self.wiki_root / d).exists()]
+        missing_files = [f for f in self.required_files if not (self.wiki_root / f).exists()]
+        forbidden_present = [item for item in self.forbidden_root_items if (self.wiki_root / item).exists()]
+
+        source_missing: list[str] = []
+        if source_wiki:
+            src = Path(source_wiki).expanduser()
+            if src.exists():
+                target_set = {
+                    p.relative_to(self.wiki_root).as_posix()
+                    for p in self.wiki_root.rglob("*")
+                    if p.is_file()
+                }
+                for p in src.rglob("*"):
+                    if not p.is_file():
+                        continue
+                    rel = p.relative_to(src).as_posix()
+                    if rel in {"WIKI.md", "inbox.md"} or rel.startswith(".openclaw-wiki/"):
+                        continue
+                    if rel not in target_set:
+                        source_missing.append(rel)
+
+        ok = not missing_dirs and not missing_files and not forbidden_present and not source_missing
+        return {
+            "success": ok,
+            "wiki_root": str(self.wiki_root),
+            "missing_dirs": missing_dirs,
+            "missing_files": missing_files,
+            "forbidden_present": forbidden_present,
+            "source_file_missing_count": len(source_missing),
+            "source_file_missing": source_missing,
+        }
+
+    def lint(self) -> dict:
+        """检查 YAML、页面标识、链接、命名与交叉引用规范。"""
+        issues: list[dict] = []
+        page_ids: dict[str, list[str]] = {}
+        page_paths = {self.rel(path).removesuffix(".md") for path in self.pages()}
+        for path in self.pages():
+            rel = self.rel(path)
+            if path.name == "index.md":
+                issues.append({"file": rel, "issue": "forbidden-index-file", "line": 1})
+                continue
+            text = path.read_text(encoding="utf-8-sig", errors="ignore")
+            if not text.startswith("---"):
+                issues.append({"file": rel, "issue": "missing-frontmatter", "line": 1})
+                continue
+            end = text.find("\n---", 3)
+            if end < 0:
+                issues.append({"file": rel, "issue": "unclosed-frontmatter", "line": 1})
+                continue
+            front = text[3:end]
+            for i, line in enumerate(front.splitlines(), start=2):
+                if re.match(r"^\s*(#|>|-|[A-Za-z0-9_-]+:|$)", line):
+                    continue
+                issues.append({"file": rel, "issue": "suspicious-frontmatter-line", "line": i})
+            metadata, body = frontmatter(text)
+            self.lint_schema(rel, metadata, issues)
+            self.lint_cross_references(rel, body, issues)
+            page_id = clean(metadata.get("id"))
+            if page_id:
+                page_ids.setdefault(page_id, []).append(rel)
+            for match in re.finditer(r"!?\[\[([^\]|#]+)", body):
+                target = match.group(1).strip().replace("\\", "/")
+                if not target:
+                    continue
+                if target.startswith("/"):
+                    target = target.lstrip("/")
+                elif "/" not in target:
+                    target = f"{Path(rel).parent.as_posix()}/{target}".lstrip("./")
+                target_path = self.wiki_root / target
+                exists = target_path.is_file() if Path(target).suffix else target.removesuffix(".md") in page_paths
+                if not exists:
+                    line = text[:match.start()].count("\n") + 1
+                    issues.append({"file": rel, "issue": "broken-wikilink", "line": line, "target": target})
+        for page_id, files in sorted(page_ids.items()):
+            if len(files) > 1:
+                for rel in files:
+                    issues.append({"file": rel, "issue": "duplicate-id", "id": page_id, "files": files})
+        counts: dict[str, int] = {}
+        for issue in issues:
+            counts[issue["issue"]] = counts.get(issue["issue"], 0) + 1
+        return {"success": not issues, "issue_count": len(issues), "issue_counts": counts, "issues": issues}
+
+    def lint_schema(self, rel: str, metadata: dict, issues: list[dict]) -> None:
+        """按当前 wiki 约定检查各页面类型的最小 frontmatter。"""
+        page_type = clean(metadata.get("pageType"))
+        for key in ("pageType", "id", "title"):
+            if not clean(metadata.get(key)):
+                issues.append({"file": rel, "issue": "missing-required-field", "field": key})
+        if page_type == "source" and not clean(metadata.get("zotero_item_key")):
+            issues.append({"file": rel, "issue": "source-missing-zotero-binding", "field": "zotero_item_key"})
+        if page_type == "report":
+            for key in ("created", "scope"):
+                if not clean(metadata.get(key)):
+                    issues.append({"file": rel, "issue": "missing-required-field", "field": key})
+
+    def lint_cross_references(self, rel: str, body: str, issues: list[dict]) -> None:
+        """禁止历史交叉引用标题，并要求相关链接区块处于正文末尾。"""
+        legacy = re.compile(r"^##\s+(Related|Related Pages|Referenced By|关联|关联页面|关联概念|关联实体|影响到的页面|可用于的综合方向|已核验来源页|已验证来源页)\s*$", re.M | re.I)
+        for match in legacy.finditer(body):
+            issues.append({"file": rel, "issue": "legacy-related-heading", "line": body[:match.start()].count("\n") + 1})
+        headings = list(re.finditer(r"^##\s+相关链接\s*$", body, re.M))
+        if len(headings) > 1:
+            issues.append({"file": rel, "issue": "duplicate-related-section"})
+        if headings and body[headings[-1].end():].strip() and re.search(r"^##\s+", body[headings[-1].end():], re.M):
+            issues.append({"file": rel, "issue": "related-section-not-final"})
+
+    def query(
+        self,
+        query: str,
+        max_results: int = 80,
+        regex: bool = False,
+        detailed: bool = False,
+        include_raw: bool = False,
+        report_path: str | None = None,
+    ) -> dict:
+        """Search across wiki projects and aggregate by page by default."""
+        if not query.strip():
+            return {"success": False, "error": "query is empty"}
+        terms = [query] if regex else [t for t in re.split(r"[\s,;]+", query) if t]
+        pattern = re.compile(query if regex else "|".join(re.escape(t) for t in terms), re.I)
+        roots = ["sources", "syntheses", "concepts", "entities", "reports"]
+        if include_raw:
+            roots.append("raw")
+        line_rows: list[dict] = []
+        for dirname in roots:
+            root = self.wiki_root / dirname
+            if not root.exists():
+                continue
+            for path in sorted(root.rglob("*.md")):
+                rel = self.rel(path)
+                if rel.endswith("/index.md") or re.match(r"reports/.*cross-project.*\.md$", rel):
+                    continue
+                title = self.title(path)
+                page_type = self.type(path)
+                for line_no, line in enumerate(path.read_text(encoding="utf-8-sig", errors="ignore").splitlines(), start=1):
+                    if not pattern.search(line):
+                        continue
+                    score = self.score(rel, page_type, title, line, terms)
+                    line_rows.append({
+                        "project": self.project(rel, line),
+                        "pageType": page_type,
+                        "title": title,
+                        "file": rel,
+                        "line": line_no,
+                        "score": score,
+                        "text": line.strip(),
+                    })
+        line_rows.sort(key=lambda r: (-r["score"], r["project"], r["pageType"], r["file"], r["line"]))
+        if detailed:
+            rows = line_rows[:max_results]
+        else:
+            grouped: dict[str, list[dict]] = {}
+            for row in line_rows:
+                grouped.setdefault(row["file"], []).append(row)
+            rows = []
+            for file, group in grouped.items():
+                group.sort(key=lambda r: (-r["score"], r["line"]))
+                first = group[0]
+                project = next((r["project"] for r in group if r["project"] != "wiki-general"), first["project"])
+                score = max(r["score"] for r in group) + min(len(group), 20) * 2
+                rows.append({
+                    "project": project,
+                    "pageType": first["pageType"],
+                    "title": first["title"],
+                    "file": file,
+                    "firstLine": first["line"],
+                    "matchCount": len(group),
+                    "score": score,
+                    "sample": first["text"],
+                })
+            rows.sort(key=lambda r: (-r["score"], r["project"], r["pageType"], r["file"]))
+            rows = rows[:max_results]
+        written_report = None
+        if report_path:
+            written_report = self.report(query, rows, report_path, detailed=detailed)
+        return {
+            "success": True,
+            "query": query,
+            "result_count": len(rows),
+            "detailed": detailed,
+            "report_path": written_report,
+            "results": rows,
+        }
+
+    def score(self, rel: str, page_type: str, title: str, text: str, terms: list[str]) -> int:
+        score = 0
+        for term in terms:
+            if regex_safe_search(term, title):
+                score += 6
+            if regex_safe_search(term, text):
+                score += 2
+        score += {"source": 5, "synthesis": 4, "concept": 3, "report": 2, "entity": 1}.get(page_type, 0)
+        if "all-papers" in rel:
+            score -= 1
+        return score
+
+    def report(self, query: str, rows: list[dict], report_path: str, detailed: bool = False) -> str:
+        path = Path(report_path)
+        if not path.is_absolute():
+            path = self.wiki_root / path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        created = datetime.now().strftime("%Y-%m-%d")
+        slug = re.sub(r"[^A-Za-z0-9\u4e00-\u9fff_-]+", "-", path.stem).strip("-")
+        lines = [
+            "---",
+            "pageType: report",
+            f"id: report.{slug}",
+            f"title: Cross-project search: {query}",
+            f"created: {created}",
+            "scope: cross-project search",
+            "---",
+            "",
+            f"# Cross-project search: {query}",
+            "",
+            "| Project | Type | Page | Hits | First line | Match |",
+            "|---|---|---|---:|---:|---|",
+        ]
+        for row in rows:
+            match_text = row.get("text") if detailed else row.get("sample")
+            line_no = row.get("line") if detailed else row.get("firstLine")
+            hits = 1 if detailed else row.get("matchCount")
+            safe_text = str(match_text or "").replace("|", "\\|")
+            page = row["file"].removesuffix(".md")
+            lines.append(f"| {row['project']} | {row['pageType']} | [[{page}|{row['title']}]] | {hits} | {line_no} | {safe_text} |")
+        path.write_text("\n".join(lines), encoding="utf-8")
+        return str(path)
+
+    def zotero(self, path: str) -> dict:
+        req = urllib.request.Request(self.zotero_api_url + path, headers={"Zotero-API-Version": "3"})
+        try:
+            with urllib.request.urlopen(req, timeout=8) as response:
+                return json.loads(response.read().decode("utf-8", errors="replace"))
+        except Exception as exc:
+            raise RuntimeError(f"Zotero local API request failed: {exc}") from exc
+
+    def zotero_post(self, path: str, payload: object) -> dict:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            self.zotero_api_url + path,
+            data=data,
+            method="POST",
+            headers={"Zotero-API-Version": "3", "Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=8) as response:
+                raw = response.read().decode("utf-8", errors="replace")
+                return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Zotero POST failed: HTTP {exc.code}: {body}") from exc
+
+    def zotero_put(self, path: str, payload: object) -> dict:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers = {"Zotero-API-Version": "3", "Content-Type": "application/json"}
+        if isinstance(payload, dict) and payload.get("version"):
+            headers["If-Unmodified-Since-Version"] = str(payload["version"])
+        req = urllib.request.Request(
+            self.zotero_api_url + path,
+            data=data,
+            method="PUT",
+            headers=headers,
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=8) as response:
+                raw = response.read().decode("utf-8", errors="replace")
+                return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Zotero PUT failed: HTTP {exc.code}: {body}") from exc
+
+    def zotero_web_base(self) -> str:
+        if not self.zotero_library_id:
+            raise RuntimeError("Zotero Web API requires zotero.library_id or zotero.library_id_env")
+        if not self.zotero_api_key or self.zotero_api_key.startswith("${"):
+            raise RuntimeError("Zotero Web API requires zotero.api_key or zotero.api_key_env")
+        return f"{self.zotero_web_api_url}/{self.zotero_library_type}/{self.zotero_library_id}"
+
+    def zotero_web_headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        headers = {
+            "Zotero-API-Version": "3",
+            "Zotero-API-Key": self.zotero_api_key,
+            "Content-Type": "application/json",
+        }
+        if extra:
+            headers.update(extra)
+        return headers
+
+    def zotero_web_get(self, path: str) -> dict:
+        req = urllib.request.Request(self.zotero_web_base() + path, headers=self.zotero_web_headers())
+        try:
+            with urllib.request.urlopen(req, timeout=20) as response:
+                return json.loads(response.read().decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Zotero Web API GET failed: HTTP {exc.code}: {body}") from exc
+
+    def zotero_web_post(self, path: str, payload: object) -> dict:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        req = urllib.request.Request(
+            self.zotero_web_base() + path,
+            data=data,
+            method="POST",
+            headers=self.zotero_web_headers(),
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as response:
+                raw = response.read().decode("utf-8", errors="replace")
+                return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Zotero Web API POST failed: HTTP {exc.code}: {body}") from exc
+
+    def zotero_web_put(self, path: str, payload: object, version: object | None = None) -> dict:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        extra = {}
+        if version:
+            extra["If-Unmodified-Since-Version"] = str(version)
+        req = urllib.request.Request(
+            self.zotero_web_base() + path,
+            data=data,
+            method="PUT",
+            headers=self.zotero_web_headers(extra),
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as response:
+                raw = response.read().decode("utf-8", errors="replace")
+                return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Zotero Web API PUT failed: HTTP {exc.code}: {body}") from exc
+
+    def raw(self, path: str) -> str:
+        req = urllib.request.Request(self.zotero_api_url + path, headers={"Zotero-API-Version": "3"})
+        try:
+            with urllib.request.urlopen(req, timeout=8) as response:
+                return response.read().decode("utf-8", errors="replace")
+        except Exception:
+            return ""
+
+    def names(self, creators: list[dict]) -> list[str]:
+        names: list[str] = []
+        for creator in creators or []:
+            name = creator.get("name") or " ".join(
+                part for part in [creator.get("firstName"), creator.get("lastName")] if part
+            )
+            if name:
+                names.append(name)
+        return names
+
+    def family(self, name: str) -> str:
+        return re.split(r"\s+", name.strip())[-1] if name.strip() else "source"
+
+    def year(self, raw: object) -> str | None:
+        match = re.search(r"\d{4}", str(raw or ""))
+        return match.group(0) if match else None
+
+    def slug(self, text: str) -> str:
+        text = text.lower()
+        text = re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "-", text)
+        text = re.sub(r"-+", "-", text).strip("-")
+        return text[:120].strip("-") or "source"
+
+    def bib(self, item_key: str) -> str:
+        params = urllib.parse.urlencode({"itemKey": item_key, "format": "bibtex", "limit": 100})
+        return self.raw(f"/items?{params}")
+
+    def cite(self, bibtex: str) -> str | None:
+        match = re.search(r"@\w+\s*\{\s*([^,\s]+)", bibtex or "")
+        return match.group(1) if match else None
+
+    def doi(self, bibtex: str) -> str | None:
+        match = re.search(r"\bdoi\s*=\s*\{([^}]+)\}", bibtex or "", re.I)
+        return match.group(1).strip() if match else None
+
+    def kind(self, item_type: str | None) -> str:
+        mapping = {
+            "journalArticle": "paper",
+            "preprint": "preprint",
+            "book": "book",
+            "bookSection": "book",
+            "conferencePaper": "paper",
+            "thesis": "paper",
+        }
+        return mapping.get(item_type or "", "paper")
+
+    def pdf(self, item_key: str) -> dict | None:
+        try:
+            children = self.zotero(f"/items/{urllib.parse.quote(item_key)}/children")
+        except RuntimeError:
+            return None
+        for child in children:
+            data = child.get("data", child)
+            if data.get("itemType") == "attachment" and "pdf" in str(data.get("contentType", "")).lower():
+                return {"key": child.get("key") or data.get("key"), "title": data.get("title") or "PDF"}
+        return None
+
+    def text(self, attachment_key: str, slug: str, dry_run: bool = False) -> tuple[str | None, int | None]:
+        try:
+            data = self.zotero(f"/items/{urllib.parse.quote(attachment_key)}/fulltext")
+        except RuntimeError:
+            return None, None
+        content = data.get("content", "") if isinstance(data, dict) else ""
+        if not content:
+            return None, 0
+        rel = f"raw/{slug}-zotero-fulltext.txt"
+        if not dry_run:
+            path = self.wiki_root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, encoding="utf-8")
+        return rel, len(content)
+
+    def note(self, creators: list[str], year: str | None, paper_title: str) -> str:
+        if creators:
+            if len(creators) == 1:
+                prefix = self.family(creators[0])
+            elif len(creators) == 2:
+                prefix = f"{self.family(creators[0])} & {self.family(creators[1])}"
+            else:
+                prefix = f"{self.family(creators[0])} et al."
+            return f"{prefix} {year or ''} - {paper_title}".strip()
+        return paper_title
+
+    def source(
+        self,
+        source_id: str,
+        page_title: str,
+        paper_title: str,
+        item_key: str,
+        citekey: str | None,
+        attachment: dict | None,
+        item_type: str,
+        doi: str | None,
+        raw_path: str | None,
+        creators: list[str],
+        year: str | None,
+        publication: str | None,
+        volume: str | None,
+        issue: str | None,
+        pages: str | None,
+        abstract: str | None,
+        url: str | None,
+    ) -> str:
+        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        lines = [
+            "---",
+            "pageType: source",
+            f"id: {source_id}",
+            f"title: {quote(page_title)}",
+            f'createdAt: "{now}"',
+            f'updatedAt: "{now}"',
+            f"zotero_item_key: {item_key}",
+        ]
+        if citekey:
+            lines.append(f"zotero_citekey: {citekey}")
+        if attachment:
+            lines.append(f"zotero_attachment_key: {attachment['key']}")
+        lines.append(f"zotero_type: {item_type}")
+        if doi:
+            lines.append(f"zotero_doi: {doi}")
+        if raw_path:
+            lines.append(f"raw_path: {raw_path}")
+        if doi:
+            lines.extend(["sourceIds:", f"  - doi/{doi}"])
+        else:
+            lines.append("sourceIds: []")
+        lines.extend(["aliases:", f"  - {quote(paper_title)}", "---", "", f"# {page_title}", ""])
+        lines.extend([
+            "## 一句话总结",
+            "",
+            "这是一页由 `researcher manage add` 从 Zotero 条目首建的 source 笔记；关键论断仍需精读原文后补强。",
+            "",
+            "## 题录",
+            "",
+            f"- 标题：{paper_title}",
+            f"- 作者：{', '.join(creators) if creators else '待补'}",
+            f"- 年份：{year or '待补'}",
+        ])
+        if publication:
+            citation_bits = [publication]
+            if volume:
+                citation_bits.append(str(volume))
+            if issue:
+                citation_bits.append(f"({issue})")
+            if pages:
+                citation_bits.append(str(pages))
+            lines.append(f"- 出处：{' '.join(citation_bits)}")
+        if doi:
+            lines.append(f"- DOI：{doi}")
+        if url:
+            lines.append(f"- URL：{url}")
+        lines.append(f"- Zotero item key：`{item_key}`")
+        if citekey:
+            lines.append(f"- Zotero citekey：`{citekey}`")
+        if attachment:
+            lines.append(f"- Zotero attachment key：`{attachment['key']}`")
+        if raw_path:
+            lines.append(f"- Zotero 全文索引：[[{raw_path.removesuffix('.txt')}]]")
+        lines.extend(["", "## 关键内容", ""])
+        lines.append((abstract or "Zotero 条目暂无摘要；后续需要精读 PDF 后补充。").strip())
+        lines.extend([
+            "",
+            "## 待确认",
+            "",
+            "- [ ] 研究问题与理论背景",
+            "- [ ] 样本、材料与方法",
+            "- [ ] 主要发现与统计证据",
+            "- [ ] 局限与可迁移边界",
+            "- [ ] 与本 wiki 既有概念、综合页的链接",
+            "",
+            "## 相关链接",
+            "",
+            "- 暂无；确认关联页面后再补充 wikilink。",
+        ])
+        return "\n".join(lines) + "\n"
+
+    def find_synthesis_by_note(self, note_key: str) -> Path | None:
+        if not note_key or not self.syntheses_dir.exists():
+            return None
+        pattern = re.compile(rf"^\s*zotero_note_key:\s*['\"]?{re.escape(note_key)}['\"]?\s*$", re.M)
+        for path in sorted(self.syntheses_dir.glob("*.md")):
+            text = path.read_text(encoding="utf-8-sig", errors="ignore")
+            if pattern.search(text):
+                return path
+        return None
+
+    def html_title(self, html: str) -> str | None:
+        match = re.search(r"<h1[^>]*>(.*?)</h1>", html or "", re.I | re.S)
+        if not match:
+            return None
+        text = re.sub(r"<[^>]+>", "", match.group(1))
+        return re.sub(r"\s+", " ", text).strip() or None
+
+    def excluded_zotero_pull_parent(self, parent_title: str | None) -> bool:
+        return bool(parent_title and parent_title in self.zotero_pull_excluded_parent_titles)
+
+    def zotero_note_synthesis(self, note: dict, parent_item: dict, title: str) -> str:
+        data = note.get("data", note)
+        parent = parent_item.get("data", parent_item)
+        note_key = note.get("key") or data.get("key")
+        parent_key = parent_item.get("key") or parent.get("key") or data.get("parentItem")
+        doi = clean(parent.get("DOI"))
+        arxiv = self.arxiv_id(parent.get("url") or "", doi)
+        source_path = f"knowledge/notes/{self.slug(title)}-{note_key}.md"
+        lines = [
+            "---",
+            "pageType: synthesis",
+            f"id: synthesis.{self.slug(title + '-' + note_key)}",
+            f"title: {quote(title)}",
+            f'createdAt: "{data.get("dateAdded", "")}"',
+            f'updatedAt: "{data.get("dateModified", "")}"',
+            "origin: zotero-note",
+            f"zotero_note_key: {note_key}",
+            f"zotero_note_version: {data.get('version') or note.get('version')}",
+        ]
+        if parent_key:
+            lines.append(f"zotero_parent_key: {parent_key}")
+        if parent.get("title"):
+            lines.append(f"zotero_parent_title: {quote(parent.get('title'))}")
+        if parent.get("itemType"):
+            lines.append(f"zotero_parent_type: {self.kind(parent.get('itemType'))}")
+        if parent_key:
+            lines.extend(["zotero_refs:", f"  - key: {parent_key}", "    role: primary"])
+        source_ids = []
+        if doi:
+            source_ids.append(f"doi/{doi}")
+        if arxiv:
+            source_ids.append(f"arxiv/{arxiv}")
+        if source_ids:
+            lines.append("sourceIds:")
+            lines.extend(f"  - {sid}" for sid in source_ids)
+        else:
+            lines.append("sourceIds: []")
+        lines.extend(["sources:", f"  - {source_path}", "---", "", f"# {title}", ""])
+        lines.append(self.html_to_markdown(data.get("note", "")).strip())
+        lines.append("")
+        return "\n".join(lines)
+
+    def arxiv_id(self, url: str, doi: str | None) -> str | None:
+        text = " ".join([url or "", doi or ""])
+        match = re.search(r"(?:arxiv(?:\.org/abs/|:)|ARXIV\.)(\d{4}\.\d{4,5})(?:v\d+)?", text, re.I)
+        return match.group(1) if match else None
+
+    def html_to_markdown(self, html: str) -> str:
+        parser = ZoteroNoteMarkdownParser()
+        parser.feed(html or "")
+        return parser.markdown()
+
+    def markdown_note_html(self, title: str, markdown: str) -> str:
+        lines = [f'<div data-schema-version="9"><h1>{escape(title)}</h1>']
+        in_list = False
+        for raw in markdown.splitlines():
+            line = raw.rstrip()
+            if not line:
+                if in_list:
+                    lines.append("</ul>")
+                    in_list = False
+                continue
+            if line.startswith("# "):
+                if in_list:
+                    lines.append("</ul>")
+                    in_list = False
+                lines.append(f"<h1>{escape(line[2:].strip())}</h1>")
+            elif line.startswith("## "):
+                if in_list:
+                    lines.append("</ul>")
+                    in_list = False
+                lines.append(f"<h2>{escape(line[3:].strip())}</h2>")
+            elif line.startswith("### "):
+                if in_list:
+                    lines.append("</ul>")
+                    in_list = False
+                lines.append(f"<h3>{escape(line[4:].strip())}</h3>")
+            elif line.startswith(("- ", "* ")):
+                if not in_list:
+                    lines.append("<ul>")
+                    in_list = True
+                lines.append(f"<li>{self.inline_markdown_html(line[2:].strip())}</li>")
+            elif line.strip() in {"---", "***"}:
+                if in_list:
+                    lines.append("</ul>")
+                    in_list = False
+                lines.append("<hr>")
+            else:
+                if in_list:
+                    lines.append("</ul>")
+                    in_list = False
+                lines.append(f"<p>{self.inline_markdown_html(line)}</p>")
+        if in_list:
+            lines.append("</ul>")
+        lines.append("</div>")
+        return "\n".join(lines)
+
+    def unsupported_markdown(self, markdown: str) -> list[str]:
+        """列出当前 Zotero HTML 转换器不能无损表达的 Markdown 结构。"""
+        patterns = {
+            "table": r"^\s*\|.*\|\s*$",
+            "blockquote": r"^\s*>\s+",
+            "ordered-list": r"^\s*\d+[.)]\s+",
+            "task-list": r"^\s*[-*]\s+\[[ xX]\]\s+",
+            "image": r"!\[[^\]]*\]\([^)]*\)",
+            "wikilink": r"!?\[\[[^\]]+\]\]",
+        }
+        return [name for name, pattern in patterns.items() if re.search(pattern, markdown, re.M)]
+
+    def inline_markdown_html(self, text: str) -> str:
+        safe = escape(text)
+        safe = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", safe)
+        safe = re.sub(r"`(.+?)`", r"<code>\1</code>", safe)
+        return safe
+
+    def update_frontmatter(self, path: Path, fields: dict[str, object]) -> None:
+        text = path.read_text(encoding="utf-8-sig", errors="ignore")
+        if not text.startswith("---"):
+            return
+        end = text.find("\n---", 3)
+        if end < 0:
+            return
+        front = text[3:end].strip("\n").splitlines()
+        keys = set(fields)
+        kept = [line for line in front if line.split(":", 1)[0].strip() not in keys]
+        for key, value in fields.items():
+            kept.append(f"{key}: {quote(value) if isinstance(value, str) else value}")
+        path.write_text("---\n" + "\n".join(kept) + text[end:], encoding="utf-8")
+
+
+class ZoteroNoteMarkdownParser(HTMLParser):
+    """Small Zotero note HTML to Markdown converter."""
+
+    def __init__(self):
+        super().__init__()
+        self.parts: list[str] = []
+        self.bold = False
+        self.in_li = False
+
+    def handle_starttag(self, tag: str, attrs):
+        if tag in {"h1", "h2", "h3"}:
+            self.breaks(2)
+            self.parts.append({"h1": "# ", "h2": "## ", "h3": "### "}[tag])
+        elif tag == "p":
+            self.breaks(2)
+        elif tag == "br":
+            self.parts.append("\\\n")
+        elif tag == "hr":
+            self.breaks(2)
+            self.parts.append("---")
+            self.breaks(2)
+        elif tag in {"strong", "b"}:
+            self.parts.append("**")
+            self.bold = True
+        elif tag == "li":
+            self.breaks(1)
+            self.parts.append("- ")
+            self.in_li = True
+
+    def handle_endtag(self, tag: str):
+        if tag in {"strong", "b"} and self.bold:
+            self.parts.append("**")
+            self.bold = False
+        elif tag in {"h1", "h2", "h3", "p", "li", "ul", "ol"}:
+            self.breaks(1 if tag == "li" else 2)
+            if tag == "li":
+                self.in_li = False
+
+    def handle_data(self, data: str):
+        text = re.sub(r"\s+", " ", data)
+        if text.strip():
+            self.parts.append(text)
+
+    def breaks(self, count: int):
+        current = "".join(self.parts)
+        existing = len(current) - len(current.rstrip("\n"))
+        self.parts.append("\n" * max(0, count - existing))
+
+    def markdown(self) -> str:
+        text = "".join(self.parts)
+        text = re.sub(r"\n{3,}", "\n\n", text)
+        return text.strip() + "\n"
+
+
+def regex_safe_search(term: str, text: str) -> bool:
+    try:
+        return re.search(re.escape(term), text, re.I) is not None
+    except re.error:
+        return term.lower() in text.lower()
+
+
+def clean(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip().strip('"').strip("'")
+    if not text or text.lower() in {"null", "none", "pending", "n/a", "na"}:
+        return None
+    return text
+
+
+def quote(value: object) -> str:
+    text = str(value or "").replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{text}"'

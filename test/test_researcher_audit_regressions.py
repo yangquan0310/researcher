@@ -1,0 +1,281 @@
+from __future__ import annotations
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from scripts.manage.manager import WikiSourceManager
+from scripts.search.base import Paper
+from scripts.search.manager import SearchManager
+from scripts import main as cli
+
+
+def write_page(path: Path, page_id: str, body: str = "# 页面\n") -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f"---\npageType: source\nid: {page_id}\ntitle: 测试页面\n---\n{body}",
+        encoding="utf-8",
+    )
+
+
+class ResearcherAuditRegressionTests(unittest.TestCase):
+    def manager(self, root: Path) -> WikiSourceManager:
+        (root / "AGENTS.md").write_text("# wiki\n", encoding="utf-8")
+        for name in ("sources", "syntheses", "concepts", "entities", "reports", "raw"):
+            (root / name).mkdir(exist_ok=True)
+        return WikiSourceManager({"wiki_root": str(root)})
+
+    def test_lint_reports_duplicate_id_and_broken_link(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            write_page(root / "sources" / "one.md", "source.same", "[[sources/missing]]\n")
+            write_page(root / "sources" / "two.md", "source.same")
+
+            result = manager.lint()
+
+            issues = {issue["issue"] for issue in result["issues"]}
+            self.assertIn("duplicate-id", issues)
+            self.assertIn("broken-wikilink", issues)
+
+    def test_lint_accepts_existing_raw_attachment(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            (root / "raw").mkdir(exist_ok=True)
+            (root / "raw" / "article.pdf").write_bytes(b"%PDF")
+            write_page(root / "sources" / "one.md", "source.one", "[[raw/article.pdf]]\n")
+
+            issues = manager.lint()["issues"]
+
+            self.assertFalse(any(issue["issue"] == "broken-wikilink" for issue in issues))
+
+    def test_lint_reports_source_schema_and_legacy_related_heading(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            write_page(root / "sources" / "one.md", "source.one", "## Related\n\n- [[sources/one]]\n")
+
+            issues = {issue["issue"] for issue in manager.lint()["issues"]}
+
+            self.assertIn("source-missing-zotero-binding", issues)
+            self.assertIn("legacy-related-heading", issues)
+
+    def test_validate_allows_preserved_root_items(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            (root / ".openclaw-wiki").mkdir()
+            (root / "inbox.md").write_text("# inbox\n", encoding="utf-8")
+            (root / "WIKI.md").write_text("# wiki\n", encoding="utf-8")
+
+            result = manager.validate()
+
+            self.assertTrue(result["success"])
+            self.assertEqual(result["forbidden_present"], [])
+
+    def test_pull_does_not_regenerate_index_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+
+            class PullManager(WikiSourceManager):
+                def zotero(self, endpoint):
+                    if endpoint == "/items/note1":
+                        return {"key": "note1", "data": {"itemType": "note", "parentItem": "parent1", "note": "<p>笔记</p>"}}
+                    if endpoint == "/items/parent1":
+                        return {"key": "parent1", "data": {"itemType": "journalArticle", "title": "父文献"}}
+                    raise AssertionError(endpoint)
+
+                def index(self):
+                    raise AssertionError("pull must not call index")
+
+            manager = PullManager({"wiki_root": str(root)})
+            (root / "AGENTS.md").write_text("# wiki\n", encoding="utf-8")
+            for name in ("sources", "syntheses", "concepts", "entities", "reports", "raw"):
+                (root / name).mkdir(exist_ok=True)
+
+            result = manager.pull(note_key="note1")
+
+            self.assertTrue(result["success"])
+            self.assertFalse(any(root.rglob("index.md")))
+
+    def test_index_method_does_not_create_index_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+
+            result = manager.index()
+
+            self.assertFalse(result["success"])
+            self.assertFalse(any(root.rglob("index.md")))
+
+    def test_pull_writes_single_source_note_to_parent_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+
+            class PullManager(WikiSourceManager):
+                def zotero(self, endpoint):
+                    if endpoint == "/items/note1":
+                        return {"key": "note1", "data": {"itemType": "note", "parentItem": "parent1", "note": "<h1>阅读笔记</h1><p>证据内容</p>"}}
+                    if endpoint == "/items/parent1":
+                        return {"key": "parent1", "data": {"itemType": "journalArticle", "title": "父文献"}}
+                    raise AssertionError(endpoint)
+
+            manager = self.manager(root)
+            manager.__class__ = PullManager
+            write_page(root / "sources" / "parent.md", "source.parent")
+            source_path = root / "sources" / "parent.md"
+            source_path.write_text(source_path.read_text(encoding="utf-8").replace("title: 测试页面", "title: 测试页面\nzotero_item_key: parent1"), encoding="utf-8")
+
+            result = manager.pull(note_key="note1")
+
+            self.assertTrue(result["success"])
+            self.assertIn("证据内容", source_path.read_text(encoding="utf-8"))
+            self.assertFalse(any((root / "syntheses").glob("*.md")))
+
+    def test_source_template_has_no_index_navigation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            manager = self.manager(Path(temp))
+
+            content = manager.source(
+                source_id="source.demo",
+                page_title="测试来源",
+                paper_title="测试文献",
+                item_key="ITEM1",
+                citekey=None,
+                attachment=None,
+                item_type="journalArticle",
+                doi=None,
+                raw_path=None,
+                creators=[],
+                year=None,
+                publication=None,
+                volume=None,
+                issue=None,
+                pages=None,
+                abstract=None,
+                url=None,
+            )
+
+            self.assertNotIn("## Related", content)
+            self.assertNotIn("index.md", content)
+
+    def test_source_template_meets_current_source_structure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            content = manager.source(
+                source_id="source.demo", page_title="测试来源", paper_title="测试文献",
+                item_key="ITEM1", citekey=None, attachment=None, item_type="journalArticle",
+                doi=None, raw_path=None, creators=[], year=None, publication=None,
+                volume=None, issue=None, pages=None, abstract=None, url=None,
+            )
+            path = root / "sources" / "demo.md"
+            path.write_text(content, encoding="utf-8")
+
+            issues = manager.lint()["issues"]
+
+            self.assertIn("createdAt:", content)
+            self.assertIn("updatedAt:", content)
+            self.assertIn("## 一句话总结", content)
+            self.assertIn("## 关键内容", content)
+            self.assertIn("## 待确认", content)
+            self.assertIn("## 相关链接", content)
+            self.assertFalse(any(issue["issue"] == "related-section-not-final" for issue in issues))
+
+    def test_frontmatter_supports_nested_yaml_lists(self):
+        from scripts.utils import frontmatter
+
+        metadata, _ = frontmatter(
+            "---\nsourceIds:\n  - doi/10.1000/example\nzotero_refs:\n  - key: ITEM1\n    role: primary\n---\n# 页面\n"
+        )
+
+        self.assertEqual(metadata["sourceIds"], ["doi/10.1000/example"])
+        self.assertEqual(metadata["zotero_refs"][0]["key"], "ITEM1")
+
+    def test_search_deduplicates_doi_and_normalized_title(self):
+        manager = SearchManager({})
+        papers = [
+            Paper(title="Memory and Attention", doi="https://doi.org/10.1000/ABC", source="semantic_scholar"),
+            Paper(title="Memory & Attention", doi="10.1000/abc", source="google_scholar"),
+            Paper(title="Independent Paper", source="arxiv"),
+        ]
+
+        unique, removed = manager.deduplicate(papers)
+
+        self.assertEqual(len(unique), 2)
+        self.assertEqual(removed, 1)
+
+    def test_push_requires_explicit_lossy_confirmation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            page = root / "syntheses" / "table.md"
+            page.write_text(
+                "---\npageType: synthesis\ntitle: 表格笔记\nzotero_parent_key: ITEM1\n---\n\n| A | B |\n|---|---|\n| 1 | 2 |\n",
+                encoding="utf-8",
+            )
+
+            result = manager.push("syntheses/table.md", yes=True)
+
+            self.assertFalse(result["success"])
+            self.assertIn("unsupported_markdown", result)
+
+    def test_manage_add_does_not_require_pull_only_argument(self):
+        calls = {}
+
+        class FakeManager:
+            def __init__(self, cfg):
+                pass
+
+            def add(self, **kwargs):
+                calls.update(kwargs)
+                return {"success": True}
+
+        args = SimpleNamespace(
+            manage_cmd="add", item_key="ITEM1", slug=None, title=None, note_title=None,
+            no_fulltext=False, overwrite=False, dry_run=True,
+        )
+        with patch("scripts.manage.WikiSourceManager", FakeManager):
+            result = cli.cmd_manage(args, {})
+
+        self.assertTrue(result["success"])
+        self.assertEqual(calls["item_key"], "ITEM1")
+
+    def test_manage_pull_passes_as_synthesis(self):
+        calls = {}
+
+        class FakeManager:
+            def __init__(self, cfg):
+                pass
+
+            def pull(self, **kwargs):
+                calls.update(kwargs)
+                return {"success": True}
+
+        args = SimpleNamespace(
+            manage_cmd="pull", note_key="NOTE1", parent_key=None, overwrite=False,
+            dry_run=True, as_synthesis=True,
+        )
+        with patch("scripts.manage.WikiSourceManager", FakeManager):
+            result = cli.cmd_manage(args, {})
+
+        self.assertTrue(result["success"])
+        self.assertTrue(calls["as_synthesis"])
+
+    def test_public_cli_excludes_retired_commands(self):
+        parser = cli.build_parser()
+        top_level = next(action for action in parser._actions if action.dest == "module")
+        manage_parser = top_level.choices["manage"]
+        manage_action = next(action for action in manage_parser._actions if action.dest == "manage_cmd")
+
+        self.assertEqual(set(top_level.choices), {"search", "manage"})
+        self.assertNotIn("summarize", manage_action.choices)
+        self.assertNotIn("query", manage_action.choices)
+        self.assertNotIn("index", manage_action.choices)

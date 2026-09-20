@@ -1,0 +1,20 @@
+# Codex 适配要点
+
+`researcher` 的基本逻辑来自 `src/`，Codex 适配版位于 `dist/codex/skills/researcher/`。适配仅改变入口和宿主约定，不改变证据导向的研究工作流。
+
+## 运行约定
+
+- 知识库根目录使用统一配置名 `wiki_root`，优先读取 `WIKI_ROOT`，未设置时默认 `~/.agents/wiki`。
+- 文献条目由本地 Zotero API 创建和同步；写回 Zotero 前必须显式确认。
+- 单篇 Zotero 笔记默认写入父条目对应的 `sources/` 页面；只有多来源综合笔记才使用 `--as-synthesis`。
+- wiki 的 embedding、精确/关键词检索与 RAG 查询使用 gbrain MCP；`obsidian-cli` 仅处理笔记内容层操作，且不提供 `manage query`。
+- 不生成或维护 `index.md`；知识关联由 Obsidian 链接和图谱呈现。
+- WebDAV 附件使用 HTTPS 直接上传或下载，不依赖 `rclone` 或本地挂载。
+
+## 配置安全
+
+- 发布版 `scripts/config.json` 只能使用环境变量占位符。
+- 本地安装时保留既有 `scripts/config.json`，不从发布版覆盖。
+- 不在笔记、日志或命令输出中写入 API 密钥、WebDAV 密码或个人绝对路径。
+
+完整迁移和同步规则见 [`docs/researcher-codex-adaptation.md`](../../docs/researcher-codex-adaptation.md)。

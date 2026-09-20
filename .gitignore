@@ -1,0 +1,7 @@
+﻿__pycache__/
+*.pyc
+scripts/config.json
+.env
+.env.local
+/test/*.json
+/test/*-report-*.md

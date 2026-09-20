@@ -1,0 +1,136 @@
+---
+name: researcher
+description: 科研检索、阅读、写作与审计技能。用于文献搜索、Zotero 条目与笔记同步、wiki 来源页维护、综述/实证/元分析写作支撑、APA 7 与 Quarto 排版，以及知识库校验与归档。
+metadata:
+  dependencies:
+    environment:
+      - name: SEMANTIC_SCHOLAR_API_KEY
+        required: true
+        used_by: "scripts/main.py search --source semantic_scholar"
+        value_from: "scripts/config.json: semantic_scholar.api_key"
+      - name: ZOTERO_USER_ID
+        required: true
+        used_by: "scripts/main.py manage push --yes"
+        value_from: "scripts/config.json: zotero.library_id"
+      - name: ZOTERO_API_KEY
+        required: true
+        used_by: "scripts/main.py manage push --yes"
+        value_from: "scripts/config.json: zotero.api_key"
+    local_paths:
+      - name: wiki_root
+        path: "${WIKI_ROOT}（未配置时默认 ~/.agents/wiki）"
+        used_by: wiki 管理、校验、同步与写入
+      - name: researcher_config
+        path: scripts/config.json
+        used_by: 搜索、管理、汇总与本地配置读取
+    local_services:
+      - name: gbrain MCP
+        service: gbrain
+        used_by: 知识库向量化、精确检索、混合 RAG 查询与结构提取
+      - name: Zotero Desktop local API
+        url: http://127.0.0.1:23119
+        used_by: 本地读取、附件与全文提取
+      - name: Zotero Web API
+        url: https://api.zotero.org
+        used_by: 写入父条目下的 child note
+    required_skills:
+      - name: zotero:Zotero
+      - name: obsidian-markdown
+      - name: obsidian-cli
+---
+# Researcher
+
+`researcher` 是科研工作台入口，用来支持文献检索、阅读、笔记同步、综述写作和审计检查。
+
+## 适用场景
+
+- 使用 Jina、Exa、Tavily 与 Semantic Scholar 发现、筛选和核验候选文献。
+- 从 Zotero 创建一对一 `sources/` 页面，并在 Zotero note 与 wiki 来源页或多来源 `syntheses/` 之间同步。
+- 维护 wiki 的 `sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/` 与 `raw/` 结构，检查链接、YAML 和 Zotero 绑定。
+- 通过 WebDAV 上传或下载 PDF、补充材料与其他 `raw/` 附件。
+- 使用 Obsidian CLI 读取、编辑、追加笔记内容，维护属性、标签、任务和反向链接。
+- 使用 gbrain MCP 生成 embedding，执行精确/关键词检索、混合 RAG 查询及链接/时间线提取。
+- 为综述、实证研究、元分析、APA 7、Quarto、数据可得性和终稿审计提供可追溯的来源与知识库支撑。
+
+## 工作原则
+
+1. 先理解研究问题、对象、变量、场景和产出形式。
+2. 再检索，优先使用可追溯的学术来源。
+3. 先分层证据，再写叙述，不把工具输出直接当结论。
+4. 只写有来源支撑的内容，不虚构 DOI、作者、年份、样本量或统计结果。
+5. 遇到 Zotero 与 wiki 不一致时，先报告 drift，再建议修复。
+
+## 目录约定
+
+- `scripts/`：Python 入口和业务逻辑
+- `assets/`：模板、样式与静态资源
+- `references/`：流程、规范、标准和写作指南
+- `docs/`：技能说明和结构说明
+
+## 知识库操作
+
+`researcher` 使用 wiki 作为科研知识库。外部文献发现、wiki 结构与 Zotero 同步、笔记内容编辑、RAG 检索分别由不同工具负责，不能相互替代。
+
+### 外部检索
+
+- Jina MCP：网页阅读、网页搜索与内容提取。
+- Exa MCP：语义网页检索与研究型发现。
+- Tavily MCP：联网检索与结果补充。
+- Semantic Scholar：可核验的学术元数据检索；通过 Python 编排入口调用：
+
+```powershell
+python skills/scripts/main.py search --keyword "working memory" --limit 10 --dry-run
+python skills/scripts/main.py search --keyword "working memory" --source semantic_scholar --limit 10
+```
+
+外部检索结果是候选来源，写入结论前仍需核对原始文献、DOI 与 Zotero 元数据。
+
+### manager 与 Zotero 同步
+
+`manager` 负责 wiki 结构检查、source 管理、Zotero 笔记同步与 WebDAV 附件传递：
+
+```powershell
+python skills/scripts/main.py manage stats
+python skills/scripts/main.py manage validate
+python skills/scripts/main.py manage lint
+python skills/scripts/main.py manage list
+python skills/scripts/main.py manage get --source-id source.example
+python skills/scripts/main.py manage filter --has-zotero-key true
+python skills/scripts/main.py manage search --keyword memory
+python skills/scripts/main.py manage add --item-key TSGZHJMK --dry-run
+python skills/scripts/main.py manage pull --note-key ERZMJJTP --dry-run
+python skills/scripts/main.py manage pull --note-key ERZMJJTP --as-synthesis
+python skills/scripts/main.py manage push --file syntheses/example.md --yes
+python skills/scripts/main.py manage upload --file-path <pdf-path>
+python skills/scripts/main.py manage download --remote-url <webdav-url> --target-path raw/<filename>.pdf
+```
+
+`manage push` 会先预览 HTML；页面含表格、引用块、任务、图片或 wikilink 时，必须额外指定 `--allow-lossy` 才能允许有损转换写入 Zotero。
+
+### Obsidian 笔记操作
+
+`obsidian-cli` 负责 wiki Markdown 笔记的读取、创建、编辑、属性与关系维护。
+
+- `obsidian help`：查看当前版本的完整帮助
+- `obsidian read file="笔记名"`：读取笔记
+- `obsidian create name="笔记名" content="内容"`：创建笔记
+- `obsidian append file="笔记名" content="追加内容"`：追加内容
+- `obsidian backlinks file="笔记名"`：查看反向链接
+- `obsidian tasks daily todo`：查看待办任务
+- `obsidian tags sort=count counts`：按数量查看标签
+- `obsidian property:set name="status" value="done" file="笔记名"`：设置属性
+- `obsidian daily:read`：读取日记
+- `obsidian daily:append content="内容"`：追加日记
+
+### gbrain MCP 检索与 RAG
+
+gbrain 通过 Codex 已注册的 MCP 服务使用，负责所有知识库 embedding、精确/关键词检索与 RAG 查询。
+
+- `gbrain embed`：生成或刷新指定页面、全部页面或过期页面的 embedding。
+- `gbrain search`：精确/关键词检索，适合已知术语、标题或文件线索。
+- `gbrain query`：混合 RAG 查询，结合向量、关键词与查询扩展；可使用 `limit`、`detail`、`adaptive_return` 等参数控制返回范围。
+- `gbrain extract`：提取链接、时间线或全部结构信息，保持与 Markdown 知识库的关系同步。
+
+RAG 命中只提供知识库线索；涉及学术结论时必须回到 source 页面、原始文献或 Zotero 条目核验。
+
+

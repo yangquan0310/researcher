@@ -1,0 +1,308 @@
+﻿# Researcher 命令手册
+
+本文档说明 `researcher` 技能对外可用的命令、参数和行为约定。  
+迁移与适配说明见 [`researcher-codex-adaptation.md`](researcher-codex-adaptation.md)。
+
+## 总览
+
+`researcher` 目前提供三个一级入口：
+
+- `search`
+- `manage`
+
+其中 `manage` 负责 wiki、Zotero 和 WebDAV 相关操作。
+
+## `search`
+
+文献检索入口。根据关键词自动路由到合适的检索器，也可以手动指定单一来源或多来源。
+
+### 用法
+
+```powershell
+python src/scripts/main.py search --keyword "working memory" [options]
+```
+
+### 参数
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---:|---|---|
+| `--keyword` | 字符串 | 是 | 无 | 检索关键词。 |
+| `--source` | 字符串 | 否 | 无 | 强制指定单一来源，如 `cnki`、`semantic_scholar`、`google_scholar`、`arxiv`。 |
+| `--sources` | 字符串 | 否 | 无 | 多来源检索，逗号分隔，如 `cnki,semantic_scholar`。 |
+| `--limit` | 整数 | 否 | `20` | 返回结果上限。 |
+| `--year-min` | 整数 | 否 | 无 | 最小年份过滤。 |
+| `--year-max` | 整数 | 否 | 无 | 最大年份过滤。 |
+| `--topic` | 字符串 | 否 | `general` | 生成报告时使用的主题名。 |
+| `--dry-run` | 布尔开关 | 否 | 关闭 | 仅检索，不写入 wiki 报告。 |
+
+### 行为
+
+- 未指定 `--source` 或 `--sources` 时，系统会根据关键词自动判断主来源和备用来源。
+- 中文关键词通常优先 `cnki`。
+- 带明显 arXiv 特征的英文关键词会优先 `arxiv`。
+- 结果可能写入 `reports/` 下的检索报告，除非启用 `--dry-run`。
+
+### 示例
+
+```powershell
+python src/scripts/main.py search --keyword "working memory" --limit 10
+python src/scripts/main.py search --keyword "working memory" --source semantic_scholar --dry-run
+python src/scripts/main.py search --keyword "认知负荷" --sources cnki,semantic_scholar --topic cognition
+```
+
+## `manage`
+
+wiki 工作台入口。用于检查、查询、整理、同步和维护 wiki 数据。
+
+### 用法
+
+```powershell
+python src/scripts/main.py manage <subcommand> [options]
+```
+
+## `manage validate`
+
+检查 wiki 结构与数据完整性。
+
+### 参数
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---:|---|---|
+| `--source-wiki` | 路径 | 否 | 无 | 可选的源 wiki 路径。 |
+
+### 行为
+
+- 适合在发布前或批量同步后执行。
+- 主要用于确认目录结构、frontmatter、索引和来源关系是否符合约定。
+
+### 示例
+
+```powershell
+python src/scripts/main.py manage validate
+python src/scripts/main.py manage validate --source-wiki <wiki-path>
+```
+
+## `manage lint`
+
+执行 wiki 内容检查。
+
+### 参数
+
+无额外参数。
+
+### 示例
+
+```powershell
+python src/scripts/main.py manage lint
+```
+
+## `manage list`
+
+列出所有 wiki `source` 页面。
+
+### 参数
+
+无额外参数。
+
+### 示例
+
+```powershell
+python src/scripts/main.py manage list
+```
+
+## `manage get`
+
+获取指定 `source` 页面详情。
+
+### 参数
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---:|---|---|
+| `--source-id` | 字符串 | 是 | 无 | 要获取的 `source` 页面 ID。 |
+
+### 示例
+
+```powershell
+python src/scripts/main.py manage get --source-id source.smith-2024-memory
+```
+
+## `manage filter`
+
+按条件筛选 `source` 页面。
+
+### 参数
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---:|---|---|
+| `--has-zotero-key` | 布尔值字符串 | 否 | 无 | 仅保留含 Zotero item key 的页面。 |
+| `--has-doi` | 布尔值字符串 | 否 | 无 | 仅保留含 DOI 的页面。 |
+| `--page-type` | 字符串 | 否 | 无 | 按 `pageType` 过滤，例如 `source`、`synthesis`、`report`。 |
+
+### 示例
+
+```powershell
+python src/scripts/main.py manage filter --has-zotero-key true
+python src/scripts/main.py manage filter --has-doi false --page-type source
+```
+
+## `manage stats`
+
+输出 wiki 统计信息。
+
+### 参数
+
+无额外参数。
+
+### 示例
+
+```powershell
+python src/scripts/main.py manage stats
+```
+
+## `manage search`
+
+按标题关键词搜索 wiki 中的 `source` 页面。
+
+### 参数
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---:|---|---|
+| `--keyword` | 字符串 | 是 | 无 | 标题模糊搜索关键词。 |
+
+### 示例
+
+```powershell
+python src/scripts/main.py manage search --keyword memory
+```
+
+## `manage add`
+
+将 Zotero 项目导入为 wiki `source` 页面。
+
+### 参数
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---:|---|---|
+| `--item-key` | 字符串 | 是 | 无 | Zotero item key。 |
+| `--slug` | 字符串 | 否 | 自动生成 | 自定义页面 slug。 |
+| `--title` | 字符串 | 否 | 自动生成 | 自定义论文标题。 |
+| `--note-title` | 字符串 | 否 | 自动生成 | 自定义页面标题。 |
+| `--no-fulltext` | 布尔开关 | 否 | 关闭 | 禁止抓取全文。 |
+| `--overwrite` | 布尔开关 | 否 | 关闭 | 覆盖已存在页面。 |
+| `--dry-run` | 布尔开关 | 否 | 关闭 | 仅模拟，不写文件。 |
+
+### 示例
+
+```powershell
+python src/scripts/main.py manage add --item-key TSGZHJMK
+python src/scripts/main.py manage add --item-key TSGZHJMK --dry-run
+python src/scripts/main.py manage add --item-key TSGZHJMK --overwrite --no-fulltext
+```
+
+## `manage pull`
+
+默认将 Zotero 笔记写入其父 Zotero 条目对应的 `sources/` 页面。只有确认笔记属于多来源综合时，才使用 `--as-synthesis` 写入 `syntheses/`。
+
+### 参数
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---:|---|---|
+| `--note-key` | 字符串 | 否 | 无 | 指定单个 Zotero note key。 |
+| `--parent-key` | 字符串 | 否 | 无 | 按父条目拉取子笔记。 |
+| `--overwrite` | 布尔开关 | 否 | 关闭 | 覆盖已有文件。 |
+| `--dry-run` | 布尔开关 | 否 | 关闭 | 仅模拟，不写文件。 |
+| `--as-synthesis` | 布尔开关 | 否 | 关闭 | 确认多来源综合后，创建或更新 `syntheses/` 页面。 |
+
+### 示例
+
+```powershell
+python src/scripts/main.py manage pull --note-key ERZMJJTP
+python src/scripts/main.py manage pull --parent-key ABCD1234 --dry-run
+python src/scripts/main.py manage pull --note-key ERZMJJTP --as-synthesis
+```
+
+## `manage push`
+
+将 wiki `syntheses/` 页面推送回 Zotero 笔记。
+
+### 参数
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---:|---|---|
+| `--file` | 路径 | 是 | 无 | 要推送的 wiki Markdown 文件。 |
+| `--parent-key` | 字符串 | 否 | 无 | 新建 Zotero note 时的父条目 key。 |
+| `--yes` | 布尔开关 | 否 | 关闭 | 确认写入操作。 |
+| `--dry-run` | 布尔开关 | 否 | 关闭 | 仅模拟，不写入 Zotero。 |
+| `--allow-lossy` | 布尔开关 | 否 | 关闭 | 确认接受表格、引用块、任务、图片、wikilink 等不支持 Markdown 的有损转换。 |
+
+推送预览会返回 HTML 预览。若页面包含无法无损转换的 Markdown，命令会停止；只有同时指定 `--allow-lossy` 和 `--yes` 才会写入 Zotero。
+
+### 示例
+
+```powershell
+python src/scripts/main.py manage push --file syntheses\example.md --yes
+python src/scripts/main.py manage push --file syntheses\example.md --parent-key ABCD1234 --dry-run
+python src/scripts/main.py manage push --file syntheses\example.md --allow-lossy --yes
+```
+
+## `manage upload`
+
+上传 PDF 等 WebDAV 附件。
+
+### 参数
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---:|---|---|
+| `--file-path` | 路径 | 是 | 无 | 本地文件路径。 |
+| `--remote-path` | 字符串 | 否 | 自动生成 | WebDAV 目标路径。未指定时，使用 `webdav.remote_root` 加文件名。 |
+
+### 行为
+
+- 适合上传 PDF、补充材料、附件扫描件等文件。
+- 上传位置由 Zotero 的 WebDAV 配置和 `--remote-path` 决定，不强制绑定本地 `raw/`。
+- 传输通过 HTTPS 直连 WebDAV，不再依赖 `rclone`。
+
+### 示例
+
+```powershell
+python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --remote-path remote:research/papers/paper.pdf
+python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf
+```
+
+## `manage download`
+
+从 WebDAV 下载附件。
+
+### 参数
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---:|---|---|
+| `--remote-url` | 字符串 | 是 | 无 | 远程文件 URL。 |
+| `--target-path` | 路径 | 是 | 无 | 本地保存路径。 |
+
+### 行为
+
+- 适合下载 PDF 或其他 WebDAV 附件到本地。
+- 下载默认保存到 `wiki/raw/`。
+- 会自动创建目标目录。
+
+### 示例
+
+```powershell
+python src/scripts/main.py manage download --remote-url https://example.com/paper.pdf --target-path paper.pdf
+python src/scripts/main.py manage download --remote-url https://example.com/paper.pdf --target-path raw\paper.pdf
+```
+
+## 返回格式
+
+大多数命令会输出 JSON，通常包含：
+
+- `success`
+- `error`
+- 以及命令专属字段，例如 `papers`、`stats`、`file`、`output_path`、`remote_path`
+
+## 约定
+
+- `source-id` 指 wiki 中的唯一页面 ID，例如 `source.xxx`
+- `pageType` 常见值包括 `source`、`synthesis`、`concept`、`entity`、`report`
+- 文件路径参数通常接受 Windows 本地路径，也可接受相对路径
