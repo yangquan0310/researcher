@@ -5,8 +5,8 @@
 ## 能力边界
 
 - 外部检索：通过 Jina、Exa、Tavily MCP 发现网页与研究线索，并用 Semantic Scholar 检索和核验论文与引用元数据。
-- 本地知识库管理：维护 `wiki/` 下的来源、综合笔记、概念、实体、报告和原始附件；同步 Zotero 条目与笔记。
-- 附件传递：通过 HTTPS 直连 WebDAV，或通过 rclone 私有远端同步坚果云中的 PDF、补充材料等附件。
+- 本地知识库管理：本地 Zotero 服务读取条目与全文，Zotero Web API 同步确认后的条目和笔记；维护 `wiki/` 下的来源、综合笔记、概念、实体、报告和原始附件。
+- 附件传递：坚果云通过 HTTPS 直连 WebDAV，或通过 rclone 私有远端同步 PDF、补充材料等附件；下载统一保存至 `wiki/raw/`。
 - 笔记内容操作：使用 Obsidian CLI 读取、创建、编辑 Markdown 笔记及其属性、标签、任务和链接。
 - RAG：使用 gbrain MCP 生成 embedding，执行关键词检索、混合 RAG 查询与结构信息提取。
 - 论文排版：使用 Quarto 进行文稿渲染、APA 7 排版与引用核验。

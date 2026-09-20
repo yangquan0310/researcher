@@ -419,6 +419,21 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
         self.assertEqual(target, "jianguoyun:raw/paper.pdf")
 
+    @patch("scripts.manage.attachments.subprocess.run")
+    def test_attachment_download_relative_raw_path_stays_in_wiki_raw(self, run):
+        run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
+        with tempfile.TemporaryDirectory() as temp, patch("scripts.manage.attachments.WIKI_ROOT", Path(temp)):
+            result = AttachmentManager({"webdav": {"backend": "rclone", "rclone_remote": "jianguoyun:"}}).download("raw/paper.pdf", "raw/paper.pdf")
+
+            self.assertTrue(result["success"])
+            self.assertEqual(Path(result["downloaded_path"]), Path(temp) / "raw" / "paper.pdf")
+
+    def test_attachment_download_rejects_relative_path_outside_raw(self):
+        result = AttachmentManager({"webdav": {"backend": "rclone", "rclone_remote": "jianguoyun:"}}).download("raw/paper.pdf", "paper.pdf")
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["error"], "target_path must be under wiki/raw")
+
     def test_public_cli_excludes_retired_commands(self):
         parser = cli.build_parser()
         top_level = next(action for action in parser._actions if action.dest == "module")

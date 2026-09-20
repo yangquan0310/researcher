@@ -77,9 +77,10 @@ metadata:
 ## 适用场景
 
 - 使用 Jina、Exa、Tavily 与 Semantic Scholar 发现、筛选和核验候选文献。
+- 本地 Zotero 服务负责条目读取、附件与全文提取；Zotero Web API 负责可确认的条目和子笔记同步写入。
 - 从 Zotero 创建一对一 `sources/` 页面，并在 Zotero note 与 wiki 来源页或多来源 `syntheses/` 之间同步。
 - 维护 wiki 的 `sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/` 与 `raw/` 结构，检查链接、YAML 和 Zotero 绑定。
-- 通过 HTTPS WebDAV 或私有 rclone 坚果云远端上传、下载和同步 PDF、补充材料与其他 `raw/` 附件。
+- 坚果云负责独立附件云服务：通过 HTTPS WebDAV 或私有 rclone 远端上传、下载和同步 PDF、补充材料与其他 `raw/` 附件；下载必须指定并落入 `raw/`。
 - 使用 Obsidian CLI 读取、编辑、追加笔记内容，维护属性、标签、任务和反向链接。
 - 使用 gbrain MCP 生成 embedding，执行精确/关键词检索、混合 RAG 查询及链接/时间线提取。
 - 为综述、实证研究、元分析、APA 7、Quarto、数据可得性和终稿审计提供可追溯的来源与知识库支撑。
