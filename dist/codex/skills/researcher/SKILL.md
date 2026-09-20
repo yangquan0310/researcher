@@ -64,7 +64,7 @@ metadata:
         used_by: 写入父条目下的 child note
       - name: Semantic Scholar API
         url: https://api.semanticscholar.org
-        used_by: 可核验的学术元数据检索
+        used_by: 论文与引用元数据检索、核验
     required_skills:
       - name: zotero:Zotero
       - name: obsidian-markdown
@@ -108,7 +108,7 @@ metadata:
 - Jina MCP：网页阅读、网页搜索与内容提取。
 - Exa MCP：语义网页检索与研究型发现。
 - Tavily MCP：联网检索与结果补充。
-- Semantic Scholar：可核验的学术元数据检索；通过 Python 编排入口调用：
+- Semantic Scholar：论文与引用元数据检索、核验；通过 Python 编排入口调用：
 
 ```powershell
 python skills/scripts/main.py search --keyword "working memory" --limit 10 --dry-run

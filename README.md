@@ -4,7 +4,7 @@
 
 ## 能力边界
 
-- 外部检索：通过 Jina、Exa、Tavily MCP 发现网页与研究线索，并用 Semantic Scholar 核验学术元数据。
+- 外部检索：通过 Jina、Exa、Tavily MCP 发现网页与研究线索，并用 Semantic Scholar 检索和核验论文与引用元数据。
 - 本地知识库管理：维护 `wiki/` 下的来源、综合笔记、概念、实体、报告和原始附件；同步 Zotero 条目与笔记。
 - 附件传递：通过 HTTPS 直连 WebDAV 上传或下载 PDF、补充材料等附件；不依赖 `rclone`。
 - 笔记内容操作：使用 Obsidian CLI 读取、创建、编辑 Markdown 笔记及其属性、标签、任务和链接。
