@@ -262,7 +262,7 @@ python src/scripts/main.py manage push --file syntheses\example.md --allow-lossy
 
 - 适合上传 PDF、补充材料、附件扫描件等文件。
 - 上传位置由 Zotero 的 WebDAV 配置和 `--remote-path` 决定，不强制绑定本地 `raw/`。
-- 传输通过 HTTPS 直连 WebDAV，不再依赖 `rclone`。
+- 默认通过 HTTPS 直连 WebDAV；配置 `webdav.rclone_remote` 后，可用 `--backend rclone` 调用私有 rclone 远端同步坚果云。账号、密码和 rclone 配置路径仅可由环境变量或本机私有 rclone 配置提供。
 
 ### 示例
 
