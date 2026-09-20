@@ -253,7 +253,7 @@ class WikiSourceManager:
         if not root.exists():
             return []
         return [
-            p for p in sorted(root.glob("*.md"))
+            p for p in sorted(root.rglob("*.md"))
             if p.name != "index.md" and not p.name.startswith("_")
         ]
 

@@ -101,7 +101,7 @@ def cmd_manage(args, cfg):
             manager.webdav["backend"] = args.backend
         return manager.download(args.remote_url, args.target_path)
     if args.manage_cmd == "audit":
-        return interoperability.audit(args.scope, args.collection_key, args.report, args.daily)
+        return interoperability.audit(args.scope, args.collection_key, args.report)
     if args.manage_cmd == "backfill":
         return interoperability.backfill(args.scope, args.collection_key, args.from_report, args.dry_run, args.yes)
     if args.manage_cmd == "publish":
@@ -178,7 +178,6 @@ def build_parser() -> argparse.ArgumentParser:
     sp_audit.add_argument("--collection-key")
     sp_audit.add_argument("--report")
     sp_audit.add_argument("--json", action="store_true", help="兼容选项；manage 默认输出 JSON")
-    sp_audit.add_argument("--daily", action="store_true", help="记录每日审计差异状态")
     sp_backfill = sp.add_parser("backfill", help="从 Zotero 批量补建缺失 source")
     sp_backfill.add_argument("--scope", default="all")
     sp_backfill.add_argument("--collection-key")
