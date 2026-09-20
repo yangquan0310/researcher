@@ -814,6 +814,7 @@ class WikiSourceManager:
         for mode in ("local", "web"):
             try:
                 records: list[dict] = []
+                excluded = {"attachment": 0, "note": 0, "annotation": 0, "deleted": 0}
                 start, total = 0, None
                 while total is None or start < total:
                     query = urllib.parse.urlencode({"limit": 100, "start": start})
@@ -829,12 +830,18 @@ class WikiSourceManager:
                         header_total = response.headers.get("Total-Results")
                     if not isinstance(payload, list):
                         raise RuntimeError("Zotero inventory response is not a list")
-                    records.extend(self._zotero_record(item) for item in payload if self._top_level(item))
+                    for item in payload:
+                        data = item.get("data", item)
+                        reason = "deleted" if data.get("deleted") else data.get("itemType")
+                        if reason in excluded:
+                            excluded[reason] += 1
+                        elif self._top_level(item):
+                            records.append(self._zotero_record(item))
                     start += len(payload)
-                    total = int(header_total) if header_total and header_total.isdigit() else start
-                    if not payload:
+                    total = int(header_total) if header_total and header_total.isdigit() else None
+                    if not payload or (total is None and len(payload) < 100):
                         break
-                return records, {"zotero_access": mode, "zotero_total": len(records), "collection_key": collection_key}
+                return records, {"zotero_access": mode, "zotero_total": len(records), "zotero_api_total": total or start, "zotero_excluded": excluded, "collection_key": collection_key}
             except Exception as exc:
                 failures.append(f"{mode}: {exc}")
         raise RuntimeError("Zotero inventory blocked; " + "; ".join(failures))
