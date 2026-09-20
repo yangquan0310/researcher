@@ -89,6 +89,7 @@ python src/scripts/main.py manage push --file syntheses/example.md --yes
 python src/scripts/main.py manage upload --file-path <pdf-path> --remote-path <webdav-path>
 python src/scripts/main.py manage upload --backend rclone --file-path <pdf-path> --remote-path raw/<filename>.pdf
 python src/scripts/main.py manage download --remote-url <webdav-url> --target-path raw/<filename>.pdf
+python src/scripts/main.py summarize --source-id source.example --pdf-path raw/paper.pdf
 python src/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
 python src/scripts/main.py manage backfill --scope all --dry-run
 python src/scripts/main.py manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run

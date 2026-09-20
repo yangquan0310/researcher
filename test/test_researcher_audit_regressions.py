@@ -469,7 +469,28 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         manage_parser = top_level.choices["manage"]
         manage_action = next(action for action in manage_parser._actions if action.dest == "manage_cmd")
 
-        self.assertEqual(set(top_level.choices), {"search", "manage"})
-        self.assertNotIn("summarize", manage_action.choices)
+        self.assertEqual(set(top_level.choices), {"search", "summarize", "manage"})
         self.assertNotIn("query", manage_action.choices)
         self.assertNotIn("index", manage_action.choices)
+
+    def test_summarize_updates_source_with_standard_sections(self):
+        from scripts.summarize import Summarizer
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "sources" / "demo.md"
+            source.parent.mkdir()
+            source.write_text(
+                "---\npageType: source\nid: source.demo\ntitle: Demo 2026 - Paper\nzotero_item_key: ABCD1234\n"
+                "zotero_doi: 10.1000/demo\n---\n# Demo 2026 - Paper\n",
+                encoding="utf-8",
+            )
+
+            result = Summarizer({"wiki_root": str(root)}).summarize("source.demo", abstract="这是可核验的摘要内容。")
+
+            content = source.read_text(encoding="utf-8")
+            self.assertTrue(result["success"])
+            self.assertEqual(result["output_path"], str(source))
+            for heading in ("## 一句话总结", "## 题录", "## 关键内容", "## 待确认", "## 相关链接"):
+                self.assertIn(heading, content)
+            self.assertIn("这是可核验的摘要内容。", content)
