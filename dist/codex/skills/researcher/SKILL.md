@@ -4,6 +4,18 @@ description: 科研检索、阅读、写作与审计技能。用于文献搜索�
 metadata:
   dependencies:
     environment:
+      - name: JINA_API_KEY
+        required: true
+        used_by: Jina MCP 的网页阅读、搜索与内容提取
+        value_from: 环境变量或 MCP 服务配置
+      - name: EXA_API_KEY
+        required: true
+        used_by: Exa MCP 的语义网页检索与研究型发现
+        value_from: 环境变量或 MCP 服务配置
+      - name: TAVILY_API_KEY
+        required: true
+        used_by: Tavily MCP 的联网检索与结果补充
+        value_from: 环境变量或 MCP 服务配置
       - name: SEMANTIC_SCHOLAR_API_KEY
         required: true
         used_by: "scripts/main.py search --source semantic_scholar"
