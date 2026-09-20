@@ -22,17 +22,37 @@ metadata:
         used_by: wiki 管理、校验、同步与写入
       - name: researcher_config
         path: scripts/config.json
-        used_by: 搜索、管理、汇总与本地配置读取
-    local_services:
+        used_by: 搜索、管理与本地配置读取
+    local_applications:
+      - name: Obsidian
+        command: obsidian
+        used_by: wiki Markdown 笔记的读取、创建、编辑、属性与关系维护
+      - name: Zotero Desktop
+        local_api: http://127.0.0.1:23119
+        used_by: 本地条目读取、附件与全文提取
+      - name: Quarto
+        command: quarto
+        used_by: Quarto 文稿渲染、APA 7 排版与编译前引用核验
+    mcp_services:
       - name: gbrain MCP
         service: gbrain
         used_by: 知识库向量化、精确检索、混合 RAG 查询与结构提取
-      - name: Zotero Desktop local API
-        url: http://127.0.0.1:23119
-        used_by: 本地读取、附件与全文提取
+      - name: Jina MCP
+        service: jina
+        used_by: 网页阅读、网页搜索与内容提取
+      - name: Exa MCP
+        service: exa
+        used_by: 语义网页检索与研究型发现
+      - name: Tavily MCP
+        service: tavily
+        used_by: 联网检索与结果补充
+    external_services:
       - name: Zotero Web API
         url: https://api.zotero.org
         used_by: 写入父条目下的 child note
+      - name: Semantic Scholar API
+        url: https://api.semanticscholar.org
+        used_by: 可核验的学术元数据检索
     required_skills:
       - name: zotero:Zotero
       - name: obsidian-markdown
