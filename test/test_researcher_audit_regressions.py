@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from scripts.manage.manager import WikiSourceManager
+from scripts.manage.interoperability import InteroperabilityManager, normalize_doi, normalize_isbn
 from scripts.search.base import Paper
 from scripts.search.manager import SearchManager
 from scripts import main as cli
@@ -268,6 +269,48 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
         self.assertTrue(result["success"])
         self.assertTrue(calls["as_synthesis"])
+
+    def test_interoperability_normalizes_strong_identifiers(self):
+        self.assertEqual(normalize_doi("https://doi.org/10.1000/ABC)."), "10.1000/abc")
+        self.assertEqual(normalize_isbn("0-306-40615-2"), "0306406152")
+        self.assertEqual(normalize_isbn("0-306-40615-3"), "")
+
+    def test_audit_detects_duplicate_invalid_and_missing_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            for name, key, doi in (("one", "ITEM0001", "10.1000/one"), ("two", "ITEM0001", "10.1000/two"), ("three", "BAD00001", "")):
+                (root / "sources" / f"{name}.md").write_text(
+                    f"---\npageType: source\nid: source.{name}\ntitle: {name}\nzotero_item_key: {key}\nzotero_doi: {doi}\n---\n# {name}\n",
+                    encoding="utf-8",
+                )
+            (root / "syntheses" / "review.md").write_text(
+                "---\npageType: synthesis\nid: synthesis.review\ntitle: review\n---\n[[sources/one]]\n",
+                encoding="utf-8",
+            )
+            item = {
+                "key": "ITEM0001", "title": "one", "citekey": "one2026", "tags": [],
+                "data": {"itemType": "journalArticle", "title": "one", "DOI": "10.1000/one", "tags": []},
+                "identifiers": {"doi": "10.1000/one", "arxiv": "", "pmid": "", "isbn": "", "citekey": "one2026"},
+            }
+            manager.zotero_inventory = lambda collection_key=None: ([item, {**item, "key": "ITEM0002", "title": "orphan", "data": {"itemType": "book", "title": "orphan", "tags": []}}], {"zotero_access": "mock", "zotero_total": 2})
+
+            result = InteroperabilityManager(manager).audit()
+
+            self.assertTrue(result["success"])
+            self.assertFalse(result["consistent"])
+            self.assertTrue(any(row["issue"] == "duplicate-zotero-item-key" for row in result["conflicts"]))
+            self.assertTrue(any(row["issue"] == "source-item-key-not-found" for row in result["items"]))
+            self.assertTrue(any(row["issue"] == "zotero-item-without-source" for row in result["items"]))
+
+    def test_standard_manage_result_keeps_legacy_fields_and_uses_strict_consistency(self):
+        args = SimpleNamespace(manage_cmd="lint", dry_run=False, scope="wiki")
+        result = cli.standard_manage_result({"success": False, "issues": [{"issue": "broken"}]}, args)
+
+        self.assertTrue(result["success"])
+        self.assertFalse(result["consistent"])
+        self.assertEqual(result["items"], result["issues"])
+        self.assertEqual(result["schema_version"], "1.0")
 
     def test_public_cli_excludes_retired_commands(self):
         parser = cli.build_parser()

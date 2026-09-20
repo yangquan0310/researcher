@@ -88,9 +88,17 @@ python src/scripts/main.py manage pull --note-key ERZMJJTP --as-synthesis
 python src/scripts/main.py manage push --file syntheses/example.md --yes
 python src/scripts/main.py manage upload --file-path <pdf-path> --remote-path <webdav-path>
 python src/scripts/main.py manage download --remote-url <webdav-url> --target-path raw/<filename>.pdf
+python src/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
+python src/scripts/main.py manage backfill --scope all --dry-run
+python src/scripts/main.py manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
+python src/scripts/main.py manage refresh --source-file sources/example.md --dry-run
+python src/scripts/main.py manage publish --source-file sources/example.md --dry-run
+python src/scripts/main.py manage tag --dry-run
 ```
 
 `manage push` 在 Markdown 内容可能发生有损转换时会停止。只有在确认风险后，才可同时使用 `--allow-lossy --yes` 写入 Zotero。
+
+`manage audit` 读取 Zotero、`sources/` 和 `syntheses/`，报告缺失绑定、重复绑定、强标识符冲突、元数据漂移与反向 tag 缺失。所有 `manage` 命令使用统一 JSON：`success` 表示命令是否成功执行，`consistent` 表示知识库是否一致；只有 `--strict` 会因一致性问题返回非零。`backfill`、`bind`、`refresh`、`publish` 与 `tag` 均需先预览，再以 `--yes` 明确确认写入。
 
 ### Obsidian 笔记操作
 

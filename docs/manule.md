@@ -5,12 +5,14 @@
 
 ## 总览
 
-`researcher` 目前提供三个一级入口：
+`researcher` 目前提供两个一级入口：
 
 - `search`
 - `manage`
 
 其中 `manage` 负责 wiki、Zotero 和 WebDAV 相关操作。
+
+所有 `manage` 命令均返回标准 JSON，包含 `schema_version`、`success`、`action`、`dry_run`、`snapshot_at`、`scope`、`consistent`、`stats`、`items`、`conflicts`、`errors` 与 `report_path`。`success` 仅表示命令是否执行完成；一致性问题通过 `consistent`、`conflicts` 与 `errors` 表示。只有 `--strict` 会因 `consistent: false` 返回非零退出码。
 
 ## `search`
 
@@ -292,6 +294,33 @@ python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf
 python src/scripts/main.py manage download --remote-url https://example.com/paper.pdf --target-path paper.pdf
 python src/scripts/main.py manage download --remote-url https://example.com/paper.pdf --target-path raw\paper.pdf
 ```
+
+## `manage audit`
+
+只读审计 Zotero 顶层书目、`sources/` 和 `syntheses/`。默认遍历全部顶层条目，排除附件、笔记、批注和删除项；本地 API 不可用时回退只读 Zotero Web API。
+
+```powershell
+python src/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
+python src/scripts/main.py manage audit --collection-key ABCD1234 --strict
+python src/scripts/main.py manage audit --scope all --daily
+```
+
+支持 `--scope`、`--collection-key`、`--report`、`--json`、`--daily` 与 `--strict`。`--daily` 仅记录问题差异状态，不创建宿主平台定时任务。
+
+## `manage backfill`、`bind`、`refresh`、`publish` 与 `tag`
+
+这些命令涉及 wiki 或 Zotero 写入，均采用两阶段操作：先以 `--dry-run` 检查完整预览，再使用 `--yes` 执行。没有 `--yes` 时不会写入。
+
+```powershell
+python src/scripts/main.py manage backfill --scope all --dry-run
+python src/scripts/main.py manage backfill --from-report reports/researcher-zotero-audit.md --yes
+python src/scripts/main.py manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
+python src/scripts/main.py manage refresh --source-file sources/example.md --dry-run
+python src/scripts/main.py manage publish --source-file sources/example.md --ris metadata.ris --dry-run
+python src/scripts/main.py manage tag --from-report reports/researcher-zotero-audit.md --dry-run
+```
+
+`publish` 仅接受具备 DOI、ISBN、arXiv、PMID 等强标识符的 source，或用户提供的正式 RIS/BibTeX；标题或作者年份近似匹配不会触发创建。`refresh` 只更新允许的 Zotero 元数据字段，保留 source 的人工正文。
 
 ## 返回格式
 

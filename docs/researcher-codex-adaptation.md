@@ -17,6 +17,15 @@
 - 公开文档不写真实密钥和机器绑定绝对路径。
 - `wiki_root` 是统一根配置名，不再使用平台专属前缀。
 
+## Zotero 三方互通
+
+Codex 版提供 `manage audit`、`backfill`、`publish`、`bind`、`refresh` 与 `tag`，用于 Zotero 顶层书目、wiki `sources/` 和 `syntheses/` 的三方审计与受控修复。
+
+- 所有 `manage` 命令返回统一 JSON；`success` 表示执行状态，`consistent` 表示知识库一致性，只有 `--strict` 会因一致性问题返回非零。
+- Zotero 全库读取优先本地 API，失败后回退已配置的只读 Web API；两者均不可用时返回 `blocked`。
+- 写入类命令先用 `--dry-run` 预览，再用 `--yes` 确认；不覆盖 source 的人工正文。
+- 同步发布包时必须排除本机 `scripts/config.json`，密钥仅由环境变量或 MCP 配置提供。
+
 ## 适配范围
 
 ### 保留
@@ -30,6 +39,12 @@
 - `manage push`
 - `manage upload`
 - `manage download`
+- `manage audit`
+- `manage backfill`
+- `manage publish`
+- `manage bind`
+- `manage refresh`
+- `manage tag`
 
 ### 移除
 

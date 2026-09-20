@@ -12,6 +12,7 @@ import json
 import urllib.parse
 import urllib.request
 import urllib.error
+import tempfile
 from html import escape
 from html.parser import HTMLParser
 from datetime import datetime
@@ -784,6 +785,120 @@ class WikiSourceManager:
                 return json.loads(response.read().decode("utf-8", errors="replace"))
         except Exception as exc:
             raise RuntimeError(f"Zotero local API request failed: {exc}") from exc
+
+    def atomic_write(self, path: Path, content: str) -> None:
+        """以临时文件替换方式写入，避免中途中断损坏 source 页面。"""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False, dir=path.parent, suffix=".tmp") as handle:
+            handle.write(content)
+            temporary = Path(handle.name)
+        temporary.replace(path)
+
+    def zotero_item(self, item_key: str) -> dict | None:
+        """读取单个 Zotero 条目；本地 API 不可用时回退 Web API。"""
+        path = f"/items/{urllib.parse.quote(item_key)}"
+        for reader in (self.zotero, self.zotero_web_get):
+            try:
+                item = reader(path)
+                data = item.get("data", item) if isinstance(item, dict) else {}
+                if data and data.get("itemType") not in {"attachment", "note", "annotation"}:
+                    return self._zotero_record(item)
+            except RuntimeError:
+                continue
+        return None
+
+    def zotero_inventory(self, collection_key: str | None = None) -> tuple[list[dict], dict]:
+        """分页读取全部顶层书目，优先本地 API，失败时回退 Web API。"""
+        base_path = f"/collections/{urllib.parse.quote(collection_key)}/items" if collection_key else "/items"
+        failures: list[str] = []
+        for mode in ("local", "web"):
+            try:
+                records: list[dict] = []
+                start, total = 0, None
+                while total is None or start < total:
+                    query = urllib.parse.urlencode({"limit": 100, "start": start})
+                    if mode == "local":
+                        url = self.zotero_api_url + base_path + "?" + query
+                        headers = {"Zotero-API-Version": "3"}
+                    else:
+                        url = self.zotero_web_base() + base_path + "?" + query
+                        headers = self.zotero_web_headers()
+                    request = urllib.request.Request(url, headers=headers)
+                    with urllib.request.urlopen(request, timeout=20) as response:
+                        payload = json.loads(response.read().decode("utf-8", errors="replace"))
+                        header_total = response.headers.get("Total-Results")
+                    if not isinstance(payload, list):
+                        raise RuntimeError("Zotero inventory response is not a list")
+                    records.extend(self._zotero_record(item) for item in payload if self._top_level(item))
+                    start += len(payload)
+                    total = int(header_total) if header_total and header_total.isdigit() else start
+                    if not payload:
+                        break
+                return records, {"zotero_access": mode, "zotero_total": len(records), "collection_key": collection_key}
+            except Exception as exc:
+                failures.append(f"{mode}: {exc}")
+        raise RuntimeError("Zotero inventory blocked; " + "; ".join(failures))
+
+    def zotero_create_item(self, payload: dict) -> dict:
+        """创建顶层书目并返回真实 item key，不在此处吞掉部分失败信息。"""
+        failures: list[str] = []
+        for writer in (self.zotero_post, self.zotero_web_post):
+            try:
+                response = writer("/items", [payload])
+                successful = response.get("successful", {}) if isinstance(response, dict) else {}
+                created = next(iter(successful.values()), None)
+                key = (created or {}).get("key") if isinstance(created, dict) else None
+                if key:
+                    return {"key": key, "response": response}
+                if isinstance(response, dict) and response.get("key"):
+                    return {"key": response["key"], "response": response}
+                failures.append(str(response))
+            except Exception as exc:
+                failures.append(str(exc))
+        raise RuntimeError("Zotero item creation failed: " + "; ".join(failures))
+
+    def zotero_add_tag(self, item_key: str, tag: str) -> dict:
+        """只添加缺失 wiki 标签，保留 Zotero 中其他标签。"""
+        current = self.zotero_item(item_key)
+        if not current:
+            raise RuntimeError(f"invalid Zotero item key: {item_key}")
+        data = dict(current["data"])
+        tags = list(data.get("tags") or [])
+        if tag not in {str(row.get("tag") if isinstance(row, dict) else row) for row in tags}:
+            tags.append({"tag": tag})
+        data["tags"] = tags
+        version = current.get("version") or data.get("version")
+        for mode in ("local", "web"):
+            try:
+                if mode == "local":
+                    return self.zotero_put(f"/items/{urllib.parse.quote(item_key)}", data)
+                return self.zotero_web_put(f"/items/{urllib.parse.quote(item_key)}", data, version=version)
+            except Exception:
+                continue
+        raise RuntimeError(f"failed to update Zotero tag for {item_key}")
+
+    def _top_level(self, item: dict) -> bool:
+        data = item.get("data", item) if isinstance(item, dict) else {}
+        return bool(data) and data.get("itemType") not in {"attachment", "note", "annotation"} and not data.get("deleted")
+
+    def _zotero_record(self, item: dict) -> dict:
+        data = item.get("data", item)
+        doi = re.sub(r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)", "", str(data.get("DOI") or "").strip(), flags=re.I).lower().rstrip(".,;:)]}")
+        return {
+            "key": str(item.get("key") or data.get("key") or "").upper(),
+            "version": item.get("version") or data.get("version"),
+            "data": data,
+            "title": str(data.get("title") or "").strip(),
+            "citekey": str(data.get("citationKey") or data.get("citekey") or "").strip(),
+            "tags": data.get("tags") or [],
+            "identifiers": {
+                "doi": doi,
+                "arxiv": re.sub(r"v\d+$", "", str(data.get("arXiv") or "").replace("arXiv:", "").strip().lower()),
+                "pmid": "".join(re.findall(r"\d", str(data.get("PMID") or ""))),
+                "isbn": re.sub(r"[^0-9Xx]", "", str(data.get("ISBN") or "")).upper(),
+                "citekey": str(data.get("citationKey") or data.get("citekey") or "").strip(),
+            },
+        }
 
     def zotero_post(self, path: str, payload: object) -> dict:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
