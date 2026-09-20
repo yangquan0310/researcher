@@ -494,3 +494,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             for heading in ("## 一句话总结", "## 题录", "## 关键内容", "## 待确认", "## 相关链接"):
                 self.assertIn(heading, content)
             self.assertIn("这是可核验的摘要内容。", content)
+            self.assertLess(content.index("## 题录"), content.index("## 一句话总结"))
+            self.assertLess(content.index("## 一句话总结"), content.index("## 关键内容"))
+            self.assertLess(content.index("## 关键内容"), content.index("## 相关链接"))
+            self.assertLess(content.index("## 相关链接"), content.index("## 待确认"))

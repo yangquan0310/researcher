@@ -217,7 +217,10 @@ class Summarizer:
             pdf_excerpt = ""
 
         evidence = (abstract or meta.get("abstract") or meta.get("abstractNote") or pdf_excerpt).strip()
-        one_line = re.sub(r"\s+", " ", evidence)[:360] or "尚未提取可核验摘要；请依据原始文献补充。"
+        one_line = re.sub(r"\s+", " ", evidence)[:140] or "尚未提取可核验摘要；请依据原始文献补充。"
+        points = [item.strip() for item in re.split(r"(?<=[。！？.!?])\s+", evidence) if item.strip()][:7]
+        if not points:
+            points = ["尚未提取；需要提供摘要或 PDF。"]
         authors = meta.get("authors") or meta.get("author") or "待补充"
         year = meta.get("year") or meta.get("date") or "待补充"
         venue = meta.get("journal") or meta.get("container_title") or meta.get("publication") or "待补充"
@@ -231,9 +234,6 @@ class Summarizer:
 ---
 # {title}
 
-## 一句话总结
-{one_line}
-
 ## 题录
 
 - 标题：{title}
@@ -243,9 +243,16 @@ class Summarizer:
 - DOI：{doi}
 - Zotero item key：`{zk or '待补充'}`
 
+## 一句话总结
+{one_line}
+
 ## 关键内容
-- 摘要或 PDF 提取证据：{evidence or '尚未提取；需要提供摘要或 PDF。'}
+{chr(10).join(f'- {item}' for item in points)}
 {f'- PDF：`{pdf_path}`；页数：{pdf_data["page_count"]}。' if pdf_data and pdf_data.get('success') else ''}
+
+## 相关链接
+
+{related}
 
 ## 待确认
 
@@ -254,10 +261,6 @@ class Summarizer:
 - [ ] 主要发现与统计证据
 - [ ] 局限与可迁移边界
 - [ ] 与本 wiki 既有概念、综合页的链接
-
-## 相关链接
-
-{related}
 """
 
         if not dry_run:
