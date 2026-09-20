@@ -114,9 +114,14 @@ metadata:
 ```powershell
 python skills/scripts/main.py search --keyword "working memory" --limit 10 --dry-run
 python skills/scripts/main.py search --keyword "working memory" --source semantic_scholar --limit 10
+python skills/scripts/main.py summarize --source-id source.example --abstract "已核验摘要"
 ```
 
 外部检索结果是候选来源，写入结论前仍需核对原始文献、DOI 与 Zotero 元数据。
+
+### Source 整理
+
+`summarize` 将已核验摘要和可选 PDF 文本提取整理到既有 `sources/*.md`，固定更新“一句话总结、题录、关键内容、待确认、相关链接”五个区块；不会生成独立 report，也不会把自动提取内容写成未经核验的结论。
 
 ### manager 与 Zotero 同步
 
