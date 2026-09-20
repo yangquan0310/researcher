@@ -274,6 +274,14 @@ class Summarizer:
             "dry_run": dry_run,
             "input_priority": ["abstract", "source_frontmatter", "pdf"],
             "summary_source": summary_source,
+            "bibliography": {
+                "title": title,
+                "authors": authors,
+                "year": year,
+                "venue": venue,
+                "doi": doi,
+                "zotero_item_key": zk or None,
+            },
             "source": {
                 "id": source_id,
                 "file": str(source_file),
