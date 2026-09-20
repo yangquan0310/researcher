@@ -34,9 +34,12 @@ class AttachmentManager:
 
     def _rclone_target(self, remote_path: str) -> str:
         remote = str(self.webdav.get("rclone_remote") or "").rstrip("/")
+        if remote.startswith("${") and self.webdav.get("provider") == "jianguoyun":
+            remote = "jianguoyun:"
         if not remote:
             raise ValueError("missing webdav.rclone_remote")
-        return f"{remote}/{remote_path.lstrip('/')}"
+        separator = "" if remote.endswith(":") else "/"
+        return f"{remote}{separator}{remote_path.lstrip('/')}"
 
     def _rclone(self, *args: str) -> dict:
         command = [str(self.webdav.get("rclone_command") or "rclone"), *args]

@@ -55,7 +55,7 @@
 | gbrain MCP | embedding、关键词检索、混合 RAG 查询与结构提取 |
 | Jina、Exa、Tavily MCP | 外部网页与研究线索检索 |
 
-WebDAV 地址、服务商和路径规则由 `scripts/config.json` 的 `webdav` 区块管理。默认 `backend` 为 `https`；配置私有 `rclone_remote` 后可通过 `--backend rclone` 使用坚果云同步。Codex 技能只从 `~/.codex/.env` 与本机私有 rclone 配置读取账号、密码和配置路径，不能写入仓库。上传位置可通过 `manage upload --remote-path` 明确指定；下载文件应保存到 wiki 的 `raw/` 目录。
+WebDAV 地址、服务商和路径规则由 `scripts/config.json` 的 `webdav` 区块管理。默认 `backend` 为 `https`；内置坚果云 WebDAV 地址和 `jianguoyun:` rclone 远端名称，可通过 `--backend rclone` 使用附件同步。Codex 技能只从 `~/.codex/.env` 与本机私有 rclone 配置读取账号、密码和配置路径，不能写入仓库。上传位置可通过 `manage upload --remote-path` 明确指定；下载文件应保存到 wiki 的 `raw/` 目录。
 
 ## 知识库操作
 
