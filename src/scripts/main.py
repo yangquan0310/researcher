@@ -33,7 +33,9 @@ def cmd_search(args, cfg):
 
 def cmd_manage(args, cfg):
     from scripts.manage import WikiSourceManager
+    from scripts.manage.interoperability import InteroperabilityManager
     m = WikiSourceManager(cfg)
+    interoperability = InteroperabilityManager(m)
     if args.manage_cmd == "validate":
         return m.validate(source_wiki=args.source_wiki)
     if args.manage_cmd == "lint":
@@ -87,6 +89,18 @@ def cmd_manage(args, cfg):
     if args.manage_cmd == "download":
         from scripts.manage.attachments import AttachmentManager
         return AttachmentManager(cfg).download(args.remote_url, args.target_path)
+    if args.manage_cmd == "audit":
+        return interoperability.audit(args.scope, args.collection_key, args.report, args.daily)
+    if args.manage_cmd == "backfill":
+        return interoperability.backfill(args.scope, args.collection_key, args.from_report, args.dry_run, args.yes)
+    if args.manage_cmd == "publish":
+        return interoperability.publish(args.source_file, args.ris, args.bibtex, args.dry_run, args.yes)
+    if args.manage_cmd == "bind":
+        return interoperability.bind(args.source_file, args.item_key, args.dry_run, args.yes)
+    if args.manage_cmd == "refresh":
+        return interoperability.refresh(args.source_file, args.item_key, args.from_report, args.dry_run, args.yes)
+    if args.manage_cmd == "tag":
+        return interoperability.tag(args.from_report, args.dry_run, args.yes)
     return {"success": False, "error": f"unknown manage command: {args.manage_cmd}"}
 
 
@@ -146,6 +160,41 @@ def build_parser() -> argparse.ArgumentParser:
     sp_download = sp.add_parser("download", help="下载 WebDAV 附件")
     sp_download.add_argument("--remote-url", required=True)
     sp_download.add_argument("--target-path", required=True)
+    sp_audit = sp.add_parser("audit", help="审计 Zotero、sources 与 syntheses 三方一致性")
+    sp_audit.add_argument("--scope", default="all")
+    sp_audit.add_argument("--collection-key")
+    sp_audit.add_argument("--report")
+    sp_audit.add_argument("--json", action="store_true", help="兼容选项；manage 默认输出 JSON")
+    sp_audit.add_argument("--daily", action="store_true", help="记录每日审计差异状态")
+    sp_backfill = sp.add_parser("backfill", help="从 Zotero 批量补建缺失 source")
+    sp_backfill.add_argument("--scope", default="all")
+    sp_backfill.add_argument("--collection-key")
+    sp_backfill.add_argument("--from-report")
+    sp_backfill.add_argument("--dry-run", action="store_true")
+    sp_backfill.add_argument("--yes", action="store_true")
+    sp_publish = sp.add_parser("publish", help="受控创建缺失 Zotero 顶层条目")
+    sp_publish.add_argument("--source-file", required=True)
+    sp_publish.add_argument("--ris")
+    sp_publish.add_argument("--bibtex")
+    sp_publish.add_argument("--dry-run", action="store_true")
+    sp_publish.add_argument("--yes", action="store_true")
+    sp_bind = sp.add_parser("bind", help="将 source 绑定到已核验 Zotero 条目")
+    sp_bind.add_argument("--source-file", required=True)
+    sp_bind.add_argument("--item-key", required=True)
+    sp_bind.add_argument("--dry-run", action="store_true")
+    sp_bind.add_argument("--yes", action="store_true")
+    sp_refresh = sp.add_parser("refresh", help="从 Zotero 刷新 source 的允许字段")
+    sp_refresh.add_argument("--source-file")
+    sp_refresh.add_argument("--item-key")
+    sp_refresh.add_argument("--from-report")
+    sp_refresh.add_argument("--dry-run", action="store_true")
+    sp_refresh.add_argument("--yes", action="store_true")
+    sp_tag = sp.add_parser("tag", help="补充 Zotero 的 wiki 反向 tag")
+    sp_tag.add_argument("--from-report")
+    sp_tag.add_argument("--dry-run", action="store_true")
+    sp_tag.add_argument("--yes", action="store_true")
+    for command in sp.choices.values():
+        command.add_argument("--strict", action="store_true", help="一致性问题返回非零退出码")
     p.set_defaults(handler=cmd_manage)
 
     return parser
@@ -159,8 +208,38 @@ def main(argv: list[str] | None = None) -> int:
         result = args.handler(args, cfg)
     except Exception as exc:
         result = {"success": False, "error": str(exc)}
+    if args.module == "manage":
+        result = standard_manage_result(result, args)
     print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0 if result.get("success", True) else 1
+    return 1 if not result.get("success", True) or (getattr(args, "strict", False) and result.get("consistent") is False) else 0
+
+
+def standard_manage_result(result: dict, args) -> dict:
+    """为所有 manage 命令提供稳定 JSON 信封，同时保留旧字段。"""
+    raw = result if isinstance(result, dict) else {"success": False, "error": "invalid manager result"}
+    operational_error = raw.get("error")
+    consistency = raw.get("consistent")
+    if consistency is None and args.manage_cmd in {"lint", "validate"} and not operational_error:
+        consistency = bool(raw.get("success"))
+    errors = list(raw.get("errors") or [])
+    if operational_error:
+        errors.append({"code": "operation-failed", "message": operational_error})
+    items = raw.get("items") or raw.get("issues") or raw.get("sources") or raw.get("results") or []
+    envelope = {
+        "schema_version": "1.0",
+        "success": bool(raw.get("success", True)) if operational_error else True,
+        "action": raw.get("action", args.manage_cmd),
+        "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False))),
+        "snapshot_at": raw.get("snapshot_at"),
+        "scope": raw.get("scope", getattr(args, "scope", "wiki")),
+        "consistent": consistency,
+        "stats": raw.get("stats") or {},
+        "items": items,
+        "conflicts": raw.get("conflicts") or [],
+        "errors": errors,
+        "report_path": raw.get("report_path"),
+    }
+    return raw | envelope
 
 
 if __name__ == "__main__":
