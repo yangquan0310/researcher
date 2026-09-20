@@ -285,7 +285,7 @@ python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf
 ### 行为
 
 - 适合下载 PDF 或其他 WebDAV 附件到本地。
-- 下载默认保存到 `wiki/raw/`。
+- `--target-path` 必须是以 `raw/` 开头的 wiki 相对路径，例如 `raw/paper.pdf`；下载文件保存到 `wiki/raw/`。
 - 会自动创建目标目录。
 
 ### 示例

@@ -6,7 +6,7 @@ import subprocess
 import urllib.request
 from pathlib import Path
 
-from scripts.utils import WIKI_RAW_PAPERS, config
+from scripts.utils import WIKI_RAW_PAPERS, WIKI_ROOT, config
 
 
 class AttachmentManager:
@@ -88,7 +88,9 @@ class AttachmentManager:
     def download(self, remote_url: str, target_path: str) -> dict:
         dest = Path(target_path).expanduser()
         if not dest.is_absolute():
-            dest = WIKI_RAW_PAPERS / dest
+            if not dest.parts or dest.parts[0] != "raw":
+                return {"success": False, "error": "target_path must be under wiki/raw"}
+            dest = WIKI_ROOT / dest
         dest.parent.mkdir(parents=True, exist_ok=True)
         if self._backend() == "rclone":
             result = self._rclone("copyto", self._rclone_target(remote_url), str(dest))
