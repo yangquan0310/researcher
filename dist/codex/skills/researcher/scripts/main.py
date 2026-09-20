@@ -36,11 +36,6 @@ def cmd_search(args, cfg):
     return mgr.search(**kwargs)
 
 
-def cmd_summarize(args, cfg):
-    from scripts.summarize import Summarizer
-    return Summarizer(cfg).summarize(args.item_key, abstract=args.abstract)
-
-
 def cmd_manage(args, cfg):
     from scripts.manage import WikiSourceManager
     from scripts.manage.interoperability import InteroperabilityManager
@@ -105,6 +100,9 @@ def cmd_manage(args, cfg):
         if args.backend:
             manager.webdav["backend"] = args.backend
         return manager.download(args.remote_url, args.target_path)
+    if args.manage_cmd == "summarize":
+        from scripts.summarize import Summarizer
+        return Summarizer(cfg).summarize(args.item_key, abstract=args.abstract)
     if args.manage_cmd == "audit":
         return interoperability.audit(args.scope, args.collection_key, args.report)
     if args.manage_cmd == "backfill":
@@ -134,11 +132,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--topic", default="general")
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(handler=cmd_search)
-
-    p = sub.add_parser("summarize", help="读取 Zotero 条目并返回 DeepSeek 结构化摘要 JSON")
-    p.add_argument("--item-key", required=True, help="Zotero 顶层文献条目 key")
-    p.add_argument("--abstract", help="可选；覆盖 Zotero 中的 abstractNote")
-    p.set_defaults(handler=cmd_summarize)
 
     p = sub.add_parser("manage", help="wiki 工作台")
     sp = p.add_subparsers(dest="manage_cmd", required=True)
@@ -183,6 +176,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp_download.add_argument("--remote-url", required=True)
     sp_download.add_argument("--target-path", required=True)
     sp_download.add_argument("--backend", choices=("https", "rclone"), help="覆盖配置的附件传输后端")
+    sp_summarize = sp.add_parser("summarize", help="读取 Zotero 条目并返回 DeepSeek 结构化摘要 JSON")
+    sp_summarize.add_argument("--item-key", required=True, help="Zotero 顶层文献条目 key")
+    sp_summarize.add_argument("--abstract", help="可选；覆盖 Zotero 中的 abstractNote")
     sp_audit = sp.add_parser("audit", help="审计 Zotero、sources 与 syntheses 三方一致性")
     sp_audit.add_argument("--scope", default="all")
     sp_audit.add_argument("--collection-key")

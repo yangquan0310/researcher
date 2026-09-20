@@ -5,13 +5,12 @@
 
 ## 总览
 
-`researcher` 目前提供三个一级入口：
+`researcher` 目前提供两个一级入口：
 
 - `search`
-- `summarize`
 - `manage`
 
-其中 `summarize` 负责读取单个 Zotero 条目并生成结构化摘要，`manage` 负责 wiki、Zotero 和 WebDAV 相关操作。
+其中 `manage summarize` 负责读取单个 Zotero 条目并生成结构化摘要；`manage` 还负责 wiki、Zotero 和 WebDAV 相关操作。
 
 所有 `manage` 命令均返回标准 JSON，包含 `schema_version`、`success`、`action`、`dry_run`、`snapshot_at`、`scope`、`consistent`、`stats`、`items`、`conflicts`、`errors` 与 `report_path`。`success` 仅表示命令是否执行完成；一致性问题通过 `consistent`、`conflicts` 与 `errors` 表示。只有 `--strict` 会因 `consistent: false` 返回非零退出码。
 
@@ -53,14 +52,14 @@ python src/scripts/main.py search --keyword "working memory" --source semantic_s
 python src/scripts/main.py search --keyword "认知负荷" --sources cnki,semantic_scholar --topic cognition
 ```
 
-## `summarize`
+## `manage summarize`
 
 只读单篇来源摘要入口。输入 Zotero 顶层条目的 item key，读取题录、`abstractNote` 和 PDF 附件元数据，再使用 DeepSeek 仅根据摘要生成结构化 JSON；不会创建或改写 source 页面。
 
 ### 用法
 
 ```powershell
-python src/scripts/main.py summarize --item-key RM4V9XK8 [--abstract "已核验摘要"]
+python src/scripts/main.py manage summarize --item-key RM4V9XK8 [--abstract "已核验摘要"]
 ```
 
 ### 参数
@@ -86,8 +85,8 @@ python src/scripts/main.py summarize --item-key RM4V9XK8 [--abstract "已核验�
 ### 示例
 
 ```powershell
-python src/scripts/main.py summarize --item-key RM4V9XK8
-python src/scripts/main.py summarize --item-key RM4V9XK8 --abstract "已核验摘要文本"
+python src/scripts/main.py manage summarize --item-key RM4V9XK8
+python src/scripts/main.py manage summarize --item-key RM4V9XK8 --abstract "已核验摘要文本"
 ```
 
 ## `manage`
