@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,6 +17,7 @@ from scripts.manage.attachments import AttachmentManager
 from scripts.search.base import Paper
 from scripts.search.manager import SearchManager
 from scripts import main as cli
+from scripts import utils
 
 
 def write_page(path: Path, page_id: str, body: str = "# 页面\n") -> None:
@@ -396,6 +398,19 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             command = run.call_args.args[0]
             self.assertEqual(command[:2], ["rclone", "copyto"])
             self.assertEqual(command[-1], "jianguoyun:researcher/raw/paper.pdf")
+
+    def test_config_loads_private_codex_env_before_openclaw_env(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {}, clear=True):
+            home = Path(temp)
+            (home / ".codex").mkdir()
+            (home / ".codex" / ".env").write_text("JIANGUOYUN_USER=private-user\n", encoding="utf-8")
+            config_path = home / "config.json"
+            config_path.write_text('{"webdav":{"username_env":"${JIANGUOYUN_USER}"}}', encoding="utf-8")
+
+            with patch("scripts.utils.Path.home", return_value=home):
+                loaded = utils.config(str(config_path))
+
+            self.assertEqual(loaded["webdav"]["username"], "private-user")
 
     def test_public_cli_excludes_retired_commands(self):
         parser = cli.build_parser()
