@@ -17,9 +17,12 @@
     },
     "webdav": {
         "provider": "jianguoyun",
+        "backend": "https",
         "url": "${WEBDAV_URL}",
         "username_env": "${JIANGUOYUN_USER}",
-        "password_env": "${JIANGUOYUN_PASSWORD}"
+        "password_env": "${JIANGUOYUN_PASSWORD}",
+        "rclone_remote": "${JIANGUOYUN_RCLONE_REMOTE}",
+        "rclone_config": "${RCLONE_CONFIG}"
     },
     "zotero": {
         "local_api_url": "http://127.0.0.1:23119/api/users/0",

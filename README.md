@@ -6,7 +6,7 @@
 
 - 外部检索：通过 Jina、Exa、Tavily MCP 发现网页与研究线索，并用 Semantic Scholar 检索和核验论文与引用元数据。
 - 本地知识库管理：维护 `wiki/` 下的来源、综合笔记、概念、实体、报告和原始附件；同步 Zotero 条目与笔记。
-- 附件传递：通过 HTTPS 直连 WebDAV 上传或下载 PDF、补充材料等附件；不依赖 `rclone`。
+- 附件传递：通过 HTTPS 直连 WebDAV，或通过 rclone 私有远端同步坚果云中的 PDF、补充材料等附件。
 - 笔记内容操作：使用 Obsidian CLI 读取、创建、编辑 Markdown 笔记及其属性、标签、任务和链接。
 - RAG：使用 gbrain MCP 生成 embedding，执行关键词检索、混合 RAG 查询与结构信息提取。
 - 论文排版：使用 Quarto 进行文稿渲染、APA 7 排版与引用核验。
@@ -55,7 +55,7 @@
 | gbrain MCP | embedding、关键词检索、混合 RAG 查询与结构提取 |
 | Jina、Exa、Tavily MCP | 外部网页与研究线索检索 |
 
-WebDAV 地址、服务商和路径规则由 `scripts/config.json` 的 `webdav` 区块管理。上传位置可通过 `manage upload --remote-path` 明确指定；下载文件应保存到 wiki 的 `raw/` 目录。
+WebDAV 地址、服务商和路径规则由 `scripts/config.json` 的 `webdav` 区块管理。默认 `backend` 为 `https`；配置私有 `rclone_remote` 后可通过 `--backend rclone` 使用坚果云同步。账号、密码和 rclone 配置路径只从环境变量或本机私有 rclone 配置读取，不能写入仓库。上传位置可通过 `manage upload --remote-path` 明确指定；下载文件应保存到 wiki 的 `raw/` 目录。
 
 ## 知识库操作
 
@@ -87,6 +87,7 @@ python src/scripts/main.py manage pull --note-key ERZMJJTP --dry-run
 python src/scripts/main.py manage pull --note-key ERZMJJTP --as-synthesis
 python src/scripts/main.py manage push --file syntheses/example.md --yes
 python src/scripts/main.py manage upload --file-path <pdf-path> --remote-path <webdav-path>
+python src/scripts/main.py manage upload --backend rclone --file-path <pdf-path> --remote-path raw/<filename>.pdf
 python src/scripts/main.py manage download --remote-url <webdav-url> --target-path raw/<filename>.pdf
 python src/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
 python src/scripts/main.py manage backfill --scope all --dry-run

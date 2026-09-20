@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from scripts.manage.manager import WikiSourceManager
 from scripts.manage.interoperability import InteroperabilityManager, normalize_doi, normalize_isbn
+from scripts.manage.attachments import AttachmentManager
 from scripts.search.base import Paper
 from scripts.search.manager import SearchManager
 from scripts import main as cli
@@ -381,6 +382,20 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             result = manager.add("ABCD1234", dry_run=True)
 
             self.assertTrue(result["success"])
+
+    @patch("scripts.manage.attachments.subprocess.run")
+    def test_attachment_rclone_uses_private_remote_without_credentials(self, run):
+        run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "paper.pdf"
+            file.write_bytes(b"pdf")
+
+            result = AttachmentManager({"webdav": {"backend": "rclone", "rclone_remote": "jianguoyun:researcher/raw"}}).upload(str(file))
+
+            self.assertTrue(result["success"])
+            command = run.call_args.args[0]
+            self.assertEqual(command[:2], ["rclone", "copyto"])
+            self.assertEqual(command[-1], "jianguoyun:researcher/raw/paper.pdf")
 
     def test_public_cli_excludes_retired_commands(self):
         parser = cli.build_parser()

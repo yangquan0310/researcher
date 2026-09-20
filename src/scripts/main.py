@@ -90,10 +90,16 @@ def cmd_manage(args, cfg):
         )
     if args.manage_cmd == "upload":
         from scripts.manage.attachments import AttachmentManager
-        return AttachmentManager(cfg).upload(args.file_path, remote_path=args.remote_path)
+        manager = AttachmentManager(cfg)
+        if args.backend:
+            manager.webdav["backend"] = args.backend
+        return manager.upload(args.file_path, remote_path=args.remote_path)
     if args.manage_cmd == "download":
         from scripts.manage.attachments import AttachmentManager
-        return AttachmentManager(cfg).download(args.remote_url, args.target_path)
+        manager = AttachmentManager(cfg)
+        if args.backend:
+            manager.webdav["backend"] = args.backend
+        return manager.download(args.remote_url, args.target_path)
     if args.manage_cmd == "audit":
         return interoperability.audit(args.scope, args.collection_key, args.report, args.daily)
     if args.manage_cmd == "backfill":
@@ -162,9 +168,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp_upload = sp.add_parser("upload", help="上传 PDF 等 WebDAV 附件")
     sp_upload.add_argument("--file-path", required=True)
     sp_upload.add_argument("--remote-path")
+    sp_upload.add_argument("--backend", choices=("https", "rclone"), help="覆盖配置的附件传输后端")
     sp_download = sp.add_parser("download", help="下载 WebDAV 附件")
     sp_download.add_argument("--remote-url", required=True)
     sp_download.add_argument("--target-path", required=True)
+    sp_download.add_argument("--backend", choices=("https", "rclone"), help="覆盖配置的附件传输后端")
     sp_audit = sp.add_parser("audit", help="审计 Zotero、sources 与 syntheses 三方一致性")
     sp_audit.add_argument("--scope", default="all")
     sp_audit.add_argument("--collection-key")
