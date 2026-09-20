@@ -18,10 +18,10 @@
     "webdav": {
         "provider": "jianguoyun",
         "backend": "https",
-        "url": "${WEBDAV_URL}",
+        "url": "https://dav.jianguoyun.com/dav/",
         "username_env": "${JIANGUOYUN_USER}",
         "password_env": "${JIANGUOYUN_PASSWORD}",
-        "rclone_remote": "${JIANGUOYUN_RCLONE_REMOTE}",
+        "rclone_remote": "jianguoyun:",
         "rclone_config": "${RCLONE_CONFIG}"
     },
     "zotero": {
