@@ -330,6 +330,58 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertEqual(metadata["zotero_item_key"], "ABCD1234")
             self.assertIn("# 正文", body)
 
+    def test_bind_failure_keeps_requested_action(self):
+        with tempfile.TemporaryDirectory() as temp:
+            tool = InteroperabilityManager(self.manager(Path(temp)))
+
+            result = tool.bind("sources/missing.md", "ABCD1234")
+
+            self.assertFalse(result["success"])
+            self.assertEqual(result["action"], "bind")
+
+    def test_synthesis_extracts_strong_identifier_candidates_with_lines(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            (root / "syntheses" / "review.md").write_text(
+                "---\npageType: synthesis\nid: synthesis.review\ntitle: review\n---\n"
+                "arXiv: 2401.12345\nPMID: 12345678\nISBN: 0-306-40615-2\n",
+                encoding="utf-8",
+            )
+
+            citations = InteroperabilityManager(manager).syntheses()[0]["citations"]
+
+            self.assertEqual(
+                {(row["kind"], row["line"]) for row in citations},
+                {("arxiv", 6), ("pmid", 7), ("isbn", 8)},
+            )
+
+    def test_add_uses_inventory_compatible_item_reader(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+
+            class FallbackManager(WikiSourceManager):
+                def zotero(self, endpoint):
+                    raise AssertionError("add 不应绕过统一 Zotero 读取器")
+
+                def zotero_item(self, key):
+                    return {"key": key, "data": {"itemType": "journalArticle", "title": "测试文献", "date": "2026"}}
+
+                def bib(self, key):
+                    return ""
+
+                def pdf(self, key):
+                    return None
+
+            manager = FallbackManager({"wiki_root": str(root)})
+            (root / "AGENTS.md").write_text("# wiki\n", encoding="utf-8")
+            for name in ("sources", "syntheses", "concepts", "entities", "reports", "raw"):
+                (root / name).mkdir(exist_ok=True)
+
+            result = manager.add("ABCD1234", dry_run=True)
+
+            self.assertTrue(result["success"])
+
     def test_public_cli_excludes_retired_commands(self):
         parser = cli.build_parser()
         top_level = next(action for action in parser._actions if action.dest == "module")
