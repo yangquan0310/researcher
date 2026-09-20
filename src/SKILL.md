@@ -79,7 +79,7 @@ metadata:
 - 使用 Jina、Exa、Tavily 与 Semantic Scholar 发现、筛选和核验候选文献。
 - 从 Zotero 创建一对一 `sources/` 页面，并在 Zotero note 与 wiki 来源页或多来源 `syntheses/` 之间同步。
 - 维护 wiki 的 `sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/` 与 `raw/` 结构，检查链接、YAML 和 Zotero 绑定。
-- 通过 WebDAV 上传或下载 PDF、补充材料与其他 `raw/` 附件。
+- 通过 HTTPS WebDAV 或私有 rclone 坚果云远端上传、下载和同步 PDF、补充材料与其他 `raw/` 附件。
 - 使用 Obsidian CLI 读取、编辑、追加笔记内容，维护属性、标签、任务和反向链接。
 - 使用 gbrain MCP 生成 embedding，执行精确/关键词检索、混合 RAG 查询及链接/时间线提取。
 - 为综述、实证研究、元分析、APA 7、Quarto、数据可得性和终稿审计提供可追溯的来源与知识库支撑。
@@ -134,6 +134,7 @@ python skills/scripts/main.py manage pull --note-key ERZMJJTP --dry-run
 python skills/scripts/main.py manage pull --note-key ERZMJJTP --as-synthesis
 python skills/scripts/main.py manage push --file syntheses/example.md --yes
 python skills/scripts/main.py manage upload --file-path <pdf-path>
+python skills/scripts/main.py manage upload --backend rclone --file-path <pdf-path> --remote-path raw/<filename>.pdf
 python skills/scripts/main.py manage download --remote-url <webdav-url> --target-path raw/<filename>.pdf
 python skills/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
 python skills/scripts/main.py manage backfill --scope all --dry-run
