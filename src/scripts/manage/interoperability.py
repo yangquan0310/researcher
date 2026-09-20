@@ -2,16 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
-import shutil
-import tempfile
 import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import yaml
 from scripts.utils import frontmatter
 
 
@@ -71,15 +69,13 @@ def normalize_title(value: object) -> str:
 
 
 def identifiers(metadata: dict, body: str = "") -> dict[str, str]:
+    """仅返回结构化身份；正文命中只能作为候选，不能触发写入。"""
     source_ids = metadata.get("sourceIds") or []
     if isinstance(source_ids, str):
         source_ids = [source_ids]
-    text = "\n".join([body, clean(metadata.get("zotero_doi")), *map(str, source_ids)])
+    text = "\n".join([clean(metadata.get("zotero_doi")), *map(str, source_ids)])
     doi = normalize_doi(metadata.get("zotero_doi")) or next((normalize_doi(m.group(0)) for m in DOI_RE.finditer(text)), "")
-    arxiv = normalize_arxiv(metadata.get("arxiv"))
-    if not arxiv:
-        match = re.search(r"(?:arxiv:|arxiv/)([a-z-]+/\d{7}|\d{4}\.\d{4,5}(?:v\d+)?)", text, re.I)
-        arxiv = normalize_arxiv(match.group(1)) if match else ""
+    arxiv = normalize_arxiv(metadata.get("arxiv")) or next((normalize_arxiv(str(x).split("/", 1)[-1]) for x in source_ids if str(x).lower().startswith("arxiv/")), "")
     pmid = normalize_pmid(metadata.get("pmid"))
     isbn = normalize_isbn(metadata.get("isbn"))
     if not isbn:
@@ -180,7 +176,7 @@ class InteroperabilityManager:
         if report:
             result["report_path"] = self._write_report(report, result)
         if daily:
-            result["daily_changed"] = self._daily_state(result)
+            result["daily_changed"] = None
         return result
 
     def backfill(self, scope: str = "all", collection_key: str | None = None, from_report: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
@@ -202,7 +198,7 @@ class InteroperabilityManager:
 
     def bind(self, source_file: str, item_key: str, dry_run: bool = True, yes: bool = False) -> dict:
         source = self._source_file(source_file)
-        if isinstance(source, dict):
+        if source.get("success") is False:
             return source
         item = self.m.zotero_item(item_key)
         if not item:
@@ -241,10 +237,12 @@ class InteroperabilityManager:
 
     def publish(self, source_file: str, ris: str | None = None, bibtex: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
         source = self._source_file(source_file)
-        if isinstance(source, dict):
+        if source.get("success") is False:
             return source
         if source["zotero_item_key"] and self.m.zotero_item(source["zotero_item_key"]):
             return self._result("publish", "source", False, dry_run=dry_run, conflicts=[self._issue("duplicate", "source-already-has-valid-zotero-item", source=source, key=source["zotero_item_key"], recommendation="无需重复创建；如需修复请使用 refresh 或 bind")])
+        if not (ris or bibtex):
+            return self._result("publish", "source", False, dry_run=dry_run, errors=[{"code": "verified-metadata-required", "message": "publish 需要经核验的 RIS 或 BibTeX；正文候选标识符不能创建 Zotero 条目"}])
         external = self._parse_exchange(ris, bibtex)
         ids = source["identifiers"] | external["identifiers"]
         strong = next((ids[k] for k in ("doi", "arxiv", "pmid", "isbn") if ids.get(k)), "")
@@ -296,6 +294,11 @@ class InteroperabilityManager:
             matches = by_citekey.get(citation["citekey"], [])
             item = item or (matches[0] if len(matches) == 1 else None)
         if source and item:
+            linked = by_key.get(source["zotero_item_key"])
+            identities = {row["key"] for row in (item, linked) if row}
+            if len(identities) == 1:
+                return
+            conflicts.append(self._issue("conflict", "synthesis-citation-identities-disagree", source=source, evidence={"synthesis": synthesis["file"], **citation, "resolved_item_keys": sorted(identities)}, recommendation="人工核验 source link、DOI、item key 与 citekey"))
             return
         evidence = {"synthesis": synthesis["file"], **citation}
         if item and not source:
@@ -332,8 +335,11 @@ class InteroperabilityManager:
         meta, body = frontmatter(text)
         meta.update({key: value for key, value in changes.items() if value not in (None, "", [])})
         meta["updatedAt"] = now()
-        lines = ["---"] + [f"{key}: {json.dumps(value, ensure_ascii=False) if isinstance(value, (list, dict)) else value}" for key, value in meta.items()] + ["---", body.lstrip("\n")]
-        self.m.atomic_write(Path(path), "\n".join(lines))
+        front = yaml.safe_dump(meta, allow_unicode=True, sort_keys=False, default_flow_style=False).strip()
+        self.m.atomic_write(Path(path), f"---\n{front}\n---\n{body.lstrip(chr(10))}")
+        verified, _ = frontmatter(Path(path).read_text(encoding="utf-8-sig"))
+        if verified.get("zotero_item_key") != meta.get("zotero_item_key"):
+            raise RuntimeError("source frontmatter write verification failed")
 
     def _zotero_fields(self, item):
         data = item.get("data", item)
@@ -392,29 +398,32 @@ class InteroperabilityManager:
         path.write_text("\n".join(rows), encoding="utf-8")
         return self.m.rel(path)
 
-    def _daily_state(self, result):
-        state = self.m.reports_dir / "researcher-audit-state.json"
-        digest = hashlib.sha256(json.dumps({"items": result["items"], "conflicts": result["conflicts"]}, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-        previous = json.loads(state.read_text(encoding="utf-8")) if state.exists() else {}
-        changed = previous.get("digest") != digest
-        if changed:
-            state.parent.mkdir(parents=True, exist_ok=True)
-            state.write_text(json.dumps({"digest": digest, "snapshot_at": result["snapshot_at"]}, ensure_ascii=False, indent=2), encoding="utf-8")
-        return changed
-
     def _backup(self):
-        path = self.m.wiki_root / "wiki-backup-latest.zip"
-        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
-            for file in self.m.wiki_root.rglob("*"):
-                if file.is_file() and file != path:
-                    archive.write(file, file.relative_to(self.m.wiki_root))
+        path = Path(self.m.cfg.get("backup_path") or Path.home() / "OneDrive" / "Applications" / "wiki-backup-latest.zip")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp.zip")
+        files = [file for file in self.m.wiki_root.rglob("*") if file.is_file() and file != path]
+        with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
+            for file in files:
+                archive.write(file, file.relative_to(self.m.wiki_root))
+        with zipfile.ZipFile(temporary) as archive:
+            if len(archive.namelist()) != len(files) or "AGENTS.md" not in archive.namelist():
+                raise RuntimeError("wiki backup content verification failed")
+        temporary.replace(path)
         if not zipfile.is_zipfile(path):
             raise RuntimeError("wiki backup verification failed")
-        return self.m.rel(path)
+        return str(path)
 
     def _keys_from_report(self, report):
         if not report: return set()
         path = Path(report)
         if not path.is_absolute(): path = self.m.wiki_root / path
         if not path.exists(): return set()
-        return set(KEY_RE.findall(path.read_text(encoding="utf-8-sig", errors="ignore").upper()))
+        text = path.read_text(encoding="utf-8-sig", errors="ignore")
+        if path.suffix.lower() == ".json":
+            try:
+                data = json.loads(text)
+                return {normalize_key(row.get("key")) for row in [*(data.get("items") or []), *(data.get("conflicts") or [])] if normalize_key(row.get("key"))}
+            except json.JSONDecodeError:
+                return set()
+        return {match.group(1) for match in re.finditer(r"\b([A-Z0-9]{8})\b", text.upper())}

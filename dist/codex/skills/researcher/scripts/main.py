@@ -12,6 +12,11 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from scripts.utils import config
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+
 
 def cmd_search(args, cfg):
     from scripts.search import SearchManager
@@ -227,7 +232,7 @@ def standard_manage_result(result: dict, args) -> dict:
     items = raw.get("items") or raw.get("issues") or raw.get("sources") or raw.get("results") or []
     envelope = {
         "schema_version": "1.0",
-        "success": bool(raw.get("success", True)) if operational_error else True,
+        "success": bool(raw.get("success", True)),
         "action": raw.get("action", args.manage_cmd),
         "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False))),
         "snapshot_at": raw.get("snapshot_at"),

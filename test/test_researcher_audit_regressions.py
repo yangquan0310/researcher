@@ -307,10 +307,28 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         args = SimpleNamespace(manage_cmd="lint", dry_run=False, scope="wiki")
         result = cli.standard_manage_result({"success": False, "issues": [{"issue": "broken"}]}, args)
 
-        self.assertTrue(result["success"])
+        self.assertFalse(result["success"])
         self.assertFalse(result["consistent"])
         self.assertEqual(result["items"], result["issues"])
         self.assertEqual(result["schema_version"], "1.0")
+
+    def test_report_key_extraction_and_yaml_safe_update(self):
+        from scripts.utils import frontmatter
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            tool = InteroperabilityManager(manager)
+            report = root / "reports" / "audit.md"
+            report.write_text("- key: ABCD1234\n- key: WXYZ5678\n", encoding="utf-8")
+            self.assertEqual(tool._keys_from_report(report), {"ABCD1234", "WXYZ5678"})
+            page = root / "sources" / "safe.md"
+            page.write_text("---\npageType: source\nid: source.safe\ntitle: old\nzotero_item_key: OLD00001\n---\n# 正文\n", encoding="utf-8")
+            tool._update_source(page, {"title": "A: B # C", "zotero_item_key": "ABCD1234", "sourceIds": ["doi/10.1000/test"]})
+            metadata, body = frontmatter(page.read_text(encoding="utf-8"))
+            self.assertEqual(metadata["title"], "A: B # C")
+            self.assertEqual(metadata["zotero_item_key"], "ABCD1234")
+            self.assertIn("# 正文", body)
 
     def test_public_cli_excludes_retired_commands(self):
         parser = cli.build_parser()
