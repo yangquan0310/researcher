@@ -36,6 +36,11 @@ def cmd_search(args, cfg):
     return mgr.search(**kwargs)
 
 
+def cmd_summarize(args, cfg):
+    from scripts.summarize import Summarizer
+    return Summarizer(cfg).summarize(args.source_id, pdf_path=args.pdf_path, abstract=args.abstract, ocr=args.ocr, overwrite=args.overwrite, dry_run=args.dry_run)
+
+
 def cmd_manage(args, cfg):
     from scripts.manage import WikiSourceManager
     from scripts.manage.interoperability import InteroperabilityManager
@@ -129,6 +134,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--topic", default="general")
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(handler=cmd_search)
+
+    p = sub.add_parser("summarize", help="将摘要和 PDF 提取内容整理到 source 页面")
+    p.add_argument("--source-id", required=True)
+    p.add_argument("--pdf-path")
+    p.add_argument("--abstract")
+    p.add_argument("--ocr", action="store_true")
+    p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(handler=cmd_summarize)
 
     p = sub.add_parser("manage", help="wiki 工作台")
     sp = p.add_subparsers(dest="manage_cmd", required=True)

@@ -10,7 +10,7 @@ from scripts.utils import WIKI_REPORTS, WIKI_SOURCES, config, frontmatter
 
 
 class Summarizer:
-    """生成一次性审阅报告，不替代 sources/ 中的单一来源摘要。"""
+    """将可核验摘要和 PDF 提取信息整理进单一 source 页面。"""
 
     def __init__(self, cfg: dict | None = None):
         self.cfg = cfg or config()
@@ -22,12 +22,11 @@ class Summarizer:
             root = Path(wiki_root).expanduser()
             self.sources_dir = root / "sources"
             self.reports_dir = root / "reports"
-        self.reports_dir.mkdir(parents=True, exist_ok=True)
 
     def _find_source(self, source_id: str) -> Path | None:
         if not self.sources_dir.exists():
             return None
-        for f in self.sources_dir.glob("*.md"):
+        for f in self.sources_dir.rglob("*.md"):
             if f.name.startswith("_"):
                 continue
             content = f.read_text(encoding="utf-8")
@@ -189,8 +188,8 @@ class Summarizer:
     def summarize(
         self,
         source_id: str,
-        output_path: str | None = None,
         pdf_path: str | None = None,
+        abstract: str | None = None,
         ocr: bool = False,
         overwrite: bool = False,
         dry_run: bool = False,
@@ -207,75 +206,66 @@ class Summarizer:
         paper_type = self._classify(body or title)
         importance = self._rate(body or title)
 
-        if not output_path:
-            slug = source_id.replace("source.", "").replace(".", "-")
-            output_path = self.reports_dir / f"summarize-{slug}.md"
-        else:
-            output_path = Path(output_path)
-        if output_path.exists() and not overwrite:
-            return {
-                "success": False,
-                "error": "summary report already exists; use --overwrite or --output-path",
-                "output_path": str(output_path),
-            }
-
-        rows = self._basic_info_rows(meta, source_id, title, paper_type, importance)
-        sections = self._sections_for_type(paper_type)
-        section_md = "\n\n".join(f"## {name}\n\n" for name in sections)
-
-        md = f"""---
-pageType: report
-id: report.summarize.{source_id.replace('source.', '')}
-title: Summarize - {title}
-created: {datetime.now().strftime('%Y-%m-%d')}
-scope: single-source template extraction
-zotero_refs:
-  - key: {zk or 'PENDING'}
-    role: primary
----
-
-# {title} - 模板化总结
-
-> 来源：[[sources/{source_file.stem}]]
-> 提取时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}
-> 说明：这是一次性审阅报告，不替代 `sources/` 中的单一来源摘要；自动类型与优先级仅为文本线索，不能替代学术判断。
-
-## 基本信息
-
-| 字段 | 值 |
-|---|---|
-{chr(10).join(rows)}
-
-## 结构模板
-
-{section_md}
-
-## 备注
-
-- 本页只完成提取与模板搭建。
-- 后续总结应基于原文证据补写，不要把推断写成事实。
-"""
-
         pdf_data = None
         if pdf_path:
             pdf_data = self._extract_pdf(pdf_path, ocr=ocr)
             if pdf_data.get("success"):
-                md += (
-                    "\n## PDF提取摘要\n\n"
-                    f"- PDF路径：`{pdf_path}`\n"
-                    f"- 页数：{pdf_data['page_count']}\n"
-                    f"- 文件大小：{pdf_data['file_size_kb']:.1f} KB\n"
-                )
+                pdf_excerpt = " ".join(pdf_data["page_texts"]).strip()[:1200]
             else:
-                md += f"\n## PDF提取摘要\n\n- 失败：{pdf_data.get('error')}\n"
+                pdf_excerpt = ""
+        else:
+            pdf_excerpt = ""
+
+        evidence = (abstract or meta.get("abstract") or meta.get("abstractNote") or pdf_excerpt).strip()
+        one_line = re.sub(r"\s+", " ", evidence)[:360] or "尚未提取可核验摘要；请依据原始文献补充。"
+        authors = meta.get("authors") or meta.get("author") or "待补充"
+        year = meta.get("year") or meta.get("date") or "待补充"
+        venue = meta.get("journal") or meta.get("container_title") or meta.get("publication") or "待补充"
+        doi = meta.get("zotero_doi") or meta.get("doi") or "待补充"
+        related = "- 暂无；确认关联页面后再补充 wikilink。"
+        existing_related = re.search(r"## 相关链接\s*\n(.*)\Z", body, re.S)
+        if existing_related and existing_related.group(1).strip():
+            related = existing_related.group(1).strip()
+        md = f"""---
+{source_file.read_text(encoding='utf-8').split('---', 2)[1].strip()}
+---
+# {title}
+
+## 一句话总结
+{one_line}
+
+## 题录
+
+- 标题：{title}
+- 作者：{authors}
+- 年份：{year}
+- 出处：{venue}
+- DOI：{doi}
+- Zotero item key：`{zk or '待补充'}`
+
+## 关键内容
+- 摘要或 PDF 提取证据：{evidence or '尚未提取；需要提供摘要或 PDF。'}
+{f'- PDF：`{pdf_path}`；页数：{pdf_data["page_count"]}。' if pdf_data and pdf_data.get('success') else ''}
+
+## 待确认
+
+- [ ] 研究问题与理论背景
+- [ ] 样本、材料与方法
+- [ ] 主要发现与统计证据
+- [ ] 局限与可迁移边界
+- [ ] 与本 wiki 既有概念、综合页的链接
+
+## 相关链接
+
+{related}
+"""
 
         if not dry_run:
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_text(md, encoding="utf-8")
+            source_file.write_text(md, encoding="utf-8")
 
         return {
             "success": True,
-            "output_path": str(output_path),
+            "output_path": str(source_file),
             "dry_run": dry_run,
             "zotero_key": zk,
             "paper_type": paper_type,
