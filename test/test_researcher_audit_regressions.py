@@ -463,13 +463,14 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
             self.assertEqual(metadata["sourceIds"], ["arxiv/2401.12345", "pmid/12345678", "doi/10.1000/test"])
 
-    def test_public_cli_excludes_retired_commands(self):
+    def test_public_cli_places_summarize_under_manage(self):
         parser = cli.build_parser()
         top_level = next(action for action in parser._actions if action.dest == "module")
         manage_parser = top_level.choices["manage"]
         manage_action = next(action for action in manage_parser._actions if action.dest == "manage_cmd")
 
-        self.assertEqual(set(top_level.choices), {"search", "summarize", "manage"})
+        self.assertEqual(set(top_level.choices), {"search", "manage"})
+        self.assertIn("summarize", manage_action.choices)
         self.assertNotIn("query", manage_action.choices)
         self.assertNotIn("index", manage_action.choices)
 
