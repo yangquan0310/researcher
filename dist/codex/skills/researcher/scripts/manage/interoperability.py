@@ -20,6 +20,9 @@ ARXIV_RE = re.compile(r"(?:arxiv:\s*)?((?:\d{4}\.\d{4,5}|[a-z-]+/\d{7})(?:v\d+)?
 PMID_RE = re.compile(r"(?:pmid:\s*)?(\d{4,10})", re.I)
 ISBN_RE = re.compile(r"(?:isbn(?:-1[03])?:?\s*)?([0-9Xx][0-9Xx -]{8,20}[0-9Xx])")
 WIKILINK_RE = re.compile(r"!?(?:\[\[)([^\]|#]+)")
+ARXIV_CANDIDATE_RE = re.compile(r"\barxiv:\s*([^\s,;]+)", re.I)
+PMID_CANDIDATE_RE = re.compile(r"\bpmid:\s*(\d{4,10})", re.I)
+ISBN_CANDIDATE_RE = re.compile(r"\bisbn(?:-1[03])?:?\s*([0-9Xx][0-9Xx -]{8,20}[0-9Xx])", re.I)
 
 
 def now() -> str:
@@ -109,6 +112,7 @@ class InteroperabilityManager:
         for path in self.m.files(self.m.syntheses_dir):
             text = path.read_text(encoding="utf-8-sig", errors="ignore")
             meta, body = frontmatter(text)
+            body_offset = text.find(body) if body else len(text)
             citations: list[dict] = []
             for ref in meta.get("zotero_refs") or []:
                 ref = ref if isinstance(ref, dict) else {"key": ref}
@@ -118,9 +122,16 @@ class InteroperabilityManager:
             for match in WIKILINK_RE.finditer(body):
                 target = match.group(1).replace("\\", "/").strip()
                 if target.startswith("sources/"):
-                    citations.append(self._citation(path, text, "wikilink", raw=match.group(0), source_file=target.removesuffix(".md")))
+                    citations.append(self._citation(path, text, "wikilink", raw=match.group(0), source_file=target.removesuffix(".md"), offset=body_offset + match.start()))
             for match in DOI_RE.finditer(body):
-                citations.append(self._citation(path, text, "doi", raw=match.group(0), doi=normalize_doi(match.group(0)), offset=match.start()))
+                citations.append(self._citation(path, text, "doi", raw=match.group(0), doi=normalize_doi(match.group(0)), offset=body_offset + match.start()))
+            for kind, pattern, normalizer in (
+                ("arxiv", ARXIV_CANDIDATE_RE, normalize_arxiv),
+                ("pmid", PMID_CANDIDATE_RE, normalize_pmid),
+                ("isbn", ISBN_CANDIDATE_RE, normalize_isbn),
+            ):
+                for match in pattern.finditer(body):
+                    citations.append(self._citation(path, text, kind, raw=match.group(0), offset=body_offset + match.start(), **{kind: normalizer(match.group(1))}))
             rows.append({"file": self.m.rel(path), "id": clean(meta.get("id")), "title": clean(meta.get("title")), "citations": citations})
         return rows
 
@@ -203,7 +214,7 @@ class InteroperabilityManager:
     def bind(self, source_file: str, item_key: str, dry_run: bool = True, yes: bool = False) -> dict:
         source = self._source_file(source_file)
         if source.get("success") is False:
-            return source
+            return source | {"action": "bind", "dry_run": dry_run}
         item = self.m.zotero_item(item_key)
         if not item:
             return self._result("bind", "source", False, dry_run=dry_run, errors=[{"code": "invalid-item-key", "message": item_key}])
@@ -214,6 +225,7 @@ class InteroperabilityManager:
             return self._result("bind", "source", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "写入前必须使用 --yes"}])
         changes = self._zotero_fields(item)
         if not dry_run:
+            self._backup()
             self._update_source(source["path"], changes)
         return self._result("bind", "source", True, dry_run=dry_run, items=[{"file": source["file"], "changes": changes}])
 
@@ -227,6 +239,7 @@ class InteroperabilityManager:
             return self._result("refresh", "source", False, dry_run=dry_run, errors=[{"code": "source-not-found", "message": "未找到待刷新 source"}])
         if not dry_run and not yes:
             return self._result("refresh", "source", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "写入前必须使用 --yes"}])
+        backup = self._backup() if not dry_run else None
         rows = []
         for source in targets:
             item = self.m.zotero_item(source["zotero_item_key"])
@@ -237,12 +250,12 @@ class InteroperabilityManager:
             if not dry_run:
                 self._update_source(source["path"], changes)
             rows.append({"file": source["file"], "success": True, "changes": changes})
-        return self._result("refresh", "source", all(x["success"] for x in rows), dry_run=dry_run, items=rows)
+        return self._result("refresh", "source", all(x["success"] for x in rows), dry_run=dry_run, items=rows, stats={"backup_path": backup})
 
     def publish(self, source_file: str, ris: str | None = None, bibtex: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
         source = self._source_file(source_file)
         if source.get("success") is False:
-            return source
+            return source | {"action": "publish", "dry_run": dry_run}
         if source["zotero_item_key"] and self.m.zotero_item(source["zotero_item_key"]):
             return self._result("publish", "source", False, dry_run=dry_run, conflicts=[self._issue("duplicate", "source-already-has-valid-zotero-item", source=source, key=source["zotero_item_key"], recommendation="无需重复创建；如需修复请使用 refresh 或 bind")])
         if not (ris or bibtex):
@@ -264,6 +277,7 @@ class InteroperabilityManager:
             return self._result("publish", "source", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "写入前必须使用 --yes"}], items=[{"payload": payload}])
         if dry_run:
             return self._result("publish", "source", True, dry_run=True, items=[{"file": source["file"], "payload": payload}])
+        backup = self._backup()
         created = self.m.zotero_create_item(payload)
         key = normalize_key(created.get("key"))
         if not key:
@@ -273,7 +287,7 @@ class InteroperabilityManager:
             self._update_source(source["path"], self._zotero_fields(item))
         except Exception as exc:
             return self._result("publish", "source", False, dry_run=False, errors=[{"code": "source-write-failed", "message": str(exc), "created_item_key": key}])
-        return self._result("publish", "source", True, dry_run=False, items=[{"file": source["file"], "zotero_item_key": key}])
+        return self._result("publish", "source", True, dry_run=False, items=[{"file": source["file"], "zotero_item_key": key}], stats={"backup_path": backup})
 
     def tag(self, from_report: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
         audit = self.audit()
@@ -379,9 +393,9 @@ class InteroperabilityManager:
             issues.append({"field": "year", "source": source["year"], "exchange": external["year"]})
         return issues
 
-    def _citation(self, path, text, kind, raw, key="", citekey="", doi="", source_file="", offset=0):
+    def _citation(self, path, text, kind, raw, key="", citekey="", doi="", arxiv="", pmid="", isbn="", source_file="", offset=0):
         line = text[:offset].count("\n") + 1 if offset else next((i for i, line in enumerate(text.splitlines(), 1) if raw in line), 1)
-        return {"kind": kind, "raw": raw, "line": line, "key": normalize_key(key), "citekey": clean(citekey), "doi": normalize_doi(doi), "source_file": source_file}
+        return {"kind": kind, "raw": raw, "line": line, "key": normalize_key(key), "citekey": clean(citekey), "doi": normalize_doi(doi), "arxiv": normalize_arxiv(arxiv), "pmid": normalize_pmid(pmid), "isbn": normalize_isbn(isbn), "source_file": source_file}
 
     def _id_from_text(self, value):
         lower = value.lower()
