@@ -1,16 +1,21 @@
-"""summarizer.py - 单篇文献模板化提取器。"""
+"""summarizer.py - 从 Zotero 条目生成可追溯的结构化单篇摘要。"""
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import urllib.error
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
 from scripts.utils import WIKI_REPORTS, WIKI_SOURCES, config, frontmatter
+from scripts.manage import WikiSourceManager
 
 
 class Summarizer:
-    """将可核验摘要和 PDF 提取信息整理进单一 source 页面。"""
+    """读取 Zotero 条目，并以 DeepSeek 生成 source 页面所需的结构化摘要。"""
 
     def __init__(self, cfg: dict | None = None):
         self.cfg = cfg or config()
@@ -22,6 +27,155 @@ class Summarizer:
             root = Path(wiki_root).expanduser()
             self.sources_dir = root / "sources"
             self.reports_dir = root / "reports"
+
+    @staticmethod
+    def _authors(creators: list[dict]) -> list[str]:
+        """将 Zotero creators 转为 source 页题录使用的稳定显示格式。"""
+        authors = []
+        for creator in creators:
+            if not isinstance(creator, dict):
+                continue
+            name = str(creator.get("name") or "").strip()
+            if not name:
+                family = str(creator.get("lastName") or "").strip()
+                given = str(creator.get("firstName") or "").strip()
+                name = ", ".join(part for part in (family, given) if part)
+            if name:
+                authors.append(name)
+        return authors
+
+    @staticmethod
+    def _year(value: object) -> str | None:
+        match = re.search(r"(?:18|19|20)\d{2}", str(value or ""))
+        return match.group(0) if match else None
+
+    @staticmethod
+    def _source_type(item_type: str) -> str:
+        mapping = {
+            "journalArticle": "paper",
+            "conferencePaper": "paper",
+            "book": "book",
+            "bookSection": "book",
+            "preprint": "preprint",
+            "report": "paper",
+        }
+        return mapping.get(item_type, "paper")
+
+    @staticmethod
+    def _source_id(item_key: str, title: str) -> str:
+        """生成无需写盘即可预览的 source ID；非拉丁题名回退到 item key。"""
+        title_slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48]
+        suffix = title_slug or item_key.lower()
+        return f"source.zotero-{item_key.lower()}-{suffix}" if title_slug else f"source.zotero-{suffix}"
+
+    @staticmethod
+    def _source_ids(identifiers: dict) -> list[str]:
+        return [
+            f"{kind}/{value}"
+            for kind in ("doi", "arxiv", "pmid", "isbn")
+            if (value := str(identifiers.get(kind) or "").strip())
+        ]
+
+    def _bibliography(self, item: dict) -> dict:
+        data = item.get("data") or {}
+        identifiers = item.get("identifiers") or {}
+        venue = (
+            data.get("publicationTitle")
+            or data.get("conferenceName")
+            or data.get("bookTitle")
+            or data.get("publisher")
+            or None
+        )
+        return {
+            "title": str(data.get("title") or item.get("title") or "").strip() or None,
+            "authors": self._authors(data.get("creators") or []),
+            "year": self._year(data.get("date")),
+            "venue": str(venue).strip() if venue else None,
+            "volume": str(data.get("volume") or "").strip() or None,
+            "issue": str(data.get("issue") or "").strip() or None,
+            "pages": str(data.get("pages") or "").strip() or None,
+            "doi": identifiers.get("doi") or None,
+            "isbn": identifiers.get("isbn") or None,
+            "arxiv": identifiers.get("arxiv") or None,
+            "pmid": identifiers.get("pmid") or None,
+            "url": str(data.get("url") or "").strip() or None,
+            "zotero_item_key": item.get("key") or None,
+            "zotero_citekey": item.get("citekey") or None,
+            "zotero_item_type": data.get("itemType") or None,
+        }
+
+    def _yaml(self, item: dict, bibliography: dict, attachment: dict | None) -> dict:
+        now = datetime.now().astimezone().isoformat(timespec="seconds")
+        source_ids = self._source_ids(item.get("identifiers") or {})
+        yaml_data = {
+            "pageType": "source",
+            "id": self._source_id(str(item["key"]), bibliography["title"] or ""),
+            "title": bibliography["title"],
+            "createdAt": now,
+            "updatedAt": now,
+            "zotero_item_key": item["key"],
+            "zotero_type": self._source_type(str(bibliography["zotero_item_type"] or "")),
+            "sourceIds": source_ids,
+            "aliases": [bibliography["title"]] if bibliography["title"] else [],
+        }
+        if bibliography["zotero_citekey"]:
+            yaml_data["zotero_citekey"] = bibliography["zotero_citekey"]
+        if attachment:
+            yaml_data["zotero_attachment_key"] = attachment.get("key")
+        return yaml_data
+
+    def _call_deepseek(self, abstract: str) -> dict:
+        settings = self.cfg.get("deepseek") or {}
+        api_key = str(settings.get("api_key") or os.environ.get("DEEPSEEK_API_KEY") or "").strip()
+        if not api_key or api_key.startswith("${"):
+            raise RuntimeError("DeepSeek API key is not configured; set DEEPSEEK_API_KEY in ~/.codex/.env")
+
+        base_url = str(settings.get("api_base") or "https://api.deepseek.com").rstrip("/")
+        payload = {
+            "model": settings.get("model") or "deepseek-chat",
+            "temperature": 0.2,
+            "max_tokens": 800,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {
+                    "role": "system",
+                    "content": (
+                        "你是严谨的科研助手。只能依据用户给出的摘要，不得补充摘要中没有的事实。"
+                        "必须返回 JSON 对象，且仅含 one_sentence_summary 和 key_points。"
+                        "one_sentence_summary 为中文 1-2 句；key_points 为 3-7 条中文字符串。"
+                    ),
+                },
+                {"role": "user", "content": f"请处理以下摘要并返回 JSON：\n\n{abstract}"},
+            ],
+        }
+        request = urllib.request.Request(
+            f"{base_url}/chat/completions",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            method="POST",
+        )
+        timeout = int(settings.get("timeout") or 60)
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                raw = json.loads(response.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:500]
+            raise RuntimeError(f"DeepSeek request failed: HTTP {exc.code}: {detail}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"DeepSeek request failed: {exc.reason}") from exc
+
+        content = (((raw.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+        if not content:
+            raise RuntimeError("DeepSeek returned empty JSON content")
+        try:
+            result = json.loads(content)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("DeepSeek returned invalid JSON") from exc
+        summary = str(result.get("one_sentence_summary") or "").strip()
+        points = result.get("key_points")
+        if not summary or not isinstance(points, list) or not all(isinstance(point, str) and point.strip() for point in points):
+            raise RuntimeError("DeepSeek JSON does not match the required summary structure")
+        return {"one_sentence_summary": summary, "key_points": [point.strip() for point in points][:7]}
 
     def _find_source(self, source_id: str) -> Path | None:
         if not self.sources_dir.exists():
@@ -187,115 +341,58 @@ class Summarizer:
 
     def summarize(
         self,
-        source_id: str,
-        pdf_path: str | None = None,
+        item_key: str,
         abstract: str | None = None,
-        ocr: bool = False,
-        overwrite: bool = False,
-        dry_run: bool = False,
     ) -> dict:
-        source_file = self._find_source(source_id)
-        if not source_file:
-            return {"success": False, "error": f"source not found: {source_id}"}
+        requested_key = str(item_key or "").strip().upper()
+        if not requested_key:
+            return {"success": False, "action": "summarize", "error": "Zotero item key is required"}
 
-        content = source_file.read_text(encoding="utf-8")
-        meta, body = frontmatter(content)
+        manager = WikiSourceManager(self.cfg)
+        item = manager.zotero_item(requested_key)
+        if not item:
+            return {
+                "success": False,
+                "action": "summarize",
+                "item_key": requested_key,
+                "error": f"Zotero item not found or unavailable: {requested_key}",
+            }
 
-        title = meta.get("title", "") or source_id
-        zk = meta.get("zotero_item_key") or ""
-        paper_type = self._classify(body or title)
-        importance = self._rate(body or title)
-
-        pdf_data = None
-        if pdf_path:
-            pdf_data = self._extract_pdf(pdf_path, ocr=ocr)
-            if pdf_data.get("success"):
-                pdf_excerpt = " ".join(pdf_data["page_texts"]).strip()[:1200]
-            else:
-                pdf_excerpt = ""
-        else:
-            pdf_excerpt = ""
-
-        summary_source = "abstract" if abstract else "source_frontmatter" if (meta.get("abstract") or meta.get("abstractNote")) else "pdf" if pdf_excerpt else "none"
-        evidence = (abstract or meta.get("abstract") or meta.get("abstractNote") or pdf_excerpt).strip()
-        one_line = re.sub(r"\s+", " ", evidence)[:140] or "尚未提取可核验摘要；请依据原始文献补充。"
-        points = [item.strip() for item in re.split(r"(?<=[。！？.!?])\s+", evidence) if item.strip()][:7]
-        if not points:
-            points = ["尚未提取；需要提供摘要或 PDF。"]
-        authors = meta.get("authors") or meta.get("author") or "待补充"
-        year = meta.get("year") or meta.get("date") or "待补充"
-        venue = meta.get("journal") or meta.get("container_title") or meta.get("publication") or "待补充"
-        doi = meta.get("zotero_doi") or meta.get("doi") or "待补充"
-        related = "- 暂无；确认关联页面后再补充 wikilink。"
-        existing_related = re.search(r"## 相关链接\s*\n(.*)\Z", body, re.S)
-        if existing_related and existing_related.group(1).strip():
-            related = existing_related.group(1).strip()
-        md = f"""---
-{source_file.read_text(encoding='utf-8').split('---', 2)[1].strip()}
----
-# {title}
-
-## 题录
-
-- 标题：{title}
-- 作者：{authors}
-- 年份：{year}
-- 出处：{venue}
-- DOI：{doi}
-- Zotero item key：`{zk or '待补充'}`
-
-## 一句话总结
-{one_line}
-
-## 关键内容
-{chr(10).join(f'- {item}' for item in points)}
-{f'- PDF：`{pdf_path}`；页数：{pdf_data["page_count"]}。' if pdf_data and pdf_data.get('success') else ''}
-
-## 相关链接
-
-{related}
-
-## 待确认
-
-- [ ] 研究问题与理论背景
-- [ ] 样本、材料与方法
-- [ ] 主要发现与统计证据
-- [ ] 局限与可迁移边界
-- [ ] 与本 wiki 既有概念、综合页的链接
-"""
-
-        if not dry_run:
-            source_file.write_text(md, encoding="utf-8")
-
-        return {
-            "success": True,
+        bibliography = self._bibliography(item)
+        attachment = manager.pdf(item["key"])
+        evidence = str(abstract or (item.get("data") or {}).get("abstractNote") or "").strip()
+        abstract_source = "argument_abstract" if abstract and abstract.strip() else "zotero_abstract" if evidence else None
+        result = {
+            "success": False,
             "action": "summarize",
-            "output_path": str(source_file),
-            "dry_run": dry_run,
-            "input_priority": ["abstract", "source_frontmatter", "pdf"],
-            "summary_source": summary_source,
-            "bibliography": {
-                "title": title,
-                "authors": authors,
-                "year": year,
-                "venue": venue,
-                "doi": doi,
-                "zotero_item_key": zk or None,
-            },
-            "source": {
-                "id": source_id,
-                "file": str(source_file),
-                "title": title,
-                "zotero_item_key": zk,
-                "zotero_citekey": meta.get("zotero_citekey"),
-                "source_ids": meta.get("sourceIds") or [],
-                "raw_path": meta.get("raw_path"),
-            },
-            "zotero_key": zk,
-            "paper_type": paper_type,
-            "importance": importance,
-            "pdf": ({key: value for key, value in pdf_data.items() if key not in {"page_texts", "image_ocr"}} if pdf_data else None),
+            "item_key": item["key"],
+            "input_priority": ["argument_abstract", "zotero_abstract"],
+            "abstract_source": abstract_source,
+            "yaml": self._yaml(item, bibliography, attachment),
+            "bibliography": bibliography,
+            "abstract": evidence or None,
+            "zotero_attachment": attachment,
+            "deepseek": {"model": (self.cfg.get("deepseek") or {}).get("model") or "deepseek-chat", "success": False},
+            "one_sentence_summary": None,
+            "key_points": [],
+            "errors": [],
         }
+        if not evidence:
+            result["error"] = "Zotero item has no abstract; provide --abstract to summarize"
+            result["errors"].append(result["error"])
+            return result
+
+        try:
+            generated = self._call_deepseek(evidence)
+        except RuntimeError as exc:
+            result["error"] = str(exc)
+            result["errors"].append(str(exc))
+            return result
+
+        result.update(generated)
+        result["deepseek"]["success"] = True
+        result["success"] = True
+        return result
 
 
 def _first(content: str, key: str) -> str | None:

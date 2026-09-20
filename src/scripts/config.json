@@ -24,6 +24,12 @@
         "rclone_remote": "jianguoyun:",
         "rclone_config": "${RCLONE_CONFIG}"
     },
+    "deepseek": {
+        "api_base": "https://api.deepseek.com",
+        "model": "deepseek-chat",
+        "api_key_env": "${DEEPSEEK_API_KEY}",
+        "timeout": 60
+    },
     "zotero": {
         "local_api_url": "http://127.0.0.1:23119/api/users/0",
         "web_api_url": "https://api.zotero.org",

@@ -38,7 +38,7 @@ def cmd_search(args, cfg):
 
 def cmd_summarize(args, cfg):
     from scripts.summarize import Summarizer
-    return Summarizer(cfg).summarize(args.source_id, pdf_path=args.pdf_path, abstract=args.abstract, ocr=args.ocr, overwrite=args.overwrite, dry_run=args.dry_run)
+    return Summarizer(cfg).summarize(args.item_key, abstract=args.abstract)
 
 
 def cmd_manage(args, cfg):
@@ -135,13 +135,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(handler=cmd_search)
 
-    p = sub.add_parser("summarize", help="将摘要和 PDF 提取内容整理到 source 页面")
-    p.add_argument("--source-id", required=True)
-    p.add_argument("--pdf-path")
-    p.add_argument("--abstract")
-    p.add_argument("--ocr", action="store_true")
-    p.add_argument("--overwrite", action="store_true")
-    p.add_argument("--dry-run", action="store_true")
+    p = sub.add_parser("summarize", help="读取 Zotero 条目并返回 DeepSeek 结构化摘要 JSON")
+    p.add_argument("--item-key", required=True, help="Zotero 顶层文献条目 key")
+    p.add_argument("--abstract", help="可选；覆盖 Zotero 中的 abstractNote")
     p.set_defaults(handler=cmd_summarize)
 
     p = sub.add_parser("manage", help="wiki 工作台")
