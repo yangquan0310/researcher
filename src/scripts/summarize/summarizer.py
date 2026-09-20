@@ -216,6 +216,7 @@ class Summarizer:
         else:
             pdf_excerpt = ""
 
+        summary_source = "abstract" if abstract else "source_frontmatter" if (meta.get("abstract") or meta.get("abstractNote")) else "pdf" if pdf_excerpt else "none"
         evidence = (abstract or meta.get("abstract") or meta.get("abstractNote") or pdf_excerpt).strip()
         one_line = re.sub(r"\s+", " ", evidence)[:140] or "尚未提取可核验摘要；请依据原始文献补充。"
         points = [item.strip() for item in re.split(r"(?<=[。！？.!?])\s+", evidence) if item.strip()][:7]
@@ -268,12 +269,24 @@ class Summarizer:
 
         return {
             "success": True,
+            "action": "summarize",
             "output_path": str(source_file),
             "dry_run": dry_run,
+            "input_priority": ["abstract", "source_frontmatter", "pdf"],
+            "summary_source": summary_source,
+            "source": {
+                "id": source_id,
+                "file": str(source_file),
+                "title": title,
+                "zotero_item_key": zk,
+                "zotero_citekey": meta.get("zotero_citekey"),
+                "source_ids": meta.get("sourceIds") or [],
+                "raw_path": meta.get("raw_path"),
+            },
             "zotero_key": zk,
             "paper_type": paper_type,
             "importance": importance,
-            "pdf_data": pdf_data,
+            "pdf": ({key: value for key, value in pdf_data.items() if key not in {"page_texts", "image_ocr"}} if pdf_data else None),
         }
 
 

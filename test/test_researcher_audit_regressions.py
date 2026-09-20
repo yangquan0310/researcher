@@ -491,6 +491,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             content = source.read_text(encoding="utf-8")
             self.assertTrue(result["success"])
             self.assertEqual(result["output_path"], str(source))
+            self.assertEqual(result["summary_source"], "abstract")
+            self.assertEqual(result["input_priority"], ["abstract", "source_frontmatter", "pdf"])
+            self.assertEqual(result["source"]["zotero_item_key"], "ABCD1234")
             for heading in ("## 一句话总结", "## 题录", "## 关键内容", "## 待确认", "## 相关链接"):
                 self.assertIn(heading, content)
             self.assertIn("这是可核验的摘要内容。", content)
