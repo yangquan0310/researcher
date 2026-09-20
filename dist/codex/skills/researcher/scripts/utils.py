@@ -41,20 +41,21 @@ _PLACEHOLDER_RE = re.compile(r"\$\{(\w+)\}")
 
 def load_local_env(path: str | None = None) -> dict[str, str]:
     """Load local research credentials into os.environ without printing values."""
-    env_path = Path(path).expanduser() if path else Path.home() / ".openclaw" / ".env"
     loaded: dict[str, str] = {}
-    if not env_path.exists():
-        return loaded
-    for line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
-        raw = line.strip()
-        if not raw or raw.startswith("#") or "=" not in raw:
+    paths = [Path(path).expanduser()] if path else [Path.home() / ".codex" / ".env"]
+    for env_path in paths:
+        if not env_path.exists():
             continue
-        key, value = raw.split("=", 1)
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
-        if key and key not in os.environ:
-            os.environ[key] = value
-            loaded[key] = value
+        for line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+            raw = line.strip()
+            if not raw or raw.startswith("#") or "=" not in raw:
+                continue
+            key, value = raw.split("=", 1)
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = value
+                loaded[key] = value
     return loaded
 
 
