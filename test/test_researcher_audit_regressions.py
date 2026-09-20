@@ -494,6 +494,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertEqual(result["summary_source"], "abstract")
             self.assertEqual(result["input_priority"], ["abstract", "source_frontmatter", "pdf"])
             self.assertEqual(result["source"]["zotero_item_key"], "ABCD1234")
+            self.assertEqual(result["bibliography"]["title"], "Demo 2026 - Paper")
+            self.assertEqual(result["bibliography"]["doi"], "10.1000/demo")
             for heading in ("## 一句话总结", "## 题录", "## 关键内容", "## 待确认", "## 相关链接"):
                 self.assertIn(heading, content)
             self.assertIn("这是可核验的摘要内容。", content)
