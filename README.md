@@ -1,77 +1,125 @@
-﻿# researcher
+# researcher
 
-`researcher` 是一个面向科研检索、阅读、笔记同步与审计的本地技能仓库。
-它把“查找文献、整理来源、生成综述、同步 Zotero 笔记、维护 wiki 结构”收敛到一套可脚本化的工作流里。
+`researcher` 是一个面向科研知识库管理的多平台技能仓库。它将文献检索、本地 wiki 知识库管理、Zotero 同步、WebDAV 附件传递、gbrain RAG 检索与 Quarto 论文排版组织为一套可追溯的科研工作流，用于处理研究过程中常见的资料发现、证据归档、笔记关联、知识查询与写作交付问题。
 
-## 仓库内容
+## 能力边界
 
-- `src/`：基本功能目录
-- `dist/`：基于基本功能生成的适配版发布目录
-- `docs/`：开发说明与维护文档
+- 外部检索：通过 Jina、Exa、Tavily MCP 发现网页与研究线索，并用 Semantic Scholar 核验学术元数据。
+- 本地知识库管理：维护 `wiki/` 下的来源、综合笔记、概念、实体、报告和原始附件；同步 Zotero 条目与笔记。
+- 附件传递：通过 HTTPS 直连 WebDAV 上传或下载 PDF、补充材料等附件；不依赖 `rclone`。
+- 笔记内容操作：使用 Obsidian CLI 读取、创建、编辑 Markdown 笔记及其属性、标签、任务和链接。
+- RAG：使用 gbrain MCP 生成 embedding，执行关键词检索、混合 RAG 查询与结构信息提取。
+- 论文排版：使用 Quarto 进行文稿渲染、APA 7 排版与引用核验。
 
-## 适用场景
+外部检索、wiki 与 Zotero 同步、Obsidian 笔记编辑、gbrain RAG 分别由不同工具负责，不能互相替代。RAG 或检索结果只能作为线索；学术结论仍须回到原始文献、Zotero 条目和来源页面核验。
 
-- 文献检索与筛选
-- Zotero 条目、笔记与 wiki 的同步维护
-- Narrative review、meta-analysis、observational study、experimental study 的结构化写作支持
-- APA 7、Quarto、数据可得性说明、原创性与终稿审计
+## 仓库结构
 
-## 目录说明
+- `src/`：基本功能的唯一事实源，开发与修改均从这里开始。
+- `dist/`：由基本功能生成的宿主平台适配版。
+- `dist/codex/skills/researcher/`：Codex 发布版。
+- `docs/`：命令手册、适配说明、开发与维护文档。
 
-- `src/scripts/`：Python 入口与业务逻辑
-- `src/assets/`：模板、样式和静态资源
-- `src/references/`：流程、规范、标准与写作指南
-- `docs/`：技能使用、开发说明与仓库维护文档
+## 安装
 
-## 快速开始
+开发时直接使用 `src/`。安装 Codex 发布版时，将 `dist/codex/skills/researcher/` 整个目录复制到本地 `skills/researcher/`，保留本地已有的 `scripts/config.json`，不要用发布包覆盖它。
 
-1. 将仓库放到 Codex 工作区中。
-2. 按宿主平台使用 `dist/` 中对应的发布版，或在开发时直接运行 `src/`。
-3. 准备好 Python 运行环境，以及 Zotero 本地 API / Web API 所需配置。
-4. 设置 `src/scripts/config.json` 所引用的环境变量；不要把真实密钥写回公开配置。
+其他宿主平台的适配包位于 `dist/<platform>/skills/researcher/`，应按各平台自己的技能目录约定安装。
 
-## 安装方式
+## 配置
 
-如果要安装到本地 `skills` 目录，按平台把 `dist/<platform>/skills/researcher/` 整个文件夹复制到对应宿主的本地 `skills` 目录即可。
+`scripts/config.json` 保存非敏感的服务地址、目录与运行参数；真实密钥只通过环境变量或 MCP 服务配置提供。公开仓库与提交记录中不得写入真实密钥、密码或个人绝对路径。
 
-例如：
+### 环境变量
 
-- Codex: `dist/codex/skills/researcher/` -> 本地 `skills/researcher/`
-- OpenClaw: `dist/openclaw/skills/researcher/` -> 本地 `skills/researcher/`
+| 变量 | 用途 | 配置位置 |
+|---|---|---|
+| `WIKI_ROOT` | wiki 根目录；未配置时默认 `~/.agents/wiki` | 环境变量或 `scripts/config.json` |
+| `JINA_API_KEY` | Jina MCP 的网页阅读、搜索和内容提取 | 环境变量或 MCP 服务配置 |
+| `EXA_API_KEY` | Exa MCP 的语义检索与研究型发现 | 环境变量或 MCP 服务配置 |
+| `TAVILY_API_KEY` | Tavily MCP 的联网检索 | 环境变量或 MCP 服务配置 |
+| `SEMANTIC_SCHOLAR_API_KEY` | Semantic Scholar 学术元数据检索 | 环境变量 |
+| `ZOTERO_USER_ID` | Zotero Web API 的个人库 ID | 环境变量 |
+| `ZOTERO_API_KEY` | Zotero Web API 写入与同步 | 环境变量 |
+| `JIANGUOYUN_USER` | WebDAV 用户名 | 环境变量 |
+| `JIANGUOYUN_PASSWORD` | WebDAV 密码或应用密码 | 环境变量 |
 
-## 配置项
+### 本地应用与服务
 
-`src/scripts/config.json` 由 `src/scripts/utils.py` 加载，并支持 `${VAR}` 占位符。
+| 依赖 | 作用 |
+|---|---|
+| Obsidian 与 `obsidian-cli` | Markdown 笔记内容、属性、标签、任务和链接维护 |
+| Zotero Desktop | 本地条目、附件与全文读取；本地 API 默认地址为 `http://127.0.0.1:23119` |
+| Zotero Web API | 将确认后的 wiki 笔记写回 Zotero 子笔记 |
+| Quarto | 文稿渲染、APA 7 排版和引用核验 |
+| gbrain MCP | embedding、关键词检索、混合 RAG 查询与结构提取 |
+| Jina、Exa、Tavily MCP | 外部网页与研究线索检索 |
 
-需要的环境变量：
+WebDAV 地址、服务商和路径规则由 `scripts/config.json` 的 `webdav` 区块管理。上传位置可通过 `manage upload --remote-path` 明确指定；下载文件应保存到 wiki 的 `raw/` 目录。
 
-- `SEMANTIC_SCHOLAR_API_KEY`
-- `ZOTERO_USER_ID`
-- `ZOTERO_API_KEY`
+## 知识库操作
 
-常见本地路径：
+以下以开发目录为例，使用 `python src/scripts/main.py`。安装后请将命令中的路径替换为本地技能目录内的 `scripts/main.py`。完整参数和返回格式见 [命令手册](docs/manule.md)。
 
-- `wiki/`
-- `skills/researcher/scripts/config.json`
+### 外部检索
 
-常见本地服务：
-
-- Zotero Desktop local API: `http://127.0.0.1:23119`
-- Zotero Web API: `https://api.zotero.org`
-
-## 主要命令
+Jina、Exa、Tavily 通过已配置的 MCP 服务直接使用。Semantic Scholar 及脚本化检索使用 Python 入口：
 
 ```powershell
 python src/scripts/main.py search --keyword "working memory" --limit 10 --dry-run
-python src/scripts/main.py manage validate
-python src/scripts/main.py manage lint
-python src/scripts/main.py manage upload --file-path <pdf-path>
-python src/scripts/main.py manage download --remote-url <webdav-url> --target-path wiki/raw/<filename>.pdf
-gbrain query "agent memory" --limit 10
+python src/scripts/main.py search --keyword "working memory" --source semantic_scholar --limit 10
 ```
 
-## 开发文档
+### manager 与 Zotero 同步
+
+`manage` 负责 wiki 结构检查、来源页管理、Zotero 笔记同步和 WebDAV 附件传递：
+
+```powershell
+python src/scripts/main.py manage stats
+python src/scripts/main.py manage validate
+python src/scripts/main.py manage lint
+python src/scripts/main.py manage list
+python src/scripts/main.py manage get --source-id source.example
+python src/scripts/main.py manage filter --has-zotero-key true
+python src/scripts/main.py manage search --keyword memory
+python src/scripts/main.py manage add --item-key TSGZHJMK --dry-run
+python src/scripts/main.py manage pull --note-key ERZMJJTP --dry-run
+python src/scripts/main.py manage pull --note-key ERZMJJTP --as-synthesis
+python src/scripts/main.py manage push --file syntheses/example.md --yes
+python src/scripts/main.py manage upload --file-path <pdf-path> --remote-path <webdav-path>
+python src/scripts/main.py manage download --remote-url <webdav-url> --target-path raw/<filename>.pdf
+```
+
+`manage push` 在 Markdown 内容可能发生有损转换时会停止。只有在确认风险后，才可同时使用 `--allow-lossy --yes` 写入 Zotero。
+
+### Obsidian 笔记操作
+
+Obsidian CLI 只处理 wiki 中 Markdown 笔记的内容层与关系层，不承担 embedding 或 RAG 检索：
+
+```powershell
+obsidian read file="笔记名"
+obsidian create name="笔记名" content="内容"
+obsidian append file="笔记名" content="追加内容"
+obsidian property:set name="status" value="done" file="笔记名"
+obsidian backlinks file="笔记名"
+obsidian tasks daily todo
+obsidian tags sort=count counts
+```
+
+### gbrain MCP 检索与 RAG
+
+gbrain MCP 负责知识库向量化、精确或关键词检索、混合 RAG 查询及结构信息提取：
+
+```text
+gbrain embed
+gbrain search "working memory"
+gbrain query "工作记忆训练的长期迁移证据" --limit 10
+gbrain extract
+```
+
+## 文档
 
 - [命令手册](docs/manule.md)
 - [Codex 适配说明](docs/researcher-codex-adaptation.md)
 - [审计整改说明](docs/researcher-audit-remediation-2026-09-17.md)
+- [开发规范](AGENTS.md)
