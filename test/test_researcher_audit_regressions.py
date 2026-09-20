@@ -412,6 +412,13 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
             self.assertEqual(loaded["webdav"]["username"], "private-user")
 
+    def test_attachment_uses_jianguoyun_remote_when_local_config_is_placeholder(self):
+        manager = AttachmentManager({"webdav": {"provider": "jianguoyun", "rclone_remote": "${JIANGUOYUN_RCLONE_REMOTE}"}})
+
+        target = manager._rclone_target("raw/paper.pdf")
+
+        self.assertEqual(target, "jianguoyun:raw/paper.pdf")
+
     def test_public_cli_excludes_retired_commands(self):
         parser = cli.build_parser()
         top_level = next(action for action in parser._actions if action.dest == "module")
