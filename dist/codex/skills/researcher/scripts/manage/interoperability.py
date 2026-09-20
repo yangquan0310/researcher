@@ -135,7 +135,7 @@ class InteroperabilityManager:
             rows.append({"file": self.m.rel(path), "id": clean(meta.get("id")), "title": clean(meta.get("title")), "citations": citations})
         return rows
 
-    def audit(self, scope: str = "all", collection_key: str | None = None, report: str | None = None, daily: bool = False) -> dict:
+    def audit(self, scope: str = "all", collection_key: str | None = None, report: str | None = None) -> dict:
         try:
             zotero, snapshot = self.m.zotero_inventory(collection_key=collection_key)
         except RuntimeError as exc:
@@ -145,19 +145,20 @@ class InteroperabilityManager:
         by_doi = self._index(zotero, "doi")
         by_citekey = self._index(zotero, "citekey")
         source_by_key: dict[str, list[dict]] = {}
-        source_by_doi: dict[str, list[dict]] = {}
+        source_by_identifier: dict[str, dict[str, list[dict]]] = {field: {} for field in ("doi", "arxiv", "pmid", "isbn")}
         source_by_file = {row["file"].removesuffix(".md"): row for row in sources}
         for source in sources:
             if source["zotero_item_key"]:
                 source_by_key.setdefault(source["zotero_item_key"], []).append(source)
-            if source["identifiers"]["doi"]:
-                source_by_doi.setdefault(source["identifiers"]["doi"], []).append(source)
+            for field, value in source["identifiers"].items():
+                if field in source_by_identifier and value:
+                    source_by_identifier[field].setdefault(value, []).append(source)
         items: list[dict] = []
         conflicts: list[dict] = []
         for key, rows in source_by_key.items():
             if len(rows) > 1:
                 conflicts.append(self._issue("duplicate", "duplicate-zotero-item-key", key=key, sources=[r["file"] for r in rows], recommendation="人工选择唯一 source 绑定"))
-        for doi, rows in source_by_doi.items():
+        for doi, rows in source_by_identifier["doi"].items():
             if len(rows) > 1:
                 conflicts.append(self._issue("duplicate", "duplicate-source-doi", doi=doi, sources=[r["file"] for r in rows], recommendation="人工处理 DOI 冲突"))
         for source in sources:
@@ -184,14 +185,12 @@ class InteroperabilityManager:
                 items.append(self._issue("missing-source", "zotero-item-without-source", key=item["key"], title=item["title"], identifiers=item["identifiers"], recommendation="使用 backfill 预览并创建 source"))
         for synthesis in syntheses:
             for citation in synthesis["citations"]:
-                self._resolve_citation(citation, synthesis, source_by_file, source_by_doi, by_key, by_doi, by_citekey, items, conflicts)
+                self._resolve_citation(citation, synthesis, source_by_file, source_by_identifier, by_key, {field: self._index(zotero, field) for field in ("doi", "arxiv", "pmid", "isbn")}, by_citekey, items, conflicts)
         issue_rows = [*items, *conflicts]
         consistent = not any(row["status"] in {"missing-source", "missing-zotero", "invalid", "conflict", "duplicate", "unresolved"} for row in issue_rows)
         result = self._result("audit", scope, True, consistent=consistent, items=items, conflicts=conflicts, stats={"zotero_items": len(zotero), "sources": len(sources), "syntheses": len(syntheses), "citations": sum(len(x["citations"]) for x in syntheses), **snapshot})
         if report:
             result["report_path"] = self._write_report(report, result)
-        if daily:
-            result["daily_changed"] = None
         return result
 
     def backfill(self, scope: str = "all", collection_key: str | None = None, from_report: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
@@ -306,11 +305,19 @@ class InteroperabilityManager:
             output.append({"success": True, "key": row["key"], "tag": tag})
         return self._result("tag", "all", True, dry_run=dry_run, items=output)
 
-    def _resolve_citation(self, citation, synthesis, source_by_file, source_by_doi, by_key, by_doi, by_citekey, items, conflicts):
-        source = source_by_file.get(citation.get("source_file")) or next(iter(source_by_doi.get(citation.get("doi"), [])), None)
+    def _resolve_citation(self, citation, synthesis, source_by_file, source_by_identifier, by_key, zotero_by_identifier, by_citekey, items, conflicts):
+        source_matches = [source_by_file[citation["source_file"]]] if citation.get("source_file") in source_by_file else []
+        for field in ("doi", "arxiv", "pmid", "isbn"):
+            source_matches.extend(source_by_identifier[field].get(citation.get(field), []))
+        source_keys = {row["file"] for row in source_matches}
+        source = source_matches[0] if len(source_keys) == 1 else None
+        if len(source_keys) > 1:
+            conflicts.append(self._issue("conflict", "synthesis-citation-sources-disagree", evidence={"synthesis": synthesis["file"], **citation, "source_files": sorted(source_keys)}, recommendation="人工核验引文的强标识符与 source 绑定"))
+            return
         resolved = []
         if citation.get("key") and by_key.get(normalize_key(citation["key"])): resolved.append(by_key[normalize_key(citation["key"])])
-        resolved.extend(by_doi.get(citation.get("doi"), []))
+        for field in ("doi", "arxiv", "pmid", "isbn"):
+            resolved.extend(zotero_by_identifier[field].get(citation.get(field), []))
         if citation.get("citekey"): resolved.extend(by_citekey.get(citation["citekey"], []))
         if source and source["zotero_item_key"] in by_key: resolved.append(by_key[source["zotero_item_key"]])
         keys = {row["key"] for row in resolved}
@@ -358,6 +365,12 @@ class InteroperabilityManager:
     def _update_source(self, path, changes):
         text = Path(path).read_text(encoding="utf-8-sig")
         meta, body = frontmatter(text)
+        changes = dict(changes)
+        if changes.get("sourceIds"):
+            existing = meta.get("sourceIds") or []
+            if isinstance(existing, str):
+                existing = [existing]
+            changes["sourceIds"] = list(dict.fromkeys([*existing, *changes["sourceIds"]]))
         meta.update({key: value for key, value in changes.items() if value not in (None, "", [])})
         meta["updatedAt"] = now()
         front = yaml.safe_dump(meta, allow_unicode=True, sort_keys=False, default_flow_style=False).strip()
@@ -399,7 +412,14 @@ class InteroperabilityManager:
 
     def _id_from_text(self, value):
         lower = value.lower()
-        return {"doi": normalize_doi(value) if "doi/" in lower or "10." in value else "", "key": "", "citekey": ""}
+        raw = value.split("/", 1)[-1] if "/" in value else value
+        return {
+            "doi": normalize_doi(value) if "doi/" in lower or "10." in value else "",
+            "arxiv": normalize_arxiv(raw) if lower.startswith("arxiv/") else "",
+            "pmid": normalize_pmid(raw) if lower.startswith("pmid/") else "",
+            "isbn": normalize_isbn(raw) if lower.startswith("isbn/") else "",
+            "key": "", "citekey": "",
+        }
 
     def _index(self, rows, field):
         result = {}
@@ -433,6 +453,12 @@ class InteroperabilityManager:
         for row in [*result["items"], *result["conflicts"]]:
             evidence = json.dumps(row.get("evidence") or row.get("identifiers") or {}, ensure_ascii=False).replace("|", "\\|")
             rows.append(f"| {row.get('status')} | {row.get('issue')} | {row.get('file') or row.get('key') or ''} | {evidence} | {row.get('recommendation', '')} |")
+        rows.extend(["", "## 操作错误", ""])
+        if result["errors"]:
+            for error in result["errors"]:
+                rows.append(f"- `{error.get('code', 'error')}`：{error.get('message', '')}")
+        else:
+            rows.append("- 无。")
         rows.extend(["", "## 限制", "", "- 本报告仅记录 API 快照时可见的数据；候选匹配不得直接触发写入。", "", "## 相关链接", "", "- [[reports/researcher-zotero-sources-互通功能需求报告-2026-09-20]]"])
         path.write_text("\n".join(rows), encoding="utf-8")
         return self.m.rel(path)

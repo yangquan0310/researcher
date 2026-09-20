@@ -302,10 +302,9 @@ python src/scripts/main.py manage download --remote-url https://example.com/pape
 ```powershell
 python src/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
 python src/scripts/main.py manage audit --collection-key ABCD1234 --strict
-python src/scripts/main.py manage audit --scope all --daily
 ```
 
-支持 `--scope`、`--collection-key`、`--report`、`--json`、`--daily` 与 `--strict`。`--daily` 仅记录问题差异状态，不创建宿主平台定时任务。
+支持 `--scope`、`--collection-key`、`--report`、`--json` 与 `--strict`。审计报告会单独记录操作错误，Zotero 不可访问不视为一致。
 
 ## `manage backfill`、`bind`、`refresh`、`publish` 与 `tag`
 

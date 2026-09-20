@@ -434,6 +434,35 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertEqual(result["error"], "target_path must be under wiki/raw")
 
+    def test_source_ids_extract_all_strong_identifier_kinds(self):
+        tool = InteroperabilityManager(self.manager(Path(tempfile.mkdtemp())))
+
+        arxiv = tool._id_from_text("arxiv/2401.12345")
+        pmid = tool._id_from_text("pmid/12345678")
+        isbn = tool._id_from_text("isbn/0-306-40615-2")
+
+        self.assertEqual(arxiv["arxiv"], "2401.12345")
+        self.assertEqual(pmid["pmid"], "12345678")
+        self.assertEqual(isbn["isbn"], "0306406152")
+
+    def test_source_update_preserves_existing_source_ids(self):
+        from scripts.utils import frontmatter
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            page = root / "sources" / "preserve.md"
+            page.write_text(
+                "---\npageType: source\nid: source.preserve\ntitle: preserve\nzotero_item_key: OLD00001\n"
+                "sourceIds:\n  - arxiv/2401.12345\n  - pmid/12345678\n---\n# 正文\n",
+                encoding="utf-8",
+            )
+
+            InteroperabilityManager(manager)._update_source(page, {"zotero_item_key": "NEW00001", "sourceIds": ["doi/10.1000/test", "pmid/12345678"]})
+            metadata, _ = frontmatter(page.read_text(encoding="utf-8"))
+
+            self.assertEqual(metadata["sourceIds"], ["arxiv/2401.12345", "pmid/12345678", "doi/10.1000/test"])
+
     def test_public_cli_excludes_retired_commands(self):
         parser = cli.build_parser()
         top_level = next(action for action in parser._actions if action.dest == "module")
