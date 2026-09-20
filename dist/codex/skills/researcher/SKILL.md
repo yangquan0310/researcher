@@ -114,14 +114,16 @@ metadata:
 ```powershell
 python skills/scripts/main.py search --keyword "working memory" --limit 10 --dry-run
 python skills/scripts/main.py search --keyword "working memory" --source semantic_scholar --limit 10
-python skills/scripts/main.py summarize --source-id source.example --abstract "已核验摘要"
+python skills/scripts/main.py summarize --item-key RM4V9XK8
 ```
 
 外部检索结果是候选来源，写入结论前仍需核对原始文献、DOI 与 Zotero 元数据。
 
-### Source 整理
+### 单篇摘要 JSON
 
-`summarize` 将已核验摘要和可选 PDF 文本提取整理到既有 `sources/*.md`，固定更新“一句话总结、题录、关键内容、待确认、相关链接”五个区块；不会生成独立 report，也不会把自动提取内容写成未经核验的结论。
+`summarize --item-key <key>` 先读取 Zotero 顶层条目的题录、`abstractNote` 与 PDF 附件元数据，再由 DeepSeek 仅根据摘要生成 JSON。返回中的 `yaml`、`bibliography`、`one_sentence_summary` 与 `key_points` 分别对应 source 页的 YAML 头、`## 题录`、`## 一句话总结` 与 `## 关键内容`；同时保留原始 `abstract` 以便核验。此命令只读，不创建或覆盖 `sources/*.md`。
+
+如需以已核验文本覆盖 Zotero 摘要，可显式提供 `--abstract`；缺少两者之一时命令会返回结构化错误，不会编造摘要内容。
 
 ### manager 与 Zotero 同步
 

@@ -31,6 +31,7 @@ Codex 版提供 `manage audit`、`backfill`、`publish`、`bind`、`refresh` 与
 ### 保留
 
 - `search`
+- `summarize`
 - `manage stats`
 - `manage validate`
 - `manage lint`
@@ -50,14 +51,13 @@ Codex 版提供 `manage audit`、`backfill`、`publish`、`bind`、`refresh` 与
 
 - `manage query`
 - `manage index`
-- `summarize` 公开 CLI 入口（Python 实现保留，未公开）
-- 旧版 `rclone` 依赖
 - 旧版本地挂载前提
 
 ### 替换
 
 - wiki 的 embedding、精确/关键词检索与 RAG 查询改由 gbrain MCP 负责；`obsidian-cli` 只处理笔记内容层操作
-- WebDAV 附件传递改为 HTTPS 直连
+- `summarize` 使用 `--item-key` 读取 Zotero 条目并输出 DeepSeek 结构化 JSON，不默认写入 source 页面
+- WebDAV 附件默认 HTTPS 直连，也可通过私有 rclone 远端同步
 - 本地 wiki 默认路径改为 `~/.agents/wiki`
 - 附件下载默认落到 `wiki/raw/`
 

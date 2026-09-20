@@ -38,6 +38,7 @@
 | `JINA_API_KEY` | Jina MCP 的网页阅读、搜索和内容提取 | 环境变量或 MCP 服务配置 |
 | `EXA_API_KEY` | Exa MCP 的语义检索与研究型发现 | 环境变量或 MCP 服务配置 |
 | `TAVILY_API_KEY` | Tavily MCP 的联网检索 | 环境变量或 MCP 服务配置 |
+| `DEEPSEEK_API_KEY` | `summarize` 的摘要结构化处理 | `~/.codex/.env` |
 | `SEMANTIC_SCHOLAR_API_KEY` | Semantic Scholar 学术元数据检索 | 环境变量 |
 | `ZOTERO_USER_ID` | Zotero Web API 的个人库 ID | 环境变量 |
 | `ZOTERO_API_KEY` | Zotero Web API 写入与同步 | 环境变量 |
@@ -54,6 +55,7 @@
 | Quarto | 文稿渲染、APA 7 排版和引用核验 |
 | gbrain MCP | embedding、关键词检索、混合 RAG 查询与结构提取 |
 | Jina、Exa、Tavily MCP | 外部网页与研究线索检索 |
+| DeepSeek API | 根据 Zotero 摘要生成单篇来源的结构化总结 |
 
 WebDAV 地址、服务商和路径规则由 `scripts/config.json` 的 `webdav` 区块管理。默认 `backend` 为 `https`；内置坚果云 WebDAV 地址和 `jianguoyun:` rclone 远端名称，可通过 `--backend rclone` 使用附件同步。Codex 技能只从 `~/.codex/.env` 与本机私有 rclone 配置读取账号、密码和配置路径，不能写入仓库。上传位置可通过 `manage upload --remote-path` 明确指定；下载文件应保存到 wiki 的 `raw/` 目录。
 
@@ -89,7 +91,7 @@ python src/scripts/main.py manage push --file syntheses/example.md --yes
 python src/scripts/main.py manage upload --file-path <pdf-path> --remote-path <webdav-path>
 python src/scripts/main.py manage upload --backend rclone --file-path <pdf-path> --remote-path raw/<filename>.pdf
 python src/scripts/main.py manage download --remote-url <webdav-url> --target-path raw/<filename>.pdf
-python src/scripts/main.py summarize --source-id source.example --pdf-path raw/paper.pdf
+python src/scripts/main.py summarize --item-key RM4V9XK8
 python src/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
 python src/scripts/main.py manage backfill --scope all --dry-run
 python src/scripts/main.py manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
@@ -99,6 +101,8 @@ python src/scripts/main.py manage tag --dry-run
 ```
 
 `manage push` 在 Markdown 内容可能发生有损转换时会停止。只有在确认风险后，才可同时使用 `--allow-lossy --yes` 写入 Zotero。
+
+`summarize` 只读 Zotero 条目并返回 JSON，不会创建或改写 source 页面。JSON 的 `yaml`、`bibliography`、`one_sentence_summary`、`key_points` 分别对应 source 页面 YAML 头、题录、一句话总结与关键内容；`abstract` 保留为可核验原文。默认使用 Zotero 的 `abstractNote`，可用 `--abstract` 显式覆盖。
 
 `manage audit` 读取 Zotero、`sources/` 和 `syntheses/`，报告缺失绑定、重复绑定、强标识符冲突、元数据漂移与反向 tag 缺失；synthesis 会记录 DOI、arXiv、PMID、ISBN 与 source wikilink 的原文和行号。所有 `manage` 命令使用统一 JSON：`success` 表示命令是否成功执行，`consistent` 表示知识库是否一致；只有 `--strict` 会因一致性问题返回非零。`backfill`、`bind`、`refresh`、`publish` 与 `tag` 均需先预览，再以 `--yes` 明确确认写入；`bind`、`refresh`、`publish` 和 `backfill` 的实际 source 写入均先验证 wiki ZIP 备份。
 

@@ -5,12 +5,13 @@
 
 ## 总览
 
-`researcher` 目前提供两个一级入口：
+`researcher` 目前提供三个一级入口：
 
 - `search`
+- `summarize`
 - `manage`
 
-其中 `manage` 负责 wiki、Zotero 和 WebDAV 相关操作。
+其中 `summarize` 负责读取单个 Zotero 条目并生成结构化摘要，`manage` 负责 wiki、Zotero 和 WebDAV 相关操作。
 
 所有 `manage` 命令均返回标准 JSON，包含 `schema_version`、`success`、`action`、`dry_run`、`snapshot_at`、`scope`、`consistent`、`stats`、`items`、`conflicts`、`errors` 与 `report_path`。`success` 仅表示命令是否执行完成；一致性问题通过 `consistent`、`conflicts` 与 `errors` 表示。只有 `--strict` 会因 `consistent: false` 返回非零退出码。
 
@@ -50,6 +51,43 @@ python src/scripts/main.py search --keyword "working memory" [options]
 python src/scripts/main.py search --keyword "working memory" --limit 10
 python src/scripts/main.py search --keyword "working memory" --source semantic_scholar --dry-run
 python src/scripts/main.py search --keyword "认知负荷" --sources cnki,semantic_scholar --topic cognition
+```
+
+## `summarize`
+
+只读单篇来源摘要入口。输入 Zotero 顶层条目的 item key，读取题录、`abstractNote` 和 PDF 附件元数据，再使用 DeepSeek 仅根据摘要生成结构化 JSON；不会创建或改写 source 页面。
+
+### 用法
+
+```powershell
+python src/scripts/main.py summarize --item-key RM4V9XK8 [--abstract "已核验摘要"]
+```
+
+### 参数
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---:|---|---|
+| `--item-key` | 字符串 | 是 | 无 | Zotero 顶层文献条目的 item key。 |
+| `--abstract` | 字符串 | 否 | 无 | 显式提供并覆盖 Zotero `abstractNote` 的已核验摘要。 |
+
+### 返回格式
+
+返回 JSON 中的下列字段与 source 页面格式一一对应：
+
+| JSON 字段 | source 页面位置 | 说明 |
+|---|---|---|
+| `yaml` | YAML 头 | 包含 `pageType`、`id`、`title`、时间戳、Zotero 绑定、类型、`sourceIds` 和 `aliases`。 |
+| `bibliography` | `## 题录` | 标题、作者、年份、出处、卷期页、强标识符、URL 与 Zotero 信息。 |
+| `one_sentence_summary` | `## 一句话总结` | DeepSeek 根据摘要生成的 1-2 句核心结论。 |
+| `key_points` | `## 关键内容` | DeepSeek 根据摘要生成的 3-7 条关键发现、方法或结论。 |
+
+另外返回 `abstract`（原始可核验摘要）、`zotero_attachment`、`abstract_source` 与 `deepseek`。若 Zotero 不可用、条目不存在、摘要缺失或 DeepSeek 调用失败，仍返回已取得的字段，并通过 `success: false`、`error` 与 `errors` 说明原因。
+
+### 示例
+
+```powershell
+python src/scripts/main.py summarize --item-key RM4V9XK8
+python src/scripts/main.py summarize --item-key RM4V9XK8 --abstract "已核验摘要文本"
 ```
 
 ## `manage`

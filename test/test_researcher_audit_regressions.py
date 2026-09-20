@@ -473,33 +473,46 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertNotIn("query", manage_action.choices)
         self.assertNotIn("index", manage_action.choices)
 
-    def test_summarize_updates_source_with_standard_sections(self):
+    @patch("scripts.summarize.summarizer.WikiSourceManager")
+    @patch("scripts.summarize.summarizer.Summarizer._call_deepseek")
+    def test_summarize_returns_zotero_bibliography_and_deepseek_json(self, call_deepseek, manager_class):
         from scripts.summarize import Summarizer
 
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            source = root / "sources" / "demo.md"
-            source.parent.mkdir()
-            source.write_text(
-                "---\npageType: source\nid: source.demo\ntitle: Demo 2026 - Paper\nzotero_item_key: ABCD1234\n"
-                "zotero_doi: 10.1000/demo\n---\n# Demo 2026 - Paper\n",
-                encoding="utf-8",
-            )
+        manager = manager_class.return_value
+        manager.zotero_item.return_value = {
+            "key": "ABCD1234",
+            "citekey": "zhang2026memory",
+            "identifiers": {"doi": "10.1000/demo", "isbn": "9787300000000"},
+            "data": {
+                "title": "记忆研究示例",
+                "abstractNote": "该研究检验网络使用与自传体记忆之间的关系。",
+                "date": "2026-09-20",
+                "publicationTitle": "心理学报",
+                "itemType": "journalArticle",
+                "url": "https://example.org/article",
+                "creators": [{"firstName": "小明", "lastName": "张"}],
+            },
+        }
+        manager.pdf.return_value = {"key": "PDF12345", "title": "全文 PDF"}
+        call_deepseek.return_value = {
+            "one_sentence_summary": "网络使用与自传体记忆存在可检验的关联。",
+            "key_points": ["研究聚焦网络使用。", "研究检验自传体记忆。"],
+        }
 
-            result = Summarizer({"wiki_root": str(root)}).summarize("source.demo", abstract="这是可核验的摘要内容。")
+        result = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-chat"}}).summarize("abcd1234")
 
-            content = source.read_text(encoding="utf-8")
-            self.assertTrue(result["success"])
-            self.assertEqual(result["output_path"], str(source))
-            self.assertEqual(result["summary_source"], "abstract")
-            self.assertEqual(result["input_priority"], ["abstract", "source_frontmatter", "pdf"])
-            self.assertEqual(result["source"]["zotero_item_key"], "ABCD1234")
-            self.assertEqual(result["bibliography"]["title"], "Demo 2026 - Paper")
-            self.assertEqual(result["bibliography"]["doi"], "10.1000/demo")
-            for heading in ("## 一句话总结", "## 题录", "## 关键内容", "## 待确认", "## 相关链接"):
-                self.assertIn(heading, content)
-            self.assertIn("这是可核验的摘要内容。", content)
-            self.assertLess(content.index("## 题录"), content.index("## 一句话总结"))
-            self.assertLess(content.index("## 一句话总结"), content.index("## 关键内容"))
-            self.assertLess(content.index("## 关键内容"), content.index("## 相关链接"))
-            self.assertLess(content.index("## 相关链接"), content.index("## 待确认"))
+        self.assertTrue(result["success"])
+        self.assertEqual(result["item_key"], "ABCD1234")
+        self.assertEqual(result["abstract_source"], "zotero_abstract")
+        self.assertEqual(result["abstract"], "该研究检验网络使用与自传体记忆之间的关系。")
+        self.assertEqual(result["input_priority"], ["argument_abstract", "zotero_abstract"])
+        self.assertEqual(result["yaml"]["pageType"], "source")
+        self.assertEqual(result["yaml"]["zotero_item_key"], "ABCD1234")
+        self.assertEqual(result["yaml"]["sourceIds"], ["doi/10.1000/demo", "isbn/9787300000000"])
+        self.assertEqual(result["bibliography"]["title"], "记忆研究示例")
+        self.assertEqual(result["bibliography"]["authors"], ["张, 小明"])
+        self.assertEqual(result["bibliography"]["doi"], "10.1000/demo")
+        self.assertEqual(result["zotero_attachment"]["key"], "PDF12345")
+        self.assertEqual(result["one_sentence_summary"], "网络使用与自传体记忆存在可检验的关联。")
+        self.assertEqual(len(result["key_points"]), 2)
+        call_deepseek.assert_called_once()
