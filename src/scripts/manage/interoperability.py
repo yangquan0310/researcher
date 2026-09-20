@@ -162,6 +162,10 @@ class InteroperabilityManager:
                 conflicts.append(self._issue("conflict", "source-zotero-metadata-conflict", source=source, key=item["key"], evidence=mismatch, recommendation="人工核验强标识符后修复"))
             tag = f"wiki:source.{source['id'].removeprefix('source.')}"
             tags = {clean(t.get("tag") if isinstance(t, dict) else t) for t in item.get("tags", [])}
+            wiki_tags = sorted(value for value in tags if value.startswith("wiki:source."))
+            if len(set(wiki_tags)) > 1:
+                conflicts.append(self._issue("conflict", "multiple-wiki-source-tags", source=source, key=item["key"], evidence={"tags": wiki_tags}, recommendation="人工确认唯一 source 后再维护 tag"))
+                continue
             if tag not in tags:
                 items.append(self._issue("confirmed", "missing-wiki-tag", source=source, key=item["key"], recommendation="使用 tag 补充反向标签"))
         for item in zotero:
@@ -244,6 +248,9 @@ class InteroperabilityManager:
         if not (ris or bibtex):
             return self._result("publish", "source", False, dry_run=dry_run, errors=[{"code": "verified-metadata-required", "message": "publish 需要经核验的 RIS 或 BibTeX；正文候选标识符不能创建 Zotero 条目"}])
         external = self._parse_exchange(ris, bibtex)
+        exchange_conflicts = self._exchange_conflicts(source, external)
+        if exchange_conflicts:
+            return self._result("publish", "source", False, dry_run=dry_run, conflicts=[self._issue("conflict", "source-exchange-metadata-conflict", source=source, evidence=exchange_conflicts, recommendation="更换与 source 一致的 RIS/BibTeX，或先修正 source 元数据")])
         ids = source["identifiers"] | external["identifiers"]
         strong = next((ids[k] for k in ("doi", "arxiv", "pmid", "isbn") if ids.get(k)), "")
         if not strong:
@@ -287,12 +294,16 @@ class InteroperabilityManager:
 
     def _resolve_citation(self, citation, synthesis, source_by_file, source_by_doi, by_key, by_doi, by_citekey, items, conflicts):
         source = source_by_file.get(citation.get("source_file")) or next(iter(source_by_doi.get(citation.get("doi"), [])), None)
-        item = by_key.get(normalize_key(citation.get("key"))) or next(iter(by_doi.get(citation.get("doi"), [])), None)
-        if source and not item:
-            item = by_key.get(source["zotero_item_key"])
-        if citation.get("citekey"):
-            matches = by_citekey.get(citation["citekey"], [])
-            item = item or (matches[0] if len(matches) == 1 else None)
+        resolved = []
+        if citation.get("key") and by_key.get(normalize_key(citation["key"])): resolved.append(by_key[normalize_key(citation["key"])])
+        resolved.extend(by_doi.get(citation.get("doi"), []))
+        if citation.get("citekey"): resolved.extend(by_citekey.get(citation["citekey"], []))
+        if source and source["zotero_item_key"] in by_key: resolved.append(by_key[source["zotero_item_key"]])
+        keys = {row["key"] for row in resolved}
+        if len(keys) > 1:
+            conflicts.append(self._issue("conflict", "synthesis-citation-identities-disagree", source=source, evidence={"synthesis": synthesis["file"], **citation, "resolved_item_keys": sorted(keys)}, recommendation="人工核验 source link、DOI、item key 与 citekey"))
+            return
+        item = resolved[0] if resolved else None
         if source and item:
             linked = by_key.get(source["zotero_item_key"])
             identities = {row["key"] for row in (item, linked) if row}
@@ -344,8 +355,9 @@ class InteroperabilityManager:
     def _zotero_fields(self, item):
         data = item.get("data", item)
         ids = item["identifiers"]
-        source_ids = [f"doi/{ids['doi']}"] if ids.get("doi") else []
-        return {"title": item["title"], "zotero_item_key": item["key"], "zotero_citekey": item.get("citekey"), "zotero_type": data.get("itemType"), "zotero_doi": ids.get("doi"), "sourceIds": source_ids}
+        source_ids = [f"{kind}/{ids[kind]}" for kind in ("doi", "arxiv", "pmid", "isbn") if ids.get(kind)]
+        kind = {"journalArticle": "paper", "conferencePaper": "paper", "book": "book", "preprint": "preprint"}.get(data.get("itemType"), "paper")
+        return {"title": item["title"], "zotero_item_key": item["key"], "zotero_citekey": item.get("citekey"), "zotero_type": kind, "zotero_doi": ids.get("doi"), "sourceIds": source_ids}
 
     def _zotero_payload(self, source, external):
         ids = source["identifiers"] | external["identifiers"]
@@ -354,7 +366,18 @@ class InteroperabilityManager:
     def _parse_exchange(self, ris, bibtex):
         text = Path(ris or bibtex).read_text(encoding="utf-8-sig", errors="ignore") if (ris or bibtex) else ""
         get = lambda pattern: (re.search(pattern, text, re.M | re.I).group(1).strip() if re.search(pattern, text, re.M | re.I) else "")
-        return {"title": get(r"^(?:TI|T1)\s*-\s*(.+)$") or get(r"title\s*=\s*[\{\"](.+?)[\}\"]"), "year": get(r"^PY\s*-\s*(\d{4})") or get(r"year\s*=\s*[\{\"](\d{4})"), "itemType": "journalArticle", "creators": [], "identifiers": {"doi": normalize_doi(get(r"^(?:DO)\s*-\s*(.+)$") or get(r"doi\s*=\s*[\{\"](.+?)[\}\"]")), "isbn": "", "arxiv": "", "pmid": "", "citekey": ""}}
+        return {"title": get(r"^(?:TI|T1)\s*-\s*(.+)$") or get(r"title\s*=\s*[\{\"](.+?)[\}\"]"), "year": get(r"^PY\s*-\s*(\d{4})") or get(r"year\s*=\s*[\{\"](\d{4})"), "itemType": "journalArticle", "creators": [], "identifiers": {"doi": normalize_doi(get(r"^(?:DO)\s*-\s*(.+)$") or get(r"doi\s*=\s*[\{\"](.+?)[\}\"]")), "isbn": normalize_isbn(get(r"^(?:SN)\s*-\s*(.+)$")), "arxiv": normalize_arxiv(get(r"^(?:AR)\s*-\s*(.+)$")), "pmid": normalize_pmid(get(r"^(?:PMID)\s*-\s*(.+)$")), "citekey": ""}}
+
+    def _exchange_conflicts(self, source, external):
+        issues = []
+        for field in ("doi", "arxiv", "pmid", "isbn"):
+            left, right = source["identifiers"].get(field), external["identifiers"].get(field)
+            if left and right and left != right: issues.append({"field": field, "source": left, "exchange": right})
+        if source["title"] and external["title"] and normalize_title(source["title"]) != normalize_title(external["title"]):
+            issues.append({"field": "title", "source": source["title"], "exchange": external["title"]})
+        if source.get("year") and external.get("year") and source["year"] != external["year"]:
+            issues.append({"field": "year", "source": source["year"], "exchange": external["year"]})
+        return issues
 
     def _citation(self, path, text, kind, raw, key="", citekey="", doi="", source_file="", offset=0):
         line = text[:offset].count("\n") + 1 if offset else next((i for i, line in enumerate(text.splitlines(), 1) if raw in line), 1)
@@ -392,9 +415,11 @@ class InteroperabilityManager:
         path = Path(report)
         if not path.is_absolute(): path = self.m.wiki_root / path
         path.parent.mkdir(parents=True, exist_ok=True)
-        rows = ["---", "pageType: report", f"id: report.researcher-zotero-audit-{datetime.now().strftime('%Y%m%d')}", "title: Researcher Zotero 三方一致性审计", f"created: {datetime.now().date()}", "scope: zotero-sources-syntheses", "---", "", "# Researcher Zotero 三方一致性审计", "", f"一致性：{'通过' if result['consistent'] else '存在问题'}", "", "| 状态 | 问题 | 文件/Key | 建议 |", "|---|---|---|---|"]
+        rows = ["---", "pageType: report", f"id: report.researcher-zotero-audit-{datetime.now().strftime('%Y%m%d')}", "title: Researcher Zotero 三方一致性审计", f"created: {datetime.now().date()}", "scope: zotero-sources-syntheses", "---", "", "# Researcher Zotero 三方一致性审计", "", f"快照：{result['snapshot_at']}", f"一致性：{'通过' if result['consistent'] else '存在问题'}", "", "## 统计", "", "```json", json.dumps(result["stats"], ensure_ascii=False, indent=2), "```", "", "## 问题与证据", "", "| 状态 | 问题 | 文件/Key | 证据 | 建议 |", "|---|---|---|---|---|"]
         for row in [*result["items"], *result["conflicts"]]:
-            rows.append(f"| {row.get('status')} | {row.get('issue')} | {row.get('file') or row.get('key') or ''} | {row.get('recommendation', '')} |")
+            evidence = json.dumps(row.get("evidence") or row.get("identifiers") or {}, ensure_ascii=False).replace("|", "\\|")
+            rows.append(f"| {row.get('status')} | {row.get('issue')} | {row.get('file') or row.get('key') or ''} | {evidence} | {row.get('recommendation', '')} |")
+        rows.extend(["", "## 限制", "", "- 本报告仅记录 API 快照时可见的数据；候选匹配不得直接触发写入。", "", "## 相关链接", "", "- [[reports/researcher-zotero-sources-互通功能需求报告-2026-09-20]]"])
         path.write_text("\n".join(rows), encoding="utf-8")
         return self.m.rel(path)
 
