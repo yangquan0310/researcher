@@ -26,8 +26,16 @@ metadata:
         value_from: "scripts/config.json: zotero.library_id"
       - name: ZOTERO_API_KEY
         required: true
-        used_by: "scripts/main.py manage push --yes"
+        used_by: Zotero Web API 的条目、笔记、全文索引与标签同步
         value_from: "scripts/config.json: zotero.api_key"
+      - name: JIANGUOYUN_USER
+        required: true
+        used_by: 坚果云 WebDAV 普通文件与 Zotero 附件包传输
+        value_from: "scripts/config.json: webdav.username"
+      - name: JIANGUOYUN_PASSWORD
+        required: true
+        used_by: 坚果云 WebDAV 普通文件与 Zotero 附件包传输
+        value_from: "scripts/config.json: webdav.password"
     local_paths:
       - name: wiki_root
         path: "${WIKI_ROOT}（未配置时默认 ~/.agents/wiki）"
@@ -39,9 +47,6 @@ metadata:
       - name: Obsidian
         command: obsidian
         used_by: wiki Markdown 笔记的读取、创建、编辑、属性与关系维护
-      - name: Zotero Desktop
-        local_api: http://127.0.0.1:23119
-        used_by: 本地条目读取、附件与全文提取
       - name: Quarto
         command: quarto
         used_by: Quarto 文稿渲染、APA 7 排版与编译前引用核验
@@ -61,7 +66,7 @@ metadata:
     external_services:
       - name: Zotero Web API
         url: https://api.zotero.org
-        used_by: 写入父条目下的 child note
+        used_by: 条目、子笔记、全文索引、标签与元数据同步
       - name: Semantic Scholar API
         url: https://api.semanticscholar.org
         used_by: 论文与引用元数据检索、核验
@@ -77,10 +82,10 @@ metadata:
 ## 适用场景
 
 - 使用 Jina、Exa、Tavily 与 Semantic Scholar 发现、筛选和核验候选文献。
-- 本地 Zotero 服务负责条目读取、附件与全文提取；Zotero Web API 负责可确认的条目和子笔记同步写入。
+- Zotero Web API 负责条目、子笔记、全文索引、标签和元数据同步。
 - 从 Zotero 创建一对一 `sources/` 页面，并在 Zotero note 与 wiki 来源页或多来源 `syntheses/` 之间同步。
 - 维护 wiki 的 `sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/` 与 `raw/` 结构，检查链接、YAML 和 Zotero 绑定。
-- 坚果云负责独立附件云服务：通过 HTTPS WebDAV 或私有 rclone 远端上传、下载和同步 PDF、补充材料与其他 `raw/` 附件；下载必须指定并落入 `raw/`。
+- 坚果云通过 HTTPS WebDAV 传递普通附件，并保存 Zotero 存储型附件的 `.zip/.prop` 包；下载必须指定并落入 `raw/`。
 - 使用 Obsidian CLI 读取、编辑、追加笔记内容，维护属性、标签、任务和反向链接。
 - 使用 gbrain MCP 生成 embedding，执行精确/关键词检索、混合 RAG 查询及链接/时间线提取。
 - 为综述、实证研究、元分析、APA 7、Quarto、数据可得性和终稿审计提供可追溯的来源与知识库支撑。
@@ -142,8 +147,10 @@ python skills/scripts/main.py manage pull --note-key ERZMJJTP --dry-run
 python skills/scripts/main.py manage pull --note-key ERZMJJTP --as-synthesis
 python skills/scripts/main.py manage push --file syntheses/example.md --yes
 python skills/scripts/main.py manage upload --file-path <pdf-path>
-python skills/scripts/main.py manage upload --backend rclone --file-path <pdf-path> --remote-path raw/<filename>.pdf
+python skills/scripts/main.py manage upload --file-path <pdf-path> --remote-path raw/<filename>.pdf
+python skills/scripts/main.py manage upload --file-path <pdf-path> --attachment-key ABCD1234 --yes
 python skills/scripts/main.py manage download --remote-url <webdav-url> --target-path raw/<filename>.pdf
+python skills/scripts/main.py manage download --attachment-key ABCD1234 --target-path raw/<filename>.pdf
 python skills/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
 python skills/scripts/main.py manage backfill --scope all --dry-run
 python skills/scripts/main.py manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run

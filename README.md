@@ -5,8 +5,8 @@
 ## 能力边界
 
 - 外部检索：通过 Jina、Exa、Tavily MCP 发现网页与研究线索，并用 Semantic Scholar 检索和核验论文与引用元数据。
-- 本地知识库管理：本地 Zotero 服务读取条目与全文，Zotero Web API 同步确认后的条目和笔记；维护 `wiki/` 下的来源、综合笔记、概念、实体、报告和原始附件。
-- 附件传递：坚果云通过 HTTPS 直连 WebDAV，或通过 rclone 私有远端同步 PDF、补充材料等附件；下载统一保存至 `wiki/raw/`。
+- 本地知识库管理：通过 Zotero Web API 读取和同步条目、笔记、全文索引与标签；维护 `wiki/` 下的来源、综合笔记、概念、实体、报告和原始附件。
+- 附件传递：坚果云通过 HTTPS WebDAV 传递普通文件，并保存 Zotero 存储型附件的 `.zip/.prop` 包；下载统一保存至 `wiki/raw/`。
 - 笔记内容操作：使用 Obsidian CLI 读取、创建、编辑 Markdown 笔记及其属性、标签、任务和链接。
 - RAG：使用 gbrain MCP 生成 embedding，执行关键词检索、混合 RAG 查询与结构信息提取。
 - 论文排版：使用 Quarto 进行文稿渲染、APA 7 排版与引用核验。
@@ -50,14 +50,13 @@
 | 依赖 | 作用 |
 |---|---|
 | Obsidian 与 `obsidian-cli` | Markdown 笔记内容、属性、标签、任务和链接维护 |
-| Zotero Desktop | 本地条目、附件与全文读取；本地 API 默认地址为 `http://127.0.0.1:23119` |
-| Zotero Web API | 将确认后的 wiki 笔记写回 Zotero 子笔记 |
+| Zotero Web API | 条目、笔记、全文索引、标签与元数据同步 |
 | Quarto | 文稿渲染、APA 7 排版和引用核验 |
 | gbrain MCP | embedding、关键词检索、混合 RAG 查询与结构提取 |
 | Jina、Exa、Tavily MCP | 外部网页与研究线索检索 |
 | DeepSeek API | 根据 Zotero 摘要生成单篇来源的结构化总结 |
 
-WebDAV 地址、服务商和路径规则由 `scripts/config.json` 的 `webdav` 区块管理。默认 `backend` 为 `https`；内置坚果云 WebDAV 地址和 `jianguoyun:` rclone 远端名称，可通过 `--backend rclone` 使用附件同步。Codex 技能只从 `~/.codex/.env` 与本机私有 rclone 配置读取账号、密码和配置路径，不能写入仓库。上传位置可通过 `manage upload --remote-path` 明确指定；下载文件应保存到 wiki 的 `raw/` 目录。
+WebDAV 地址、服务商和路径规则由 `scripts/config.json` 的 `webdav` 区块管理。普通文件通过 `manage upload --remote-path` 指定位置；已有 Zotero 存储型附件以 `--attachment-key` 访问对应的 `zotero/<key>.zip` 与 `zotero/<key>.prop`。附件下载文件应保存到 wiki 的 `raw/` 目录。
 
 ## 知识库操作
 
@@ -89,8 +88,10 @@ python src/scripts/main.py manage pull --note-key ERZMJJTP --dry-run
 python src/scripts/main.py manage pull --note-key ERZMJJTP --as-synthesis
 python src/scripts/main.py manage push --file syntheses/example.md --yes
 python src/scripts/main.py manage upload --file-path <pdf-path> --remote-path <webdav-path>
-python src/scripts/main.py manage upload --backend rclone --file-path <pdf-path> --remote-path raw/<filename>.pdf
+python src/scripts/main.py manage upload --file-path <pdf-path> --remote-path raw/<filename>.pdf
+python src/scripts/main.py manage upload --file-path <pdf-path> --attachment-key ABCD1234 --yes
 python src/scripts/main.py manage download --remote-url <webdav-url> --target-path raw/<filename>.pdf
+python src/scripts/main.py manage download --attachment-key ABCD1234 --target-path raw/<filename>.pdf
 python src/scripts/main.py manage summarize --item-key RM4V9XK8
 python src/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
 python src/scripts/main.py manage backfill --scope all --dry-run

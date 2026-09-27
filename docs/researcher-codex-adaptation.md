@@ -22,7 +22,7 @@
 Codex 版提供 `manage audit`、`backfill`、`publish`、`bind`、`refresh` 与 `tag`，用于 Zotero 顶层书目、wiki `sources/` 和 `syntheses/` 的三方审计与受控修复。
 
 - 所有 `manage` 命令返回统一 JSON；`success` 表示执行状态，`consistent` 表示知识库一致性，只有 `--strict` 会因一致性问题返回非零。
-- Zotero 全库读取优先本地 API，失败后回退已配置的只读 Web API；两者均不可用时返回 `blocked`。
+- Zotero 全库读取、条目、笔记、全文索引和写入统一使用 Web API；不可访问时返回 `blocked`。
 - 写入类命令先用 `--dry-run` 预览，再用 `--yes` 确认；不覆盖 source 的人工正文。
 - 同步发布包时必须排除本机 `scripts/config.json`，密钥仅由环境变量或 MCP 配置提供。
 
@@ -57,7 +57,7 @@ Codex 版提供 `manage audit`、`backfill`、`publish`、`bind`、`refresh` 与
 
 - wiki 的 embedding、精确/关键词检索与 RAG 查询改由 gbrain MCP 负责；`obsidian-cli` 只处理笔记内容层操作
 - `manage summarize` 使用 `--item-key` 读取 Zotero 条目并输出 DeepSeek 结构化 JSON，不默认写入 source 页面
-- WebDAV 附件默认 HTTPS 直连，也可通过私有 rclone 远端同步
+- 坚果云附件通过 HTTPS WebDAV 传递；已有 Zotero 存储型附件按 `.zip/.prop` 包处理
 - 本地 wiki 默认路径改为 `~/.agents/wiki`
 - 附件下载默认落到 `wiki/raw/`
 
