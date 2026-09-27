@@ -50,10 +50,11 @@ metadata:
       - name: Quarto
         command: quarto
         used_by: Quarto 文稿渲染、APA 7 排版与编译前引用核验
-    mcp_services:
-      - name: gbrain MCP
-        service: gbrain
+      - name: gbrain
+        command: gbrain
+        command_fallback: ~/.bun/bin/gbrain.exe
         used_by: 知识库向量化、精确检索、混合 RAG 查询与结构提取
+    mcp_services:
       - name: Jina MCP
         service: jina
         used_by: 网页阅读、网页搜索与内容提取
@@ -90,7 +91,7 @@ metadata:
 - 维护 wiki 的 `sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/` 与 `raw/` 结构，检查链接、YAML 和 Zotero 绑定。
 - 坚果云通过 HTTPS WebDAV 传递普通附件，并保存 Zotero 存储型附件的 `.zip/.prop` 包；下载必须指定并落入 `raw/`。
 - 使用 Obsidian CLI 读取、编辑、追加笔记内容，维护属性、标签、任务和反向链接。
-- 使用 gbrain MCP 生成 embedding，执行精确/关键词检索、混合 RAG 查询及链接/时间线提取。
+- 使用本地 gbrain CLI 生成 embedding，执行精确/关键词检索、混合 RAG 查询及链接/时间线提取。
 - 为综述、实证研究、元分析、APA 7、Quarto、数据可得性和终稿审计提供可追溯的来源与知识库支撑。
 
 ## 工作原则
@@ -181,9 +182,9 @@ python skills/scripts/main.py manage tag --dry-run
 - `obsidian daily:read`：读取日记
 - `obsidian daily:append content="内容"`：追加日记
 
-### gbrain MCP 检索与 RAG
+### gbrain CLI 检索与 RAG
 
-gbrain 通过 Codex 已注册的 MCP 服务使用，负责所有知识库 embedding、精确/关键词检索与 RAG 查询。
+gbrain 通过本地 CLI 使用，负责所有知识库 embedding、精确/关键词检索与 RAG 查询。优先调用 `gbrain`；若未加入 `PATH`，使用 `~/.bun/bin/gbrain.exe`。不通过 MCP 服务调用。
 
 - `gbrain embed`：生成或刷新指定页面、全部页面或过期页面的 embedding。
 - `gbrain search`：精确/关键词检索，适合已知术语、标题或文件线索。
