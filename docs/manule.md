@@ -14,6 +14,12 @@
 
 所有 `manage` 命令均返回标准 JSON，包含 `schema_version`、`success`、`action`、`dry_run`、`snapshot_at`、`scope`、`consistent`、`stats`、`items`、`conflicts`、`errors` 与 `report_path`。`success` 仅表示命令是否执行完成；一致性问题通过 `consistent`、`conflicts` 与 `errors` 表示。只有 `--strict` 会因 `consistent: false` 返回非零退出码。
 
+## 配置与备份
+
+`scripts/config.json` 默认从技能脚本目录加载，与当前工作目录无关。真实凭据不写入配置文件：可用 `RESEARCHER_ENV` 指向本地 `.env`，未设置时依次尝试技能目录 `.env` 与 `~/.codex/.env`。环境变量已经存在时不会被本地文件覆盖。
+
+写入 source 前的 ZIP 备份由 `backup.path` 配置，路径相对时以 wiki 根目录为基准；`backup.exclude` 可排除大型目录，默认排除 `raw/assets`。备份文件必须通过压缩包内容校验后才会用于后续写入。
+
 ## `search`
 
 文献检索入口。根据关键词自动路由到合适的检索器，也可以手动指定单一来源或多来源。
@@ -42,7 +48,7 @@ python src/scripts/main.py search --keyword "working memory" [options]
 - 未指定 `--source` 或 `--sources` 时，系统会根据关键词自动判断主来源和备用来源。
 - 中文关键词通常优先 `cnki`。
 - 带明显 arXiv 特征的英文关键词会优先 `arxiv`。
-- 结果可能写入 `reports/` 下的检索报告，除非启用 `--dry-run`。
+- 结果可能写入稳定路径 `reports/检索报告：<主题>.md`，并在 YAML 中记录本次快照时间；启用 `--dry-run` 时不写入。
 
 ### 示例
 
@@ -361,13 +367,14 @@ python src/scripts/main.py manage publish --source-file sources/example.md --ris
 python src/scripts/main.py manage tag --from-report reports/researcher-zotero-audit.md --dry-run
 ```
 
-`publish` 仅接受具备 DOI、ISBN、arXiv、PMID 等强标识符的 source，或用户提供的正式 RIS/BibTeX；source 与交换文件的强标识符、标题或年份冲突时会拒绝创建。标题或作者年份近似匹配不会触发创建。`refresh` 只更新允许的 Zotero 元数据字段，保留 source 的人工正文。`backfill`、`bind`、`refresh` 与 `publish` 在实际写入 source 前均创建并验证 wiki ZIP 备份。
+`publish` 必须提供正式 RIS 或 BibTeX，并且 source 或交换文件需具备 DOI、ISBN、arXiv、PMID 等强标识符；创建时会保留交换文件中的作者、期刊、卷期页、摘要与 URL。source 与交换文件的强标识符、标题或年份冲突时会拒绝创建。标题或作者年份近似匹配不会触发创建。`refresh` 只更新允许的 Zotero 元数据字段，保留 source 的人工正文。`backfill`、`bind`、`refresh` 与 `publish` 在实际写入 source 前均创建并验证 wiki ZIP 备份。
 
 ## 返回格式
 
 大多数命令会输出 JSON，通常包含：
 
-- `success`
+- `success`：操作是否完成；`lint`、`validate` 的发现不使其失败。
+- `consistent`：知识库是否符合规则；结合 `--strict` 决定是否以非零退出。
 - `error`
 - 以及命令专属字段，例如 `papers`、`stats`、`file`、`output_path`、`remote_path`
 

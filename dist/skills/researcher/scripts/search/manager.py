@@ -7,7 +7,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import List
 
-from scripts.utils import WIKI_REPORTS
 from scripts.search.base import BaseSearcher, Paper
 from scripts.search.semantic_scholar import SemanticScholarSearcher
 from scripts.search.google_scholar import GoogleScholarSearcher
@@ -29,7 +28,8 @@ class SearchManager:
             "cnki": CnkiSearcher(cfg),
             "arxiv": ArxivSearcher(cfg),
         }
-        self.reports_dir = WIKI_REPORTS
+        wiki_root = cfg.get("wiki_root") or cfg.get("wiki", {}).get("root")
+        self.reports_dir = Path(wiki_root).expanduser() / "reports" if wiki_root and not str(wiki_root).startswith("${") else Path.home() / ".agents" / "wiki" / "reports"
         self.reports_dir.mkdir(parents=True, exist_ok=True)
 
     def pick(self, source: str | None = None, **kwargs) -> BaseSearcher:
@@ -185,14 +185,15 @@ class SearchManager:
         file_topic = self._safe_filename(topic_text)
         slug = self._slug(topic_text)
         created_at = datetime.now()
-        stamp = created_at.strftime("%Y%m%d-%H%M%S")
-        path = self.reports_dir / f"检索报告：{file_topic}-{stamp}.md"
+        snapshot = created_at.astimezone().isoformat(timespec="seconds")
+        path = self.reports_dir / f"检索报告：{file_topic}.md"
         lines = [
             "---",
             "pageType: report",
-            f"id: report.search.{slug}.{stamp}",
+            f"id: report.search.{slug}",
             f'title: "检索报告: {topic_text}"',
-            f'created: "{created_at.isoformat(timespec="seconds")}"',
+            f'createdAt: "{snapshot}"',
+            f'updatedAt: "{snapshot}"',
             "scope: literature-search-results",
             f'search_topic: "{topic_text}"',
             "---",

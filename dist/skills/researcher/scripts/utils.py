@@ -26,11 +26,17 @@ WIKI_SYNTHESES = WIKI_ROOT / "syntheses"
 WIKI_CONCEPTS = WIKI_ROOT / "concepts"
 WIKI_REPORTS = WIKI_ROOT / "reports"
 WIKI_RAW_PAPERS = WIKI_ROOT / "raw" / "papers"
+_CONFIG_PATH = Path(__file__).resolve().parent / "config.json"
 
 
 def ensure_wiki_dirs():
     """确保 wiki 所有目录存在"""
-    for d in [WIKI_SOURCES, WIKI_SYNTHESES, WIKI_CONCEPTS, WIKI_REPORTS, WIKI_RAW_PAPERS]:
+    raw_root = WIKI_ROOT / "raw"
+    for d in [
+        WIKI_SOURCES, WIKI_SYNTHESES, WIKI_CONCEPTS, WIKI_REPORTS,
+        WIKI_RAW_PAPERS, raw_root / "articles", raw_root / "books",
+        raw_root / "notes", raw_root / "assets",
+    ]:
         d.mkdir(parents=True, exist_ok=True)
 
 
@@ -42,7 +48,16 @@ _PLACEHOLDER_RE = re.compile(r"\$\{(\w+)\}")
 def load_local_env(path: str | None = None) -> dict[str, str]:
     """Load local research credentials into os.environ without printing values."""
     loaded: dict[str, str] = {}
-    paths = [Path(path).expanduser()] if path else [Path.home() / ".codex" / ".env"]
+    if path:
+        paths = [Path(path).expanduser()]
+    else:
+        configured = os.environ.get("RESEARCHER_ENV")
+        paths = [
+            Path(configured).expanduser(),
+        ] if configured else [
+            _CONFIG_PATH.parent / ".env",
+            Path.home() / ".codex" / ".env",
+        ]
     for env_path in paths:
         if not env_path.exists():
             continue
@@ -59,7 +74,7 @@ def load_local_env(path: str | None = None) -> dict[str, str]:
     return loaded
 
 
-def config(path: str = "scripts/config.json") -> dict:
+def config(path: str | Path | None = None) -> dict:
     """加载 config.json + 递归替换 ${VAR} 为环境变量值。
 
     自动把 `xxx_env` 字段（如 `api_key_env`）解析后填到 `xxx`：
@@ -67,7 +82,7 @@ def config(path: str = "scripts/config.json") -> dict:
         → 同时设置 api_key: "KpNolz..."（直接使用）
 
     Args:
-        path: config.json 路径（默认 scripts/config.json）
+        path: config.json 路径；默认使用本技能脚本目录中的文件
 
     Returns:
         解析后的 dict（已替换所有 ${VAR}，且 `*_env` 字段已复制到 `*`）
@@ -75,12 +90,12 @@ def config(path: str = "scripts/config.json") -> dict:
     Note:
         - 占位符在加载时一次性解析
         - 缺失的 env var 保留原样 ${VAR}（让调用方决定）
-        - 文件不存在返回 {}
+        - 配置文件不存在会明确抛出 FileNotFoundError
     """
     load_local_env()
-    p = Path(path).expanduser()
+    p = Path(path).expanduser() if path else _CONFIG_PATH
     if not p.exists():
-        return {}
+        raise FileNotFoundError(f"researcher config not found: {p}")
     raw = json.loads(p.read_text(encoding="utf-8-sig"))
     resolved = _resolve(raw)
     return _expand_env_fields(resolved)

@@ -14,7 +14,7 @@
 ## 配置安全
 
 - 发布版 `scripts/config.json` 只能使用环境变量占位符。
-- 本地安装时保留既有 `scripts/config.json`，不从发布版覆盖。
+- 本地安装时保留既有 `scripts/config.json`，不从发布版覆盖；可用 `RESEARCHER_ENV` 显式指定不可公开的本地凭据文件。
 - 不在笔记、日志或命令输出中写入 API 密钥、WebDAV 密码或个人绝对路径。
 
 完整迁移和同步规则见 [`docs/researcher-distribution.md`](../../docs/researcher-distribution.md)。

@@ -26,13 +26,14 @@
 
 ## 配置
 
-`scripts/config.json` 保存非敏感的服务地址、目录与运行参数；真实密钥只通过环境变量或 MCP 服务配置提供。公开仓库与提交记录中不得写入真实密钥、密码或个人绝对路径。
+`scripts/config.json` 保存非敏感的服务地址、目录与运行参数；真实密钥只通过环境变量或 MCP 服务配置提供。可用 `RESEARCHER_ENV` 指定本地凭据文件；未指定时按技能目录 `.env`、`~/.codex/.env` 的顺序读取。公开仓库与提交记录中不得写入真实密钥、密码或个人绝对路径。
 
 ### 环境变量
 
 | 变量 | 用途 | 配置位置 |
 |---|---|---|
 | `WIKI_ROOT` | wiki 根目录；未配置时默认 `~/.agents/wiki` | 环境变量或 `scripts/config.json` |
+| `RESEARCHER_ENV` | 可选的本地凭据文件路径，优先级最高 | 环境变量 |
 | `JINA_API_KEY` | Jina MCP 的网页阅读、搜索和内容提取 | 环境变量或 MCP 服务配置 |
 | `EXA_API_KEY` | Exa MCP 的语义检索与研究型发现 | 环境变量或 MCP 服务配置 |
 | `TAVILY_API_KEY` | Tavily MCP 的联网检索 | 环境变量或 MCP 服务配置 |
@@ -97,7 +98,7 @@ python src/scripts/main.py manage audit --scope all --report reports/researcher-
 python src/scripts/main.py manage backfill --scope all --dry-run
 python src/scripts/main.py manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
 python src/scripts/main.py manage refresh --source-file sources/example.md --dry-run
-python src/scripts/main.py manage publish --source-file sources/example.md --dry-run
+python src/scripts/main.py manage publish --source-file sources/example.md --ris metadata.ris --dry-run
 python src/scripts/main.py manage tag --dry-run
 ```
 
@@ -105,7 +106,7 @@ python src/scripts/main.py manage tag --dry-run
 
 `manage summarize` 只读 Zotero 条目并返回 JSON，不会创建或改写 source 页面。JSON 的 `yaml`、`bibliography`、`one_sentence_summary`、`key_points` 分别对应 source 页面 YAML 头、题录、一句话总结与关键内容；`abstract` 保留为可核验原文。默认使用 Zotero 的 `abstractNote`，可用 `--abstract` 显式覆盖。
 
-`manage audit` 读取 Zotero、`sources/` 和 `syntheses/`，报告缺失绑定、重复绑定、强标识符冲突、元数据漂移与反向 tag 缺失；synthesis 会记录 DOI、arXiv、PMID、ISBN 与 source wikilink 的原文和行号。所有 `manage` 命令使用统一 JSON：`success` 表示命令是否成功执行，`consistent` 表示知识库是否一致；只有 `--strict` 会因一致性问题返回非零。`backfill`、`bind`、`refresh`、`publish` 与 `tag` 均需先预览，再以 `--yes` 明确确认写入；`bind`、`refresh`、`publish` 和 `backfill` 的实际 source 写入均先验证 wiki ZIP 备份。
+`manage audit` 读取 Zotero、`sources/` 和 `syntheses/`，报告缺失绑定、重复绑定、强标识符冲突、元数据漂移与反向 tag 缺失；`zotero_refs` 会按已绑定 source 回链，避免把有效引用误报为缺失。所有 `manage` 命令使用统一 JSON：`success` 表示命令是否成功执行，`consistent` 表示知识库是否一致；`lint` 与 `validate` 会保留 `success: true` 以便日常巡检，只有 `--strict` 会因一致性问题返回非零。`backfill`、`bind`、`refresh`、`publish` 与 `tag` 均需先预览，再以 `--yes` 明确确认写入；`bind`、`refresh`、`publish` 和 `backfill` 的实际 source 写入均先验证 wiki ZIP 备份。
 
 ### Obsidian 笔记操作
 
