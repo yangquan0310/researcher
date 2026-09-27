@@ -1,6 +1,0 @@
-interface:
-  display_name: "Researcher"
-  short_description: "科研检索、精读、综述写作与稿件审计"
-  default_prompt: "Use $researcher to plan a literature review, synthesize evidence, and audit the manuscript."
-policy:
-  allow_implicit_invocation: true

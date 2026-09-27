@@ -1,7 +1,7 @@
 ﻿# Researcher 命令手册
 
 本文档说明 `researcher` 技能对外可用的命令、参数和行为约定。  
-迁移与适配说明见 [`researcher-codex-adaptation.md`](researcher-codex-adaptation.md)。
+迁移与发布说明见 [`researcher-distribution.md`](researcher-distribution.md)。
 
 ## 总览
 

@@ -1,6 +1,6 @@
 # Researcher 审计修复规范（2026-09-17）
 
-本规范落实 `wiki/reports/researcher-完整审计报告-2026-09-17.md` 的修复要求。`src/` 为实现源头；修复后必须同步 `dist/codex/skills/researcher/` 和本地安装副本。
+本规范落实 `wiki/reports/researcher-完整审计报告-2026-09-17.md` 的修复要求。`src/` 为实现源头；修复后必须同步 `dist/skills/researcher/` 和本地安装副本。
 
 ## 结构约束
 
