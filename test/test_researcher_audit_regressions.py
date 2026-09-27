@@ -4,8 +4,10 @@ import sys
 import os
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,7 +91,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             root = Path(temp)
 
             class PullManager(WikiSourceManager):
-                def zotero(self, endpoint):
+                def zotero_web_get(self, endpoint):
                     if endpoint == "/items/note1":
                         return {"key": "note1", "data": {"itemType": "note", "parentItem": "parent1", "note": "<p>笔记</p>"}}
                     if endpoint == "/items/parent1":
@@ -124,7 +126,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             root = Path(temp)
 
             class PullManager(WikiSourceManager):
-                def zotero(self, endpoint):
+                def zotero_web_get(self, endpoint):
                     if endpoint == "/items/note1":
                         return {"key": "note1", "data": {"itemType": "note", "parentItem": "parent1", "note": "<h1>阅读笔记</h1><p>证据内容</p>"}}
                     if endpoint == "/items/parent1":
@@ -364,9 +366,6 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             root = Path(temp)
 
             class FallbackManager(WikiSourceManager):
-                def zotero(self, endpoint):
-                    raise AssertionError("add 不应绕过统一 Zotero 读取器")
-
                 def zotero_item(self, key):
                     return {"key": key, "data": {"itemType": "journalArticle", "title": "测试文献", "date": "2026"}}
 
@@ -385,19 +384,38 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
             self.assertTrue(result["success"])
 
-    @patch("scripts.manage.attachments.subprocess.run")
-    def test_attachment_rclone_uses_private_remote_without_credentials(self, run):
-        run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
+    def test_add_returns_structured_error_when_zotero_web_item_is_unavailable(self):
+        class UnavailableManager(WikiSourceManager):
+            def zotero_item(self, key):
+                return None
+
         with tempfile.TemporaryDirectory() as temp:
-            file = Path(temp) / "paper.pdf"
-            file.write_bytes(b"pdf")
+            result = UnavailableManager({"wiki_root": temp}).add("ABCD1234", dry_run=True)
 
-            result = AttachmentManager({"webdav": {"backend": "rclone", "rclone_remote": "jianguoyun:researcher/raw"}}).upload(str(file))
+            self.assertFalse(result["success"])
+            self.assertEqual(result["error"], "Zotero Web API item unavailable: ABCD1234")
 
-            self.assertTrue(result["success"])
-            command = run.call_args.args[0]
-            self.assertEqual(command[:2], ["rclone", "copyto"])
-            self.assertEqual(command[-1], "jianguoyun:researcher/raw/paper.pdf")
+    def test_manager_has_no_zotero_local_api(self):
+        self.assertFalse(hasattr(WikiSourceManager, "zotero"))
+
+    def test_pdf_and_fulltext_use_zotero_web_api(self):
+        class RemoteManager(WikiSourceManager):
+            def zotero_web_get(self, endpoint):
+                if endpoint == "/items/PARENT01/children":
+                    return [{"key": "ATTACH01", "data": {"itemType": "attachment", "contentType": "application/pdf", "title": "PDF"}}]
+                if endpoint == "/items/ATTACH01/fulltext":
+                    return {"content": "远程全文"}
+                raise AssertionError(endpoint)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = RemoteManager({"wiki_root": str(root)})
+            attachment = manager.pdf("PARENT01")
+            path, count = manager.text("ATTACH01", "remote", dry_run=True)
+
+            self.assertEqual(attachment["key"], "ATTACH01")
+            self.assertEqual(path, "raw/remote-zotero-fulltext.txt")
+            self.assertEqual(count, 4)
 
     def test_config_loads_private_codex_env_before_openclaw_env(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {}, clear=True):
@@ -412,27 +430,92 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
             self.assertEqual(loaded["webdav"]["username"], "private-user")
 
-    def test_attachment_uses_jianguoyun_remote_when_local_config_is_placeholder(self):
-        manager = AttachmentManager({"webdav": {"provider": "jianguoyun", "rclone_remote": "${JIANGUOYUN_RCLONE_REMOTE}"}})
+    def test_attachment_upload_for_existing_zotero_attachment_requires_yes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "paper.pdf"
+            file.write_bytes(b"pdf")
+            result = AttachmentManager({"webdav": {"url": "https://dav.example/"}}).upload(
+                str(file), attachment_key="ATTACH01"
+            )
 
-        target = manager._rclone_target("raw/paper.pdf")
-
-        self.assertEqual(target, "jianguoyun:raw/paper.pdf")
-
-    @patch("scripts.manage.attachments.subprocess.run")
-    def test_attachment_download_relative_raw_path_stays_in_wiki_raw(self, run):
-        run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
-        with tempfile.TemporaryDirectory() as temp, patch("scripts.manage.attachments.WIKI_ROOT", Path(temp)):
-            result = AttachmentManager({"webdav": {"backend": "rclone", "rclone_remote": "jianguoyun:"}}).download("raw/paper.pdf", "raw/paper.pdf")
-
-            self.assertTrue(result["success"])
-            self.assertEqual(Path(result["downloaded_path"]), Path(temp) / "raw" / "paper.pdf")
+            self.assertFalse(result["success"])
+            self.assertEqual(result["error"], "attachment upload requires --yes")
 
     def test_attachment_download_rejects_relative_path_outside_raw(self):
-        result = AttachmentManager({"webdav": {"backend": "rclone", "rclone_remote": "jianguoyun:"}}).download("raw/paper.pdf", "paper.pdf")
+        result = AttachmentManager({"webdav": {"url": "https://dav.example/"}}).download("https://dav.example/paper.pdf", "paper.pdf")
 
         self.assertFalse(result["success"])
         self.assertEqual(result["error"], "target_path must be under wiki/raw")
+
+    def test_attachment_download_rejects_absolute_path_outside_wiki_raw(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "paper.pdf"
+            result = AttachmentManager({"webdav": {"url": "https://dav.example/"}}).download(
+                "https://dav.example/paper.pdf", str(target)
+            )
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["error"], "target_path must be under wiki/raw")
+
+    def test_plain_attachment_transfer_rejects_zotero_webdav_package_path(self):
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "paper.pdf"
+            file.write_bytes(b"pdf")
+            result = AttachmentManager({"webdav": {"url": "https://dav.example/"}}).upload(
+                str(file), remote_path="zotero/ATTACH01.zip"
+            )
+
+            self.assertFalse(result["success"])
+            self.assertEqual(result["error"], "reserved Zotero WebDAV attachment path")
+
+    def test_jianguoyun_missing_attachment_parent_is_treated_as_missing_package(self):
+        missing_parent = HTTPError(
+            "https://dav.example/zotero/ATTACH01.prop",
+            409,
+            "Conflict",
+            None,
+            BytesIO(b"<s:exception>AncestorsNotFound</s:exception>"),
+        )
+        manager = AttachmentManager({"webdav": {"url": "https://dav.example/"}})
+
+        with patch("scripts.manage.attachments.urllib.request.urlopen", side_effect=missing_parent):
+            self.assertIsNone(manager._webdav_get("zotero/ATTACH01.prop"))
+
+    def test_attachment_upload_restores_original_package_after_partial_failure(self):
+        class PartialFailureAttachmentManager(AttachmentManager):
+            def __init__(self):
+                super().__init__({"webdav": {"url": "https://dav.example/"}})
+                self.remote = {
+                    "zotero/ATTACH01.zip": b"old-archive",
+                    "zotero/ATTACH01.prop": b"old-prop",
+                }
+                self.put_count = 0
+
+            def _zotero_attachment(self, attachment_key):
+                return {"key": attachment_key, "version": 4, "data": {"filename": "paper.pdf"}}
+
+            def _webdav_get(self, remote_path):
+                return self.remote.get(remote_path)
+
+            def _webdav_put(self, remote_path, content):
+                self.put_count += 1
+                if self.put_count == 2:
+                    raise RuntimeError("模拟 PROP 写入失败")
+                self.remote[remote_path] = content
+
+            def _webdav_delete(self, remote_path):
+                self.remote.pop(remote_path, None)
+
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "paper.pdf"
+            file.write_bytes(b"new-pdf")
+            manager = PartialFailureAttachmentManager()
+            result = manager.upload(str(file), attachment_key="ATTACH01", yes=True)
+
+        self.assertFalse(result["success"])
+        self.assertTrue(result["recovered"])
+        self.assertEqual(manager.remote["zotero/ATTACH01.zip"], b"old-archive")
+        self.assertEqual(manager.remote["zotero/ATTACH01.prop"], b"old-prop")
 
     def test_source_ids_extract_all_strong_identifier_kinds(self):
         tool = InteroperabilityManager(self.manager(Path(tempfile.mkdtemp())))

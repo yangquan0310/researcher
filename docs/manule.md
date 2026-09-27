@@ -286,55 +286,60 @@ python src/scripts/main.py manage push --file syntheses\example.md --allow-lossy
 
 ## `manage upload`
 
-上传 PDF 等 WebDAV 附件。
+上传普通 WebDAV 文件，或更新已有 Zotero 存储型附件的文件包。
 
 ### 参数
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---:|---|---|
 | `--file-path` | 路径 | 是 | 无 | 本地文件路径。 |
-| `--remote-path` | 字符串 | 否 | 自动生成 | WebDAV 目标路径。未指定时，使用 `webdav.remote_root` 加文件名。 |
+| `--remote-path` | 字符串 | 否 | 自动生成 | 普通文件模式的 WebDAV 目标相对路径。不能与 `--attachment-key` 同用，也不能指向 `zotero/`。 |
+| `--attachment-key` | 字符串 | 否 | 无 | 已有 Zotero 个人库的存储型附件 key。与 `--remote-path` 二选一。 |
+| `--yes` | 开关 | 附件 key 模式是 | 否 | 明确确认覆盖已有 Zotero 附件文件包。 |
+| `--dry-run` | 开关 | 否 | 否 | 仅校验 Zotero 元数据、文件与目标，不写入 WebDAV。 |
 
 ### 行为
 
-- 适合上传 PDF、补充材料、附件扫描件等文件。
-- 上传位置由 Zotero 的 WebDAV 配置和 `--remote-path` 决定，不强制绑定本地 `raw/`。
-- 默认通过 HTTPS 直连 WebDAV；配置 `webdav.rclone_remote` 后，可用 `--backend rclone` 调用私有 rclone 远端同步坚果云。Codex 技能仅从 `~/.codex/.env` 与本机私有 rclone 配置读取账号、密码和 rclone 配置路径。
+- 普通文件模式适合 PDF、补充材料和扫描件；使用 HTTPS 直连坚果云 WebDAV，且不得读写 Zotero 管理的 `zotero/` 文件包目录。
+- 附件 key 模式仅适用于个人库中已存在的存储型附件。程序先通过 Zotero Web API 核对附件 key、文件名和版本，再更新 WebDAV 的 `zotero/<key>.zip` 与 `zotero/<key>.prop`。
+- 附件 key 模式写入后会回读校验归档、文件名和校验和，并以版本条件更新 Zotero 附件元数据；发生部分失败时会尝试恢复原有文件包。
 
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --remote-path remote:research/papers/paper.pdf
-python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf
+python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --remote-path raw/paper.pdf
+python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --attachment-key ABCD1234 --yes
+python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --attachment-key ABCD1234 --dry-run --yes
 ```
 
 ## `manage download`
 
-从 WebDAV 下载附件。
+从 WebDAV 下载普通文件，或解包已有 Zotero 存储型附件。
 
 ### 参数
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---:|---|---|
-| `--remote-url` | 字符串 | 是 | 无 | 远程文件 URL。 |
+| `--remote-url` | 字符串 | 二选一 | 无 | 普通文件的远程 HTTPS URL。不能与 `--attachment-key` 同用。 |
+| `--attachment-key` | 字符串 | 二选一 | 无 | 已有 Zotero 个人库的存储型附件 key。 |
 | `--target-path` | 路径 | 是 | 无 | 本地保存路径。 |
 
 ### 行为
 
-- 适合下载 PDF 或其他 WebDAV 附件到本地。
-- `--target-path` 必须是以 `raw/` 开头的 wiki 相对路径，例如 `raw/paper.pdf`；下载文件保存到 `wiki/raw/`。
-- 会自动创建目标目录。
+- `--target-path` 必须位于 wiki 的 `raw/` 目录，例如 `raw/paper.pdf`；会自动创建目标目录。
+- 普通文件模式不能访问 `zotero/` 附件包目录。
+- 附件 key 模式会先核对 Zotero Web API 中的附件元数据，再读取 `.zip/.prop` 文件包，验证归档结构、文件名和校验和后解包保存到 `wiki/raw/`。
 
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage download --remote-url https://example.com/paper.pdf --target-path paper.pdf
 python src/scripts/main.py manage download --remote-url https://example.com/paper.pdf --target-path raw\paper.pdf
+python src/scripts/main.py manage download --attachment-key ABCD1234 --target-path raw\paper.pdf
 ```
 
 ## `manage audit`
 
-只读审计 Zotero 顶层书目、`sources/` 和 `syntheses/`。默认遍历全部顶层条目，排除附件、笔记、批注和删除项；本地 API 不可用时回退只读 Zotero Web API。
+只读审计 Zotero 顶层书目、`sources/` 和 `syntheses/`。默认通过 Zotero Web API 遍历全部顶层条目，排除附件、笔记、批注和删除项；API 不可用时返回阻塞错误，绝不据此给出一致结论。
 
 ```powershell
 python src/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md

@@ -17,12 +17,10 @@
     },
     "webdav": {
         "provider": "jianguoyun",
-        "backend": "https",
         "url": "https://dav.jianguoyun.com/dav/",
         "username_env": "${JIANGUOYUN_USER}",
         "password_env": "${JIANGUOYUN_PASSWORD}",
-        "rclone_remote": "jianguoyun:",
-        "rclone_config": "${RCLONE_CONFIG}"
+        "zotero_path": "zotero"
     },
     "deepseek": {
         "api_base": "https://api.deepseek.com",
@@ -31,7 +29,6 @@
         "timeout": 60
     },
     "zotero": {
-        "local_api_url": "http://127.0.0.1:23119/api/users/0",
         "web_api_url": "https://api.zotero.org",
         "library_type": "users",
         "library_id_env": "${ZOTERO_USER_ID}",
