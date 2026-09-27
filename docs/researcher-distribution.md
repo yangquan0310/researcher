@@ -11,7 +11,7 @@
 - `src/` 保持为事实源。
 - `dist/skills/researcher/` 只保留安装所需的 `SKILL.md`、`references/`、`assets/` 与 `scripts/`，不包含缓存字节码或平台专属内容。
 - 建议本地安装副本为 `~/.agents/skills/researcher/`，与 `dist/skills/researcher/` 同步。
-- 同步本地副本时必须保留既有 `scripts/config.json`；密钥只由环境变量或 MCP 配置提供。
+- 同步本地副本时必须保留既有 `scripts/config.json`；密钥只由环境变量、本地 `.env` 或 MCP 配置提供。可用 `RESEARCHER_ENV` 显式指定凭据文件。
 - 公开文档不写真实密钥和机器绑定绝对路径。
 - `wiki_root` 是统一根配置名，不使用平台专属前缀。
 

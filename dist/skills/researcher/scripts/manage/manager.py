@@ -313,8 +313,9 @@ class WikiSourceManager:
 
         content = self.source(
             source_id=source_id,
-            page_title=note_title or self.note(creators, year, paper_title),
+            page_title=paper_title,
             paper_title=paper_title,
+            alias_titles=[value for value in (self.note(creators, year, paper_title), note_title) if value and value != paper_title],
             item_key=zotero_key,
             citekey=citekey,
             attachment=attachment,
@@ -570,7 +571,8 @@ class WikiSourceManager:
 
         ok = not missing_dirs and not missing_files and not forbidden_present and not source_missing
         return {
-            "success": ok,
+            "success": True,
+            "consistent": ok,
             "wiki_root": str(self.wiki_root),
             "missing_dirs": missing_dirs,
             "missing_files": missing_files,
@@ -604,11 +606,12 @@ class WikiSourceManager:
                 issues.append({"file": rel, "issue": "suspicious-frontmatter-line", "line": i})
             metadata, body = frontmatter(text)
             self.lint_schema(rel, metadata, issues)
-            self.lint_cross_references(rel, body, issues)
+            self.lint_cross_references(rel, metadata, body, issues)
             page_id = clean(metadata.get("id"))
             if page_id:
                 page_ids.setdefault(page_id, []).append(rel)
-            for match in re.finditer(r"!?\[\[([^\]|#]+)", body):
+            searchable_body = self._strip_code(body)
+            for match in re.finditer(r"!?\[\[([^\]|#]+)", searchable_body):
                 target = match.group(1).strip().replace("\\", "/")
                 if not target:
                     continue
@@ -619,7 +622,7 @@ class WikiSourceManager:
                 target_path = self.wiki_root / target
                 exists = target_path.is_file() if Path(target).suffix else target.removesuffix(".md") in page_paths
                 if not exists:
-                    line = text[:match.start()].count("\n") + 1
+                    line = text[:text.find(body) + match.start()].count("\n") + 1
                     issues.append({"file": rel, "issue": "broken-wikilink", "line": line, "target": target})
         for page_id, files in sorted(page_ids.items()):
             if len(files) > 1:
@@ -628,7 +631,7 @@ class WikiSourceManager:
         counts: dict[str, int] = {}
         for issue in issues:
             counts[issue["issue"]] = counts.get(issue["issue"], 0) + 1
-        return {"success": not issues, "issue_count": len(issues), "issue_counts": counts, "issues": issues}
+        return {"success": True, "consistent": not issues, "issue_count": len(issues), "issue_counts": counts, "issues": issues}
 
     def lint_schema(self, rel: str, metadata: dict, issues: list[dict]) -> None:
         """按当前 wiki 约定检查各页面类型的最小 frontmatter。"""
@@ -639,11 +642,11 @@ class WikiSourceManager:
         if page_type == "source" and not clean(metadata.get("zotero_item_key")):
             issues.append({"file": rel, "issue": "source-missing-zotero-binding", "field": "zotero_item_key"})
         if page_type == "report":
-            for key in ("created", "scope"):
+            for key in ("createdAt", "updatedAt", "scope"):
                 if not clean(metadata.get(key)):
                     issues.append({"file": rel, "issue": "missing-required-field", "field": key})
 
-    def lint_cross_references(self, rel: str, body: str, issues: list[dict]) -> None:
+    def lint_cross_references(self, rel: str, metadata: dict, body: str, issues: list[dict]) -> None:
         """禁止历史交叉引用标题，并要求相关链接区块处于正文末尾。"""
         legacy = re.compile(r"^##\s+(Related|Related Pages|Referenced By|关联|关联页面|关联概念|关联实体|影响到的页面|可用于的综合方向|已核验来源页|已验证来源页)\s*$", re.M | re.I)
         for match in legacy.finditer(body):
@@ -651,8 +654,15 @@ class WikiSourceManager:
         headings = list(re.finditer(r"^##\s+相关链接\s*$", body, re.M))
         if len(headings) > 1:
             issues.append({"file": rel, "issue": "duplicate-related-section"})
-        if headings and body[headings[-1].end():].strip() and re.search(r"^##\s+", body[headings[-1].end():], re.M):
+        page_type = clean(metadata.get("pageType"))
+        if page_type != "source" and headings and body[headings[-1].end():].strip() and re.search(r"^##\s+", body[headings[-1].end():], re.M):
             issues.append({"file": rel, "issue": "related-section-not-final"})
+
+    @staticmethod
+    def _strip_code(text: str) -> str:
+        """移除代码示例，避免把演示性 wikilink 当成真实引用。"""
+        text = re.sub(r"(?ms)^```.*?^```", "", text)
+        return re.sub(r"`[^`\n]*`", "", text)
 
     def query(
         self,
@@ -1038,6 +1048,7 @@ class WikiSourceManager:
         pages: str | None,
         abstract: str | None,
         url: str | None,
+        alias_titles: list[str] | None = None,
     ) -> str:
         now = datetime.now().astimezone().isoformat(timespec="seconds")
         lines = [
@@ -1062,12 +1073,10 @@ class WikiSourceManager:
             lines.extend(["sourceIds:", f"  - doi/{doi}"])
         else:
             lines.append("sourceIds: []")
-        lines.extend(["aliases:", f"  - {quote(paper_title)}", "---", "", f"# {page_title}", ""])
+        lines.append("aliases:")
+        lines.extend(f"  - {quote(alias)}" for alias in dict.fromkeys(alias_titles or [paper_title]))
+        lines.extend(["---", "", f"# {page_title}", ""])
         lines.extend([
-            "## 一句话总结",
-            "",
-            "这是一页由 `researcher manage add` 从 Zotero 条目首建的 source 笔记；关键论断仍需精读原文后补强。",
-            "",
             "## 题录",
             "",
             f"- 标题：{paper_title}",
@@ -1094,9 +1103,13 @@ class WikiSourceManager:
             lines.append(f"- Zotero attachment key：`{attachment['key']}`")
         if raw_path:
             lines.append(f"- Zotero 全文索引：[[{raw_path.removesuffix('.txt')}]]")
-        lines.extend(["", "## 关键内容", ""])
+        lines.extend(["", "## 一句话总结", "", "这是一页由 `researcher manage add` 从 Zotero 条目首建的 source 笔记；关键论断仍需精读原文后补强。", "", "## 关键内容", ""])
         lines.append((abstract or "Zotero 条目暂无摘要；后续需要精读 PDF 后补充。").strip())
         lines.extend([
+            "",
+            "## 相关链接",
+            "",
+            "- 暂无；确认关联页面后再补充 wikilink。",
             "",
             "## 待确认",
             "",
@@ -1105,10 +1118,6 @@ class WikiSourceManager:
             "- [ ] 主要发现与统计证据",
             "- [ ] 局限与可迁移边界",
             "- [ ] 与本 wiki 既有概念、综合页的链接",
-            "",
-            "## 相关链接",
-            "",
-            "- 暂无；确认关联页面后再补充 wikilink。",
         ])
         return "\n".join(lines) + "\n"
 

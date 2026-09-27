@@ -107,7 +107,7 @@ class InteroperabilityManager:
             })
         return rows
 
-    def syntheses(self) -> list[dict]:
+    def syntheses(self, source_by_key: dict[str, list[dict]] | None = None) -> list[dict]:
         rows: list[dict] = []
         for path in self.m.files(self.m.syntheses_dir):
             text = path.read_text(encoding="utf-8-sig", errors="ignore")
@@ -116,7 +116,10 @@ class InteroperabilityManager:
             citations: list[dict] = []
             for ref in meta.get("zotero_refs") or []:
                 ref = ref if isinstance(ref, dict) else {"key": ref}
-                citations.append(self._citation(path, text, "zotero_refs", key=ref.get("key"), citekey=ref.get("citekey"), raw=json.dumps(ref, ensure_ascii=False)))
+                key = normalize_key(ref.get("key"))
+                matches = (source_by_key or {}).get(key, [])
+                source_file = matches[0]["file"].removesuffix(".md") if len(matches) == 1 else ""
+                citations.append(self._citation(path, text, "zotero_refs", key=key, citekey=ref.get("citekey"), source_file=source_file, raw=json.dumps(ref, ensure_ascii=False)))
             for sid in meta.get("sourceIds") or []:
                 citations.append(self._citation(path, text, "sourceIds", raw=str(sid), **self._id_from_text(str(sid))))
             for match in WIKILINK_RE.finditer(body):
@@ -140,7 +143,7 @@ class InteroperabilityManager:
             zotero, snapshot = self.m.zotero_inventory(collection_key=collection_key)
         except RuntimeError as exc:
             return self._result("audit", scope, False, errors=[{"code": "blocked", "message": str(exc)}], stats={"zotero_access": "blocked"})
-        sources, syntheses = self.sources(), self.syntheses()
+        sources = self.sources()
         by_key = {item["key"]: item for item in zotero}
         by_doi = self._index(zotero, "doi")
         by_citekey = self._index(zotero, "citekey")
@@ -153,6 +156,7 @@ class InteroperabilityManager:
             for field, value in source["identifiers"].items():
                 if field in source_by_identifier and value:
                     source_by_identifier[field].setdefault(value, []).append(source)
+        syntheses = self.syntheses(source_by_key)
         items: list[dict] = []
         conflicts: list[dict] = []
         for key, rows in source_by_key.items():
@@ -346,7 +350,8 @@ class InteroperabilityManager:
         for field in ("doi", "arxiv", "pmid", "isbn"):
             if left.get(field) and right.get(field) and left[field] != right[field]:
                 issues.append({"field": field, "source": left[field], "zotero": right[field]})
-        if normalize_title(source["title"]) and normalize_title(item["title"]) and normalize_title(source["title"]) != normalize_title(item["title"]):
+        aliases = {normalize_title(value) for value in source["metadata"].get("aliases") or []}
+        if normalize_title(source["title"]) and normalize_title(item["title"]) and normalize_title(source["title"]) != normalize_title(item["title"]) and normalize_title(item["title"]) not in aliases:
             issues.append({"field": "title", "source": source["title"], "zotero": item["title"]})
         return issues
 
@@ -388,19 +393,70 @@ class InteroperabilityManager:
 
     def _zotero_payload(self, source, external):
         ids = source["identifiers"] | external["identifiers"]
-        return {"itemType": external.get("itemType") or "journalArticle", "title": external.get("title") or source["title"], "DOI": ids.get("doi", ""), "ISBN": ids.get("isbn", ""), "date": external.get("year") or source.get("year") or "", "creators": external.get("creators") or []}
+        payload = {
+            "itemType": external.get("itemType") or "journalArticle",
+            "title": external.get("title") or source["title"],
+            "DOI": ids.get("doi", ""),
+            "ISBN": ids.get("isbn", ""),
+            "date": external.get("year") or source.get("year") or "",
+            "creators": external.get("creators") or [],
+        }
+        for key in ("publicationTitle", "volume", "issue", "pages", "abstractNote", "url"):
+            if external.get(key):
+                payload[key] = external[key]
+        return payload
 
     def _parse_exchange(self, ris, bibtex):
         text = Path(ris or bibtex).read_text(encoding="utf-8-sig", errors="ignore") if (ris or bibtex) else ""
-        get = lambda pattern: (re.search(pattern, text, re.M | re.I).group(1).strip() if re.search(pattern, text, re.M | re.I) else "")
-        return {"title": get(r"^(?:TI|T1)\s*-\s*(.+)$") or get(r"title\s*=\s*[\{\"](.+?)[\}\"]"), "year": get(r"^PY\s*-\s*(\d{4})") or get(r"year\s*=\s*[\{\"](\d{4})"), "itemType": "journalArticle", "creators": [], "identifiers": {"doi": normalize_doi(get(r"^(?:DO)\s*-\s*(.+)$") or get(r"doi\s*=\s*[\{\"](.+?)[\}\"]")), "isbn": normalize_isbn(get(r"^(?:SN)\s*-\s*(.+)$")), "arxiv": normalize_arxiv(get(r"^(?:AR)\s*-\s*(.+)$")), "pmid": normalize_pmid(get(r"^(?:PMID)\s*-\s*(.+)$")), "citekey": ""}}
+        def values(pattern):
+            return [match.group(1).strip() for match in re.finditer(pattern, text, re.M | re.I)]
+
+        def one(*patterns):
+            for pattern in patterns:
+                found = values(pattern)
+                if found:
+                    return found[0]
+            return ""
+
+        raw_authors = values(r"^(?:AU|A1)\s*-\s*(.+)$") or values(r"author\s*=\s*[\{\"](.+?)[\}\"]")
+        creators = []
+        for chunk in raw_authors:
+            for name in re.split(r"\s+and\s+|;\s*", chunk):
+                name = name.strip()
+                if not name:
+                    continue
+                if "," in name:
+                    last, _, first = name.partition(",")
+                    creators.append({"creatorType": "author", "firstName": first.strip(), "lastName": last.strip()})
+                else:
+                    creators.append({"creatorType": "author", "name": name})
+        return {
+            "title": one(r"^(?:TI|T1)\s*-\s*(.+)$", r"title\s*=\s*[\{\"](.+?)[\}\"]"),
+            "year": one(r"^PY\s*-\s*(\d{4})", r"year\s*=\s*[\{\"](\d{4})"),
+            "itemType": "journalArticle",
+            "creators": creators,
+            "publicationTitle": one(r"^(?:T2|JO|JF)\s*-\s*(.+)$", r"journal\s*=\s*[\{\"](.+?)[\}\"]"),
+            "volume": one(r"^VL\s*-\s*(.+)$", r"volume\s*=\s*[\{\"](.+?)[\}\"]"),
+            "issue": one(r"^IS\s*-\s*(.+)$", r"number\s*=\s*[\{\"](.+?)[\}\"]"),
+            "pages": one(r"^SP\s*-\s*(.+)$", r"pages\s*=\s*[\{\"](.+?)[\}\"]"),
+            "abstractNote": one(r"^AB\s*-\s*(.+)$", r"abstract\s*=\s*[\{\"](.+?)[\}\"]"),
+            "url": one(r"^UR\s*-\s*(.+)$", r"url\s*=\s*[\{\"](.+?)[\}\"]"),
+            "identifiers": {
+                "doi": normalize_doi(one(r"^(?:DO)\s*-\s*(.+)$", r"doi\s*=\s*[\{\"](.+?)[\}\"]")),
+                "isbn": normalize_isbn(one(r"^(?:SN)\s*-\s*(.+)$", r"isbn\s*=\s*[\{\"](.+?)[\}\"]")),
+                "arxiv": normalize_arxiv(one(r"^(?:AR)\s*-\s*(.+)$", r"eprint\s*=\s*[\{\"](.+?)[\}\"]")),
+                "pmid": normalize_pmid(one(r"^(?:PMID)\s*-\s*(.+)$", r"pmid\s*=\s*[\{\"](.+?)[\}\"]")),
+                "citekey": "",
+            },
+        }
 
     def _exchange_conflicts(self, source, external):
         issues = []
         for field in ("doi", "arxiv", "pmid", "isbn"):
             left, right = source["identifiers"].get(field), external["identifiers"].get(field)
             if left and right and left != right: issues.append({"field": field, "source": left, "exchange": right})
-        if source["title"] and external["title"] and normalize_title(source["title"]) != normalize_title(external["title"]):
+        aliases = {normalize_title(value) for value in source["metadata"].get("aliases") or []}
+        if source["title"] and external["title"] and normalize_title(source["title"]) != normalize_title(external["title"]) and normalize_title(external["title"]) not in aliases:
             issues.append({"field": "title", "source": source["title"], "exchange": external["title"]})
         if source.get("year") and external.get("year") and source["year"] != external["year"]:
             issues.append({"field": "year", "source": source["year"], "exchange": external["year"]})
@@ -449,7 +505,8 @@ class InteroperabilityManager:
         path = Path(report)
         if not path.is_absolute(): path = self.m.wiki_root / path
         path.parent.mkdir(parents=True, exist_ok=True)
-        rows = ["---", "pageType: report", f"id: report.researcher-zotero-audit-{datetime.now().strftime('%Y%m%d')}", "title: Researcher Zotero 三方一致性审计", f"created: {datetime.now().date()}", "scope: zotero-sources-syntheses", "---", "", "# Researcher Zotero 三方一致性审计", "", f"快照：{result['snapshot_at']}", f"一致性：{'通过' if result['consistent'] else '存在问题'}", "", "## 统计", "", "```json", json.dumps(result["stats"], ensure_ascii=False, indent=2), "```", "", "## 问题与证据", "", "| 状态 | 问题 | 文件/Key | 证据 | 建议 |", "|---|---|---|---|---|"]
+        timestamp = now()
+        rows = ["---", "pageType: report", f"id: report.researcher-zotero-audit-{datetime.now().strftime('%Y%m%d')}", "title: Researcher Zotero 三方一致性审计", f'createdAt: "{timestamp}"', f'updatedAt: "{timestamp}"', "scope: zotero-sources-syntheses", "---", "", "# Researcher Zotero 三方一致性审计", "", f"快照：{result['snapshot_at']}", f"一致性：{'通过' if result['consistent'] else '存在问题'}", "", "## 统计", "", "```json", json.dumps(result["stats"], ensure_ascii=False, indent=2), "```", "", "## 问题与证据", "", "| 状态 | 问题 | 文件/Key | 证据 | 建议 |", "|---|---|---|---|---|"]
         for row in [*result["items"], *result["conflicts"]]:
             evidence = json.dumps(row.get("evidence") or row.get("identifiers") or {}, ensure_ascii=False).replace("|", "\\|")
             rows.append(f"| {row.get('status')} | {row.get('issue')} | {row.get('file') or row.get('key') or ''} | {evidence} | {row.get('recommendation', '')} |")
@@ -459,15 +516,26 @@ class InteroperabilityManager:
                 rows.append(f"- `{error.get('code', 'error')}`：{error.get('message', '')}")
         else:
             rows.append("- 无。")
-        rows.extend(["", "## 限制", "", "- 本报告仅记录 API 快照时可见的数据；候选匹配不得直接触发写入。", "", "## 相关链接", "", "- [[reports/researcher-zotero-sources-互通功能需求报告-2026-09-20]]"])
+        demand_reports = sorted(self.m.reports_dir.glob("*researcher-zotero-sources-互通功能需求报告-2026-09-20.md"))
+        link = f"reports/{demand_reports[0].stem}" if demand_reports else "reports"
+        rows.extend(["", "## 限制", "", "- 本报告仅记录 API 快照时可见的数据；候选匹配不得直接触发写入。", "", "## 相关链接", "", f"- [[{link}]]"])
         path.write_text("\n".join(rows), encoding="utf-8")
         return self.m.rel(path)
 
     def _backup(self):
-        path = Path(self.m.cfg.get("backup_path") or Path.home() / "OneDrive" / "Applications" / "wiki-backup-latest.zip")
+        backup_cfg = self.m.cfg.get("backup", {})
+        configured_path = backup_cfg.get("path") or self.m.cfg.get("backup_path") or "reports/researcher-wiki-backup-latest.zip"
+        path = Path(configured_path).expanduser()
+        if not path.is_absolute():
+            path = self.m.wiki_root / path
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".tmp.zip")
-        files = [file for file in self.m.wiki_root.rglob("*") if file.is_file() and file != path]
+        excluded = {str(value).strip("/\\") for value in backup_cfg.get("exclude", ["raw/assets"])}
+        files = [
+            file for file in self.m.wiki_root.rglob("*")
+            if file.is_file() and file != path
+            and not any(file.relative_to(self.m.wiki_root).as_posix() == item or file.relative_to(self.m.wiki_root).as_posix().startswith(item + "/") for item in excluded)
+        ]
         with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
             for file in files:
                 archive.write(file, file.relative_to(self.m.wiki_root))

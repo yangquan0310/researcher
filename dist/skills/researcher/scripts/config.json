@@ -15,6 +15,10 @@
     "validation": {
         "forbidden_root_items": []
     },
+    "backup": {
+        "path": "reports/researcher-wiki-backup-latest.zip",
+        "exclude": ["raw/assets"]
+    },
     "webdav": {
         "provider": "jianguoyun",
         "url": "https://dav.jianguoyun.com/dav/",

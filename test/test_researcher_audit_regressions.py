@@ -62,6 +62,16 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
             self.assertFalse(any(issue["issue"] == "broken-wikilink" for issue in issues))
 
+    def test_lint_ignores_wikilinks_in_code_blocks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            write_page(root / "sources" / "one.md", "source.one", "```markdown\n[[sources/example]]\n```\n`[[sources/inline]]`\n")
+
+            issues = manager.lint()["issues"]
+
+            self.assertFalse(any(issue["issue"] == "broken-wikilink" for issue in issues))
+
     def test_lint_reports_source_schema_and_legacy_related_heading(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -310,12 +320,54 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
     def test_standard_manage_result_keeps_legacy_fields_and_uses_strict_consistency(self):
         args = SimpleNamespace(manage_cmd="lint", dry_run=False, scope="wiki")
-        result = cli.standard_manage_result({"success": False, "issues": [{"issue": "broken"}]}, args)
+        result = cli.standard_manage_result({"success": True, "consistent": False, "issues": [{"issue": "broken"}]}, args)
 
-        self.assertFalse(result["success"])
+        self.assertTrue(result["success"])
         self.assertFalse(result["consistent"])
         self.assertEqual(result["items"], result["issues"])
         self.assertEqual(result["schema_version"], "1.0")
+
+    def test_publish_exchange_preserves_full_bibliographic_metadata(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            exchange = root / "metadata.ris"
+            exchange.write_text(
+                "TY  - JOUR\nTI  - Example Study\nAU  - Smith, Jane\nAU  - 王, 小明\nPY  - 2026\n"
+                "T2  - Journal of Examples\nVL  - 12\nIS  - 3\nSP  - 10-22\nDO  - 10.1000/example\n"
+                "AB  - Verified abstract.\nUR  - https://example.org/paper\nER  - \n",
+                encoding="utf-8",
+            )
+            tool = InteroperabilityManager(self.manager(root))
+            external = tool._parse_exchange(str(exchange), None)
+            source = {"title": "Example Study", "year": "2026", "identifiers": {"doi": "10.1000/example"}}
+            payload = tool._zotero_payload(source, external)
+
+            self.assertEqual(payload["publicationTitle"], "Journal of Examples")
+            self.assertEqual(payload["volume"], "12")
+            self.assertEqual(payload["issue"], "3")
+            self.assertEqual(payload["pages"], "10-22")
+            self.assertEqual(payload["creators"][0]["lastName"], "Smith")
+            self.assertEqual(payload["creators"][1]["lastName"], "王")
+            self.assertEqual(payload["creators"][1]["firstName"], "小明")
+
+    def test_audit_resolves_zotero_refs_to_bound_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            (root / "sources" / "one.md").write_text(
+                "---\npageType: source\nid: source.one\ntitle: Example Study\nzotero_item_key: ABCD1234\n---\n",
+                encoding="utf-8",
+            )
+            (root / "syntheses" / "review.md").write_text(
+                "---\npageType: synthesis\nid: synthesis.review\ntitle: Review\nzotero_refs:\n  - key: ABCD1234\n---\n",
+                encoding="utf-8",
+            )
+            item = {"key": "ABCD1234", "title": "Example Study", "citekey": "example2026", "tags": [{"tag": "wiki:source.one"}], "data": {"itemType": "journalArticle", "title": "Example Study"}, "identifiers": {"doi": "", "arxiv": "", "pmid": "", "isbn": "", "citekey": "example2026"}}
+            manager.zotero_inventory = lambda collection_key=None: ([item], {"zotero_access": "mock", "zotero_total": 1})
+
+            result = InteroperabilityManager(manager).audit()
+
+            self.assertFalse(any(row["issue"] == "synthesis-citation-without-source" for row in result["items"]))
 
     def test_report_key_extraction_and_yaml_safe_update(self):
         from scripts.utils import frontmatter

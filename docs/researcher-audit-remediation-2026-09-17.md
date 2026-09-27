@@ -11,8 +11,8 @@
 
 ## 写入安全
 
-- `summarize` 的 Python 实现保留供内部复用，但不再提供公开 CLI 或技能入口。
-- 检索报告必须含 `pageType`、`id`、`title`、`created`、`scope`；不得静默覆盖历史报告。
+- `manage summarize` 是公开的只读入口：它读取 Zotero 题录与摘要，并返回结构化 JSON，不创建或改写 source 页面。
+- 检索报告必须含 `pageType`、`id`、`title`、`createdAt`、`updatedAt`、`scope`；同主题写入稳定路径并以更新时间记录快照。
 
 ## 校验约束
 

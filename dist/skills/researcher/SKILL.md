@@ -36,6 +36,10 @@ metadata:
         required: true
         used_by: 坚果云 WebDAV 普通文件与 Zotero 附件包传输
         value_from: "scripts/config.json: webdav.password"
+      - name: RESEARCHER_ENV
+        required: false
+        used_by: 指定本地凭据文件；未指定时依次读取技能目录 .env 与 ~/.codex/.env
+        value_from: 环境变量
     local_paths:
       - name: wiki_root
         path: "${WIKI_ROOT}（未配置时默认 ~/.agents/wiki）"
@@ -159,13 +163,13 @@ python skills/scripts/main.py manage audit --scope all --report reports/research
 python skills/scripts/main.py manage backfill --scope all --dry-run
 python skills/scripts/main.py manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
 python skills/scripts/main.py manage refresh --source-file sources/example.md --dry-run
-python skills/scripts/main.py manage publish --source-file sources/example.md --dry-run
+python skills/scripts/main.py manage publish --source-file sources/example.md --ris metadata.ris --dry-run
 python skills/scripts/main.py manage tag --dry-run
 ```
 
 `manage push` 会先预览 HTML；页面含表格、引用块、任务、图片或 wikilink 时，必须额外指定 `--allow-lossy` 才能允许有损转换写入 Zotero。
 
-`audit` 只读核对 Zotero、`sources/` 与 `syntheses/` 的三方绑定；synthesis 引文会记录 DOI、arXiv、PMID、ISBN 与 source wikilink 的原文和行号。Zotero 不可访问时返回 `blocked`，不得视为一致。所有 `manage` 命令均返回标准 JSON 信封；`success` 只表示命令执行状态，`consistent` 表示一致性。仅 `--strict` 会因一致性问题返回非零退出码。`backfill`、`bind`、`refresh`、`publish` 和 `tag` 默认不写入，必须先 `--dry-run` 预览，再用 `--yes` 确认；`backfill`、`bind`、`refresh` 和 `publish` 的实际 source 写入会先验证 wiki ZIP 备份。
+`audit` 只读核对 Zotero、`sources/` 与 `syntheses/` 的三方绑定；`zotero_refs` 会反查已绑定 source，避免把有效引用误报为缺失。Zotero 不可访问时返回 `blocked`，不得视为一致。所有 `manage` 命令均返回标准 JSON 信封；`success` 只表示命令执行状态，`consistent` 表示一致性。`lint` 与 `validate` 的问题记录在 `consistent`，仅 `--strict` 会因一致性问题返回非零退出码。`backfill`、`bind`、`refresh`、`publish` 和 `tag` 默认不写入，必须先 `--dry-run` 预览，再用 `--yes` 确认；`backfill`、`bind`、`refresh` 和 `publish` 的实际 source 写入会先验证 wiki ZIP 备份。
 
 ### Obsidian 笔记操作
 
@@ -192,5 +196,3 @@ gbrain 通过本地 CLI 使用，负责所有知识库 embedding、精确/关键
 - `gbrain extract`：提取链接、时间线或全部结构信息，保持与 Markdown 知识库的关系同步。
 
 RAG 命中只提供知识库线索；涉及学术结论时必须回到 source 页面、原始文献或 Zotero 条目核验。
-
-
