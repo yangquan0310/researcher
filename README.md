@@ -16,15 +16,13 @@
 ## 仓库结构
 
 - `src/`：基本功能的唯一事实源，开发与修改均从这里开始。
-- `dist/`：由基本功能生成的宿主平台适配版。
-- `dist/codex/skills/researcher/`：Codex 发布版。
+- `dist/`：由基本功能生成的通用安装包。
+- `dist/skills/researcher/`：唯一发布目录，包含可安装的技能内容。
 - `docs/`：命令手册、适配说明、开发与维护文档。
 
 ## 安装
 
-开发时直接使用 `src/`。安装 Codex 发布版时，将 `dist/codex/skills/researcher/` 整个目录复制到本地 `skills/researcher/`，保留本地已有的 `scripts/config.json`，不要用发布包覆盖它。
-
-其他宿主平台的适配包位于 `dist/<platform>/skills/researcher/`，应按各平台自己的技能目录约定安装。
+开发时直接使用 `src/`。建议将 `dist/skills/researcher/` 整个目录安装到用户根目录的 `~/.agents/skills/researcher/`。若目标目录已有本地 `scripts/config.json`，必须保留该文件，不要用发布包覆盖它。不同宿主可共享同一安装包，并按自己的技能发现机制加载该目录。
 
 ## 配置
 
@@ -55,6 +53,8 @@
 | gbrain MCP | embedding、关键词检索、混合 RAG 查询与结构提取 |
 | Jina、Exa、Tavily MCP | 外部网页与研究线索检索 |
 | DeepSeek API | 根据 Zotero 摘要生成单篇来源的结构化总结 |
+
+使用 RAG 前，建议先注册 `gbrain` MCP 服务；安装与注册方法详见 [gbrain 官方仓库](https://github.com/garrytan/gbrain)。
 
 WebDAV 地址、服务商和路径规则由 `scripts/config.json` 的 `webdav` 区块管理。普通文件通过 `manage upload --remote-path` 指定位置；已有 Zotero 存储型附件以 `--attachment-key` 访问对应的 `zotero/<key>.zip` 与 `zotero/<key>.prop`。附件下载文件应保存到 wiki 的 `raw/` 目录。
 
@@ -135,6 +135,6 @@ gbrain extract
 ## 文档
 
 - [命令手册](docs/manule.md)
-- [Codex 适配说明](docs/researcher-codex-adaptation.md)
+- [通用发布说明](docs/researcher-distribution.md)
 - [审计整改说明](docs/researcher-audit-remediation-2026-09-17.md)
 - [开发规范](AGENTS.md)

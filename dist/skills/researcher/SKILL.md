@@ -64,6 +64,9 @@ metadata:
         service: tavily
         used_by: 联网检索与结果补充
     external_services:
+      - name: 坚果云 WebDAV
+        url: https://dav.jianguoyun.com/dav/
+        used_by: 普通文件与 Zotero 存储型附件的 HTTPS WebDAV 传输
       - name: Zotero Web API
         url: https://api.zotero.org
         used_by: 条目、子笔记、全文索引、标签与元数据同步
