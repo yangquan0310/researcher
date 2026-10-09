@@ -9,7 +9,7 @@
 - 附件传递：坚果云通过 HTTPS WebDAV 传递普通文件，并保存 Zotero 存储型附件的 `.zip/.prop` 包；下载统一保存至 `wiki/raw/`。
 - 笔记内容操作：使用 Obsidian CLI 读取、创建、编辑 Markdown 笔记及其属性、标签、任务和链接。
 - RAG：使用本地 gbrain CLI 生成 embedding，执行关键词检索、混合 RAG 查询与结构信息提取。
-- 论文排版：使用 Quarto 进行文稿渲染、APA 7 排版与引用核验。
+- 论文排版：APA 7 手稿使用 Quarto 的 `apaquarto` 扩展进行渲染与引用核验；不维护自定义 CSL。
 
 外部检索、wiki 与 Zotero 同步、Obsidian 笔记编辑、gbrain RAG 分别由不同工具负责，不能互相替代。RAG 或检索结果只能作为线索；学术结论仍须回到原始文献、Zotero 条目和来源页面核验。
 
