@@ -8,7 +8,8 @@
 - 本地知识库管理：通过 Zotero Web API 读取和同步条目、笔记、全文索引与标签；维护 `wiki/` 下的来源、综合笔记、概念、实体、报告和原始附件。
 - 附件传递：坚果云通过 HTTPS WebDAV 传递普通文件，并保存 Zotero 存储型附件的 `.zip/.prop` 包；下载统一保存至 `wiki/raw/`。
 - 笔记内容操作：使用 Obsidian CLI 读取、创建、编辑 Markdown 笔记及其属性、标签、任务和链接。
-- RAG：使用本地 gbrain CLI 生成 embedding，执行关键词检索、混合 RAG 查询与结构信息提取。
+- RAG：通过 gbrain 的 MCP 或 CLI 入口生成 embedding，执行关键词检索、混合 RAG 查询与结构信息提取。
+- Office 文档：通过 Office CLI 的 MCP 或 CLI 入口读取、检查和编辑 Word、Excel 与 PowerPoint 文件。
 - 论文排版：APA 7 手稿使用 Quarto 的 `apaquarto` 扩展进行渲染与引用核验；不维护自定义 CSL。
 
 外部检索、wiki 与 Zotero 同步、Obsidian 笔记编辑、gbrain RAG 分别由不同工具负责，不能互相替代。RAG 或检索结果只能作为线索；学术结论仍须回到原始文献、Zotero 条目和来源页面核验。
@@ -51,11 +52,12 @@
 | Obsidian 与 `obsidian-cli` | Markdown 笔记内容、属性、标签、任务和链接维护 |
 | Zotero Web API | 条目、笔记、全文索引、标签与元数据同步 |
 | Quarto | 文稿渲染、APA 7 排版和引用核验 |
-| gbrain CLI | embedding、关键词检索、混合 RAG 查询与结构提取 |
+| gbrain（MCP 或 CLI） | embedding、关键词检索、混合 RAG 查询与结构提取 |
+| Office CLI（MCP 或 CLI） | Word、Excel、PowerPoint 文件的读取、检查和编辑 |
 | Jina、Exa、Tavily MCP | 外部网页与研究线索检索 |
 | DeepSeek API | 根据 Zotero 摘要生成单篇来源的结构化总结 |
 
-使用 RAG 前，安装并验证本地 `gbrain` CLI；默认调用 `gbrain`，找不到命令时可使用 `~/.bun/bin/gbrain.exe`。安装与使用方法详见 [gbrain 官方仓库](https://github.com/garrytan/gbrain)。
+使用前检查当前宿主提供的 gbrain 与 Office CLI 入口；可通过已配置的 MCP 服务或可执行 CLI 调用，命令和服务配置以所在环境为准。gbrain 的安装与使用方法详见 [gbrain 官方仓库](https://github.com/garrytan/gbrain)。
 
 WebDAV 地址、服务商和路径规则由 `scripts/config.json` 的 `webdav` 区块管理。普通文件通过 `manage upload --remote-path` 指定位置；已有 Zotero 存储型附件以 `--attachment-key` 访问对应的 `zotero/<key>.zip` 与 `zotero/<key>.prop`。附件下载文件应保存到 wiki 的 `raw/` 目录。
 
@@ -122,9 +124,9 @@ obsidian tasks daily todo
 obsidian tags sort=count counts
 ```
 
-### gbrain CLI 检索与 RAG
+### gbrain 检索与 RAG
 
-本地 gbrain CLI 负责知识库向量化、精确或关键词检索、混合 RAG 查询及结构信息提取：
+gbrain 负责知识库向量化、精确或关键词检索、混合 RAG 查询及结构信息提取。以下为 CLI 示例；使用 MCP 时调用当前环境中对应的工具：
 
 ```text
 gbrain embed
@@ -132,6 +134,10 @@ gbrain search "working memory"
 gbrain query "工作记忆训练的长期迁移证据" --limit 10
 gbrain extract
 ```
+
+### Office 文档操作
+
+Office CLI 可通过 MCP 或 CLI 入口处理 Word、Excel 与 PowerPoint 文件。先查看当前入口提供的命令或工具说明，再按具体文档格式读取、编辑和验证；论文引用与排版仍以文稿所选的 Quarto 配置为准。
 
 ## 文档
 

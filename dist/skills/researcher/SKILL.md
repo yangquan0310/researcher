@@ -56,8 +56,10 @@ metadata:
         used_by: Quarto 文稿渲染、APA 7 排版与编译前引用核验
       - name: gbrain
         command: gbrain
-        command_fallback: ~/.bun/bin/gbrain.exe
         used_by: 知识库向量化、精确检索、混合 RAG 查询与结构提取
+      - name: Office CLI
+        command: officecli
+        used_by: Word、Excel、PowerPoint 文件的读取、检查与编辑
     mcp_services:
       - name: Jina MCP
         service: jina
@@ -68,6 +70,12 @@ metadata:
       - name: Tavily MCP
         service: tavily
         used_by: 联网检索与结果补充
+      - name: gbrain MCP
+        service: gbrain
+        used_by: 知识库向量化、精确检索、混合 RAG 查询与结构提取
+      - name: Office CLI MCP
+        service: officecli
+        used_by: Word、Excel、PowerPoint 文件的读取、检查与编辑
     external_services:
       - name: 坚果云 WebDAV
         url: https://dav.jianguoyun.com/dav/
@@ -95,7 +103,8 @@ metadata:
 - 维护 wiki 的 `sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/` 与 `raw/` 结构，检查链接、YAML 和 Zotero 绑定。
 - 坚果云通过 HTTPS WebDAV 传递普通附件，并保存 Zotero 存储型附件的 `.zip/.prop` 包；下载必须指定并落入 `raw/`。
 - 使用 Obsidian CLI 读取、编辑、追加笔记内容，维护属性、标签、任务和反向链接。
-- 使用本地 gbrain CLI 生成 embedding，执行精确/关键词检索、混合 RAG 查询及链接/时间线提取。
+- 通过 gbrain 的 MCP 或 CLI 入口生成 embedding，执行精确/关键词检索、混合 RAG 查询及链接/时间线提取。
+- 通过 Office CLI 的 MCP 或 CLI 入口读取、检查和编辑 Word、Excel、PowerPoint 文件。
 - 为综述、实证研究、元分析、APA 7、Quarto、数据可得性和终稿审计提供可追溯的来源与知识库支撑。
 
 ## 工作原则
@@ -186,9 +195,9 @@ python skills/scripts/main.py manage tag --dry-run
 - `obsidian daily:read`：读取日记
 - `obsidian daily:append content="内容"`：追加日记
 
-### gbrain CLI 检索与 RAG
+### gbrain 检索与 RAG
 
-gbrain 通过本地 CLI 使用，负责所有知识库 embedding、精确/关键词检索与 RAG 查询。优先调用 `gbrain`；若未加入 `PATH`，使用 `~/.bun/bin/gbrain.exe`。不通过 MCP 服务调用。
+gbrain 负责知识库 embedding、精确/关键词检索与 RAG 查询。先检查当前环境提供的 MCP 工具或 CLI 命令，使用可用入口执行对应操作；以下命令名为 CLI 示例，MCP 工具名称以当前服务实际提供的接口为准。
 
 - `gbrain embed`：生成或刷新指定页面、全部页面或过期页面的 embedding。
 - `gbrain search`：精确/关键词检索，适合已知术语、标题或文件线索。
@@ -196,3 +205,7 @@ gbrain 通过本地 CLI 使用，负责所有知识库 embedding、精确/关键
 - `gbrain extract`：提取链接、时间线或全部结构信息，保持与 Markdown 知识库的关系同步。
 
 RAG 命中只提供知识库线索；涉及学术结论时必须回到 source 页面、原始文献或 Zotero 条目核验。
+
+### Office 文档操作
+
+Office CLI 可通过 MCP 或 CLI 入口处理 Word、Excel、PowerPoint 文件。根据当前环境提供的工具或命令，读取文档结构、修改内容并验证结果；不要将 Office 文档操作当作 Zotero 元数据或 Quarto 引用排版的替代入口。

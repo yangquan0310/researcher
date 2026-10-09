@@ -58,7 +58,7 @@
 - WebDAV 传输规则
 - Zotero 传递规则
 - `SKILL.md` 的外部服务与 MCP 依赖声明
-- gbrain CLI 的本地命令与回退路径声明
+- gbrain 与 Office CLI 的 MCP、CLI 可用入口声明
 
 ## 维护顺序
 
