@@ -7,7 +7,8 @@
 - 知识库根目录使用统一配置名 `wiki_root`，优先读取 `WIKI_ROOT`，未设置时默认 `~/.agents/wiki`。
 - 文献条目由 Zotero Web API 创建和同步；写回 Zotero 前必须显式确认。
 - 单篇 Zotero 笔记默认写入父条目对应的 `sources/` 页面；只有多来源综合笔记才使用 `--as-synthesis`。
-- wiki 的 embedding、精确/关键词检索与 RAG 查询使用本地 gbrain CLI；`obsidian-cli` 仅处理笔记内容层操作，且不提供 `manage query`。
+- wiki 的 embedding、精确/关键词检索与 RAG 查询使用 gbrain，可通过当前环境可用的 MCP 或 CLI 入口调用；`obsidian-cli` 仅处理笔记内容层操作，且不提供 `manage query`。
+- Office 文档读取、检查与编辑可使用 Office CLI 的 MCP 或 CLI 入口；具体入口以当前宿主实际提供的能力为准。
 - 不生成或维护 `index.md`；知识关联由 Obsidian 链接和图谱呈现。
 - 坚果云 WebDAV 使用 HTTPS 直接上传或下载，不依赖 `rclone` 或本地挂载。
 
