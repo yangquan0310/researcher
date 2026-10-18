@@ -1,0 +1,44 @@
+{
+    "semantic_scholar": {
+        "request_interval": 0.5,
+        "fields": "paperId,authors,year,title,venue,citationCount,journal,externalIds,url,abstract",
+        "api_key_env": "${SEMANTIC_SCHOLAR_API_KEY}"
+    },
+    "arxiv": {
+        "request_interval": 3.0
+    },
+    "google_scholar": {
+        "request_interval": 3.0,
+        "hl": "zh-CN"
+    },
+    "wiki_root": "${WIKI_ROOT}",
+    "validation": {
+        "forbidden_root_items": []
+    },
+    "backup": {
+        "path": "reports/researcher-wiki-backup-latest.zip",
+        "exclude": ["raw/assets"]
+    },
+    "webdav": {
+        "provider": "jianguoyun",
+        "url": "https://dav.jianguoyun.com/dav/",
+        "username_env": "${JIANGUOYUN_USER}",
+        "password_env": "${JIANGUOYUN_PASSWORD}",
+        "zotero_path": "zotero"
+    },
+    "deepseek": {
+        "api_base": "https://api.deepseek.com",
+        "model": "deepseek-chat",
+        "api_key_env": "${DEEPSEEK_API_KEY}",
+        "timeout": 60
+    },
+    "zotero": {
+        "web_api_url": "https://api.zotero.org",
+        "library_type": "users",
+        "library_id_env": "${ZOTERO_USER_ID}",
+        "api_key_env": "${ZOTERO_API_KEY}",
+        "pull_excluded_parent_titles": [
+            "Addon Item"
+        ]
+    }
+}

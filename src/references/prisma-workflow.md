@@ -40,7 +40,7 @@
 | Semantic Scholar | `researcher search --source semantic_scholar` | 候选文献 |
 | Google Scholar / CNKI | 候选发现渠道 | 需要人工核验元数据 |
 | arXiv | `researcher search --source arxiv` | 预印本候选 |
-| Zotero 库 | Zotero Desktop | 已收录文献核对 |
+| Zotero 库 | Zotero Web API | 已收录文献核对 |
 
 **输出**：保留每次 `search` 生成的 `reports/` 检索报告；筛选表由人工在项目工作区维护。
 
@@ -119,7 +119,7 @@ Records from   Records after  Full-text   Studies in
 |---|---|
 | 1 PICO | `wiki/concepts/` 手写 + 模板 |
 | 2 检索 | `researcher search --keyword "<query>"`，每次记录查询式与数据源 |
-| 3 筛选 | 人工筛选；使用 Zotero Desktop 和 `manage list` 交叉核对 |
+| 3 筛选 | 人工筛选；使用 Zotero Web API 和 `manage list` 交叉核对 |
 | 4 全文 | 使用 Zotero 插件定位 PDF，使用 PDF/文档技能提取全文 |
 | 5-6 抽取 | 人工 + `wiki/sources/<id>.md` YAML 字段 |
 | 7 流程图 | mermaid + 模板 |

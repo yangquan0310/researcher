@@ -1,4 +1,4 @@
-# 范式 ④ APA 7 manuscript mode（apaquarto-pdf）配置指南
+# APA 7 manuscript mode（apaquarto-pdf）配置指南
 
 > **2026-06-12 重写**：基于跨期选择年龄差异论文实战（19 页 / 287KB）。
 > **v2.0 修正 v1.0 的关键错误**：_quarto.yml / _extensions / references.bib 位置；header.tex 不需要；引用必须用 `[@key]` 语法。
@@ -11,7 +11,7 @@
 |------|------|
 | 投稿心理学/教育学/社科类期刊 | **范式 ④**（APA 7 强制）|
 | 毕业论文 APA 7 manuscript 排版 | **范式 ④** |
-| 课程作业、研究现状、文献综述 | 范式 ②（基础 Quarto + apa.csl）|
+| 课程作业、研究现状、文献综述 | 基础 Quarto + 官方维护的完整 APA 7 CSL |
 | 书/教材/多章节文档 | 范式 ① |
 | 科普/博文 | 范式 ③ |
 
@@ -112,8 +112,8 @@ keywords:
   - 关键词2
   - 关键词3
 
-# 不需要 bibliography: 和 csl: 字段
-# apaquarto 自带 apa.csl，bibliography 默认找 references.bib
+# 不需要 csl: 字段；apaquarto 自带完整 APA 7 CSL
+# bibliography 默认找 references.bib
 # 如果文件名不是 references.bib，需要显式声明：
 # bibliography: references.bib
 
@@ -239,7 +239,7 @@ quarto render Manuscript.md --to apaquarto-pdf --output-dir ../docs --resource-p
 | 问题 | 根因 | 修复 |
 |------|------|------|
 | `Unable to read the extension 'apaquarto'` | `_quarto.yml` 或 `_extensions/` 不在正确位置 | 确保都在 `manuscripts/` 下 |
-| `CiteprocParseError: No citation element present` | 简化版 apa.csl 有问题 | 用 apaquarto 自带的完整 apa.csl（不要自建简化版）|
+| `CiteprocParseError: No citation element present` | 使用了不完整或损坏的 CSL | APA 手稿使用 apaquarto 自带 CSL；基础 Quarto 从 CSL Styles 官方仓库下载完整 APA 7 CSL |
 | `File bibliography.bib not found` | `references.bib` 不在 `manuscripts/` | 移到 `manuscripts/` |
 | 引用显示为 `[@key]` 原文 | 用了 APA 文本格式 `(Author, Year)` | 改用 `[@key]` 语法 |
 | 参考文献重复出现 | 手动写了 # References 段 + citeproc 自动生成 | 删手动列表，只保留 `::: {#refs}:::` |
@@ -257,4 +257,5 @@ quarto render Manuscript.md --to apaquarto-pdf --output-dir ../docs --resource-p
 |------|------|------|
 | v2.1 | 2026-06-12 | **老板纠错**：① 3.3 安装命令改为 `cd manuscripts`（不是项目根），不复制；② 5 引用语法参考 Quarto Citations 文档 + apaquarto 扩展功能（所有格引用 `@key ['s]`）；③ 7 图表可直接放正文，apaquarto 自动处理 `floatsintext`，支持 R 代码块生成图表。 |
 | v2.0 | 2026-06-12 | **重大重写**：修正 _quarto.yml/_extensions/references.bib 位置（全在 manuscripts/）；移除 header.tex；新增引用语法 + References div + 图表章节 + 渲染命令 `--resource-path .` + 踩坑记录。基于跨期选择年龄差异论文实战。 |
+| v2.2 | 2026-10-09 | 删除技能包自定义简化 `apa.csl`；明确 APA 手稿统一使用 apaquarto 自带完整 CSL，基础 Quarto 只使用 CSL Styles 官方完整样式。 |
 | v1.0 | 2026-06-04 | 初版：5 步关键修复 + YAML 头完整模板。源自记忆机制认知推断论文实战。 |

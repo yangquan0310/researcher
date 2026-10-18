@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -16,6 +17,26 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
+class JsonArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        result = {
+            "schema_version": "1.0",
+            "success": False,
+            "action": "parse",
+            "dry_run": False,
+            "snapshot_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "scope": "cli",
+            "consistent": None,
+            "stats": {},
+            "items": [],
+            "conflicts": [],
+            "errors": [{"code": "invalid-arguments", "message": message}],
+            "report_path": None,
+        }
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        self.exit(2)
 
 
 def cmd_search(args, cfg):
@@ -36,11 +57,6 @@ def cmd_search(args, cfg):
     return mgr.search(**kwargs)
 
 
-def cmd_summarize(args, cfg):
-    from scripts.summarize import Summarizer
-    return Summarizer(cfg).summarize(args.source_id, pdf_path=args.pdf_path, abstract=args.abstract, ocr=args.ocr, overwrite=args.overwrite, dry_run=args.dry_run)
-
-
 def cmd_manage(args, cfg):
     from scripts.manage import WikiSourceManager
     from scripts.manage.interoperability import InteroperabilityManager
@@ -49,7 +65,7 @@ def cmd_manage(args, cfg):
     if args.manage_cmd == "validate":
         return m.validate(source_wiki=args.source_wiki)
     if args.manage_cmd == "lint":
-        return m.lint()
+        return m.lint(paths=args.path)
     if args.manage_cmd == "list":
         return {"success": True, "count": len(m.list()), "sources": m.list()}
     if args.manage_cmd == "get":
@@ -79,50 +95,53 @@ def cmd_manage(args, cfg):
         )
     if args.manage_cmd == "pull":
         return m.pull(
-            note_key=args.note_key,
-            parent_key=args.parent_key,
-            overwrite=args.overwrite,
-            dry_run=args.dry_run,
-            as_synthesis=args.as_synthesis,
+            source_file=args.source_file,
+            item_key=args.item_key,
+            dry_run=args.dry_run or not args.yes,
+            yes=args.yes,
         )
     if args.manage_cmd == "push":
         return m.push(
-            file=args.file,
-            parent_key=args.parent_key,
+            source_file=args.source_file,
+            item_key=args.item_key,
             yes=args.yes,
-            dry_run=args.dry_run,
-            allow_lossy=args.allow_lossy,
+            dry_run=args.dry_run or not args.yes,
         )
     if args.manage_cmd == "upload":
         from scripts.manage.attachments import AttachmentManager
         manager = AttachmentManager(cfg)
-        if args.backend:
-            manager.webdav["backend"] = args.backend
-        return manager.upload(args.file_path, remote_path=args.remote_path)
+        return manager.upload(
+            args.file_path,
+            remote_path=args.remote_path,
+            attachment_key=args.attachment_key,
+            yes=args.yes,
+            dry_run=args.dry_run,
+        )
     if args.manage_cmd == "download":
         from scripts.manage.attachments import AttachmentManager
         manager = AttachmentManager(cfg)
-        if args.backend:
-            manager.webdav["backend"] = args.backend
-        return manager.download(args.remote_url, args.target_path)
+        return manager.download(args.remote_url, args.target_path, attachment_key=args.attachment_key)
+    if args.manage_cmd == "summarize":
+        from scripts.summarize import Summarizer
+        return Summarizer(cfg).summarize(args.item_key, abstract=args.abstract)
     if args.manage_cmd == "audit":
-        return interoperability.audit(args.scope, args.collection_key, args.report)
+        return interoperability.audit(args.scope, args.collection_key, args.report, paths=args.path, item_keys=args.item_key)
     if args.manage_cmd == "backfill":
-        return interoperability.backfill(args.scope, args.collection_key, args.from_report, args.dry_run, args.yes)
+        return interoperability.backfill(args.scope, args.collection_key, args.from_report, args.dry_run or not args.yes, args.yes)
     if args.manage_cmd == "publish":
-        return interoperability.publish(args.source_file, args.ris, args.bibtex, args.dry_run, args.yes)
+        return interoperability.publish(args.source_file, args.ris, args.bibtex, args.dry_run or not args.yes, args.yes)
     if args.manage_cmd == "bind":
-        return interoperability.bind(args.source_file, args.item_key, args.dry_run, args.yes)
+        return interoperability.bind(args.source_file, args.item_key, args.dry_run or not args.yes, args.yes)
     if args.manage_cmd == "refresh":
-        return interoperability.refresh(args.source_file, args.item_key, args.from_report, args.dry_run, args.yes)
+        return interoperability.refresh(args.source_file, args.item_key, args.from_report, args.dry_run or not args.yes, args.yes)
     if args.manage_cmd == "tag":
-        return interoperability.tag(args.from_report, args.dry_run, args.yes)
+        return interoperability.tag(args.from_report, args.dry_run or not args.yes, args.yes)
     return {"success": False, "error": f"unknown manage command: {args.manage_cmd}"}
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="researcher", description="researcher CLI")
-    sub = parser.add_subparsers(dest="module", required=True)
+    parser = JsonArgumentParser(prog="researcher", description="researcher CLI")
+    sub = parser.add_subparsers(dest="module", required=True, parser_class=JsonArgumentParser)
 
     p = sub.add_parser("search", help="文献检索")
     p.add_argument("--keyword", required=True)
@@ -135,20 +154,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true")
     p.set_defaults(handler=cmd_search)
 
-    p = sub.add_parser("summarize", help="将摘要和 PDF 提取内容整理到 source 页面")
-    p.add_argument("--source-id", required=True)
-    p.add_argument("--pdf-path")
-    p.add_argument("--abstract")
-    p.add_argument("--ocr", action="store_true")
-    p.add_argument("--overwrite", action="store_true")
-    p.add_argument("--dry-run", action="store_true")
-    p.set_defaults(handler=cmd_summarize)
-
     p = sub.add_parser("manage", help="wiki 工作台")
-    sp = p.add_subparsers(dest="manage_cmd", required=True)
+    sp = p.add_subparsers(dest="manage_cmd", required=True, parser_class=JsonArgumentParser)
     sp_validate = sp.add_parser("validate")
     sp_validate.add_argument("--source-wiki")
-    sp.add_parser("lint")
+    sp_lint = sp.add_parser("lint")
+    sp_lint.add_argument("--path", action="append", help="wiki 相对目录或 Markdown 文件；可重复，默认全量")
     sp.add_parser("list")
     sp_get = sp.add_parser("get")
     sp_get.add_argument("--source-id", required=True)
@@ -167,30 +178,36 @@ def build_parser() -> argparse.ArgumentParser:
     sp_add.add_argument("--no-fulltext", action="store_true")
     sp_add.add_argument("--overwrite", action="store_true")
     sp_add.add_argument("--dry-run", action="store_true")
-    sp_pull = sp.add_parser("pull")
-    sp_pull.add_argument("--note-key")
-    sp_pull.add_argument("--parent-key")
-    sp_pull.add_argument("--overwrite", action="store_true")
+    sp_pull = sp.add_parser("pull", help="从 Zotero 顶层 item 拉取属性到已绑定 source")
+    sp_pull.add_argument("--source-file", help="sources/ 中已有的页面")
+    sp_pull.add_argument("--item-key", help="已唯一绑定的 Zotero item key")
     sp_pull.add_argument("--dry-run", action="store_true")
-    sp_pull.add_argument("--as-synthesis", action="store_true", help="仅在确认是多来源综合笔记时使用")
-    sp_push = sp.add_parser("push")
-    sp_push.add_argument("--file", required=True)
-    sp_push.add_argument("--parent-key")
+    sp_pull.add_argument("--yes", action="store_true", help="确认将预览字段写入 source YAML")
+    sp_push = sp.add_parser("push", help="从已绑定 source 更新 Zotero 顶层 item 属性")
+    sp_push.add_argument("--source-file", help="sources/ 中已有的页面")
+    sp_push.add_argument("--item-key", help="已唯一绑定的 Zotero item key")
     sp_push.add_argument("--yes", action="store_true")
     sp_push.add_argument("--dry-run", action="store_true")
-    sp_push.add_argument("--allow-lossy", action="store_true", help="确认接受不支持 Markdown 的有损转换")
     sp_upload = sp.add_parser("upload", help="上传 PDF 等 WebDAV 附件")
     sp_upload.add_argument("--file-path", required=True)
     sp_upload.add_argument("--remote-path")
-    sp_upload.add_argument("--backend", choices=("https", "rclone"), help="覆盖配置的附件传输后端")
+    sp_upload.add_argument("--attachment-key", help="已有 Zotero 存储型附件 key")
+    sp_upload.add_argument("--yes", action="store_true", help="确认覆盖已有 Zotero WebDAV 附件")
+    sp_upload.add_argument("--dry-run", action="store_true")
     sp_download = sp.add_parser("download", help="下载 WebDAV 附件")
-    sp_download.add_argument("--remote-url", required=True)
+    download_source = sp_download.add_mutually_exclusive_group(required=True)
+    download_source.add_argument("--remote-url")
+    download_source.add_argument("--attachment-key", help="已有 Zotero 存储型附件 key")
     sp_download.add_argument("--target-path", required=True)
-    sp_download.add_argument("--backend", choices=("https", "rclone"), help="覆盖配置的附件传输后端")
-    sp_audit = sp.add_parser("audit", help="审计 Zotero、sources 与 syntheses 三方一致性")
+    sp_summarize = sp.add_parser("summarize", help="读取 Zotero 条目并返回 DeepSeek 结构化摘要 JSON")
+    sp_summarize.add_argument("--item-key", required=True, help="Zotero 顶层文献条目 key")
+    sp_summarize.add_argument("--abstract", help="可选；覆盖 Zotero 中的 abstractNote")
+    sp_audit = sp.add_parser("audit", help="审计 Zotero 条目与 source 页的双向绑定")
     sp_audit.add_argument("--scope", default="all")
     sp_audit.add_argument("--collection-key")
     sp_audit.add_argument("--report")
+    sp_audit.add_argument("--path", action="append", help="sources/ 相对目录或文件；可重复")
+    sp_audit.add_argument("--item-key", action="append", help="Zotero 顶层 item key；可重复")
     sp_audit.add_argument("--json", action="store_true", help="兼容选项；manage 默认输出 JSON")
     sp_backfill = sp.add_parser("backfill", help="从 Zotero 批量补建缺失 source")
     sp_backfill.add_argument("--scope", default="all")
@@ -226,23 +243,33 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def json_default(value: object) -> str:
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    cfg = config(str(Path(__file__).parent / "config.json"))
     try:
+        cfg = config(str(Path(__file__).parent / "config.json"))
         result = args.handler(args, cfg)
     except Exception as exc:
         result = {"success": False, "error": str(exc)}
     if args.module == "manage":
         result = standard_manage_result(result, args)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif args.module == "search":
+        result = standard_search_result(result, args)
+    print(json.dumps(result, ensure_ascii=False, indent=2, default=json_default))
     return 1 if not result.get("success", True) or (getattr(args, "strict", False) and result.get("consistent") is False) else 0
 
 
 def standard_manage_result(result: dict, args) -> dict:
     """为所有 manage 命令提供稳定 JSON 信封，同时保留旧字段。"""
     raw = result if isinstance(result, dict) else {"success": False, "error": "invalid manager result"}
+    if raw.get("action") and raw["action"] != args.manage_cmd:
+        raw = raw | {"operation": raw["action"]}
     operational_error = raw.get("error")
     consistency = raw.get("consistent")
     if consistency is None and args.manage_cmd in {"lint", "validate"} and not operational_error:
@@ -254,14 +281,41 @@ def standard_manage_result(result: dict, args) -> dict:
     envelope = {
         "schema_version": "1.0",
         "success": bool(raw.get("success", True)),
-        "action": raw.get("action", args.manage_cmd),
-        "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False))),
+        "action": args.manage_cmd,
+        "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False) or (args.manage_cmd in {"pull", "push", "backfill", "bind", "refresh", "publish", "tag"} and not getattr(args, "yes", False)))),
         "snapshot_at": raw.get("snapshot_at"),
         "scope": raw.get("scope", getattr(args, "scope", "wiki")),
         "consistent": consistency,
         "stats": raw.get("stats") or {},
         "items": items,
         "conflicts": raw.get("conflicts") or [],
+        "errors": errors,
+        "report_path": raw.get("report_path"),
+    }
+    return raw | envelope
+
+
+def standard_search_result(result: dict, args) -> dict:
+    """将文献检索结果装入与 manage 相同的 JSON 信封。"""
+    raw = result if isinstance(result, dict) else {"success": False, "error": "invalid search result"}
+    papers = raw.get("papers") or []
+    errors = list(raw.get("errors") or [])
+    if raw.get("error"):
+        errors.append({"code": "operation-failed", "message": raw["error"]})
+    envelope = {
+        "schema_version": "1.0",
+        "success": bool(raw.get("success", True)),
+        "action": "search",
+        "dry_run": bool(args.dry_run),
+        "snapshot_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "scope": "literature-search",
+        "consistent": None,
+        "stats": {
+            "papers_count": len(papers),
+            "deduplicated_count": raw.get("deduplicated_count", 0),
+        },
+        "items": papers,
+        "conflicts": [],
         "errors": errors,
         "report_path": raw.get("report_path"),
     }

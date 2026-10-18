@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 import urllib.parse
 from typing import List
 
@@ -41,8 +42,8 @@ class CnkiSearcher(BaseSearcher):
             return []
         # 返回空，提示 agent 注入 snapshot
         url = self._build_url(keyword, **kwargs)
-        print(f"[cnki] 请在浏览器中打开: {url}")
-        print(f"[cnki] 打开后调 parse_snapshot(keyword, html_text) 解析")
+        print(f"[cnki] 请在浏览器中打开: {url}", file=sys.stderr)
+        print("[cnki] 打开后调 parse_snapshot(keyword, html_text) 解析", file=sys.stderr)
         return []
 
     def _build_url(self, keyword: str, **kwargs) -> str:

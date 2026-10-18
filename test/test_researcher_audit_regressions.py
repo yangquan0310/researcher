@@ -4,12 +4,14 @@ import sys
 import os
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(ROOT / "src")))
 
 from scripts.manage.manager import WikiSourceManager
 from scripts.manage.interoperability import InteroperabilityManager, normalize_doi, normalize_isbn
@@ -35,7 +37,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             (root / name).mkdir(exist_ok=True)
         return WikiSourceManager({"wiki_root": str(root)})
 
-    def test_lint_reports_duplicate_id_and_broken_link(self):
+    def test_lint_reports_broken_link_without_content_audit(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             manager = self.manager(root)
@@ -45,7 +47,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             result = manager.lint()
 
             issues = {issue["issue"] for issue in result["issues"]}
-            self.assertIn("duplicate-id", issues)
+            self.assertNotIn("duplicate-id", issues)
             self.assertIn("broken-wikilink", issues)
 
     def test_lint_accepts_existing_raw_attachment(self):
@@ -60,7 +62,17 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
             self.assertFalse(any(issue["issue"] == "broken-wikilink" for issue in issues))
 
-    def test_lint_reports_source_schema_and_legacy_related_heading(self):
+    def test_lint_ignores_wikilinks_in_code_blocks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            write_page(root / "sources" / "one.md", "source.one", "```markdown\n[[sources/example]]\n```\n`[[sources/inline]]`\n")
+
+            issues = manager.lint()["issues"]
+
+            self.assertFalse(any(issue["issue"] == "broken-wikilink" for issue in issues))
+
+    def test_lint_checks_required_fields_not_source_content(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             manager = self.manager(root)
@@ -68,8 +80,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
             issues = {issue["issue"] for issue in manager.lint()["issues"]}
 
-            self.assertIn("source-missing-zotero-binding", issues)
-            self.assertIn("legacy-related-heading", issues)
+            self.assertIn("missing-required-field", issues)
+            self.assertNotIn("source-missing-zotero-binding", issues)
+            self.assertNotIn("legacy-related-heading", issues)
 
     def test_validate_allows_preserved_root_items(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -89,7 +102,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             root = Path(temp)
 
             class PullManager(WikiSourceManager):
-                def zotero(self, endpoint):
+                def zotero_web_get(self, endpoint):
                     if endpoint == "/items/note1":
                         return {"key": "note1", "data": {"itemType": "note", "parentItem": "parent1", "note": "<p>笔记</p>"}}
                     if endpoint == "/items/parent1":
@@ -104,7 +117,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             for name in ("sources", "syntheses", "concepts", "entities", "reports", "raw"):
                 (root / name).mkdir(exist_ok=True)
 
-            result = manager.pull(note_key="note1")
+            result = manager.pull_note(note_key="note1")
 
             self.assertTrue(result["success"])
             self.assertFalse(any(root.rglob("index.md")))
@@ -124,7 +137,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             root = Path(temp)
 
             class PullManager(WikiSourceManager):
-                def zotero(self, endpoint):
+                def zotero_web_get(self, endpoint):
                     if endpoint == "/items/note1":
                         return {"key": "note1", "data": {"itemType": "note", "parentItem": "parent1", "note": "<h1>阅读笔记</h1><p>证据内容</p>"}}
                     if endpoint == "/items/parent1":
@@ -137,7 +150,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             source_path = root / "sources" / "parent.md"
             source_path.write_text(source_path.read_text(encoding="utf-8").replace("title: 测试页面", "title: 测试页面\nzotero_item_key: parent1"), encoding="utf-8")
 
-            result = manager.pull(note_key="note1")
+            result = manager.pull_note(note_key="note1")
 
             self.assertTrue(result["success"])
             self.assertIn("证据内容", source_path.read_text(encoding="utf-8"))
@@ -226,7 +239,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            result = manager.push("syntheses/table.md", yes=True)
+            result = manager.push_note("syntheses/table.md", yes=True)
 
             self.assertFalse(result["success"])
             self.assertIn("unsupported_markdown", result)
@@ -252,7 +265,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertEqual(calls["item_key"], "ITEM1")
 
-    def test_manage_pull_passes_as_synthesis(self):
+    def test_manage_pull_defaults_to_item_property_preview(self):
         calls = {}
 
         class FakeManager:
@@ -264,14 +277,15 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 return {"success": True}
 
         args = SimpleNamespace(
-            manage_cmd="pull", note_key="NOTE1", parent_key=None, overwrite=False,
-            dry_run=True, as_synthesis=True,
+            manage_cmd="pull", source_file="sources/example.md", item_key=None,
+            dry_run=False, yes=False,
         )
         with patch("scripts.manage.WikiSourceManager", FakeManager):
             result = cli.cmd_manage(args, {})
 
         self.assertTrue(result["success"])
-        self.assertTrue(calls["as_synthesis"])
+        self.assertEqual(calls["source_file"], "sources/example.md")
+        self.assertTrue(calls["dry_run"])
 
     def test_interoperability_normalizes_strong_identifiers(self):
         self.assertEqual(normalize_doi("https://doi.org/10.1000/ABC)."), "10.1000/abc")
@@ -308,12 +322,54 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
     def test_standard_manage_result_keeps_legacy_fields_and_uses_strict_consistency(self):
         args = SimpleNamespace(manage_cmd="lint", dry_run=False, scope="wiki")
-        result = cli.standard_manage_result({"success": False, "issues": [{"issue": "broken"}]}, args)
+        result = cli.standard_manage_result({"success": True, "consistent": False, "issues": [{"issue": "broken"}]}, args)
 
-        self.assertFalse(result["success"])
+        self.assertTrue(result["success"])
         self.assertFalse(result["consistent"])
         self.assertEqual(result["items"], result["issues"])
         self.assertEqual(result["schema_version"], "1.0")
+
+    def test_publish_exchange_preserves_full_bibliographic_metadata(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            exchange = root / "metadata.ris"
+            exchange.write_text(
+                "TY  - JOUR\nTI  - Example Study\nAU  - Smith, Jane\nAU  - 王, 小明\nPY  - 2026\n"
+                "T2  - Journal of Examples\nVL  - 12\nIS  - 3\nSP  - 10-22\nDO  - 10.1000/example\n"
+                "AB  - Verified abstract.\nUR  - https://example.org/paper\nER  - \n",
+                encoding="utf-8",
+            )
+            tool = InteroperabilityManager(self.manager(root))
+            external = tool._parse_exchange(str(exchange), None)
+            source = {"title": "Example Study", "year": "2026", "identifiers": {"doi": "10.1000/example"}}
+            payload = tool._zotero_payload(source, external)
+
+            self.assertEqual(payload["publicationTitle"], "Journal of Examples")
+            self.assertEqual(payload["volume"], "12")
+            self.assertEqual(payload["issue"], "3")
+            self.assertEqual(payload["pages"], "10-22")
+            self.assertEqual(payload["creators"][0]["lastName"], "Smith")
+            self.assertEqual(payload["creators"][1]["lastName"], "王")
+            self.assertEqual(payload["creators"][1]["firstName"], "小明")
+
+    def test_audit_resolves_zotero_refs_to_bound_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            (root / "sources" / "one.md").write_text(
+                "---\npageType: source\nid: source.one\ntitle: Example Study\nzotero_item_key: ABCD1234\n---\n",
+                encoding="utf-8",
+            )
+            (root / "syntheses" / "review.md").write_text(
+                "---\npageType: synthesis\nid: synthesis.review\ntitle: Review\nzotero_refs:\n  - key: ABCD1234\n---\n",
+                encoding="utf-8",
+            )
+            item = {"key": "ABCD1234", "title": "Example Study", "citekey": "example2026", "tags": [{"tag": "wiki:source.one"}], "data": {"itemType": "journalArticle", "title": "Example Study"}, "identifiers": {"doi": "", "arxiv": "", "pmid": "", "isbn": "", "citekey": "example2026"}}
+            manager.zotero_inventory = lambda collection_key=None: ([item], {"zotero_access": "mock", "zotero_total": 1})
+
+            result = InteroperabilityManager(manager).audit()
+
+            self.assertFalse(any(row["issue"] == "synthesis-citation-without-source" for row in result["items"]))
 
     def test_report_key_extraction_and_yaml_safe_update(self):
         from scripts.utils import frontmatter
@@ -364,9 +420,6 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             root = Path(temp)
 
             class FallbackManager(WikiSourceManager):
-                def zotero(self, endpoint):
-                    raise AssertionError("add 不应绕过统一 Zotero 读取器")
-
                 def zotero_item(self, key):
                     return {"key": key, "data": {"itemType": "journalArticle", "title": "测试文献", "date": "2026"}}
 
@@ -385,19 +438,38 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
             self.assertTrue(result["success"])
 
-    @patch("scripts.manage.attachments.subprocess.run")
-    def test_attachment_rclone_uses_private_remote_without_credentials(self, run):
-        run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
+    def test_add_returns_structured_error_when_zotero_web_item_is_unavailable(self):
+        class UnavailableManager(WikiSourceManager):
+            def zotero_item(self, key):
+                return None
+
         with tempfile.TemporaryDirectory() as temp:
-            file = Path(temp) / "paper.pdf"
-            file.write_bytes(b"pdf")
+            result = UnavailableManager({"wiki_root": temp}).add("ABCD1234", dry_run=True)
 
-            result = AttachmentManager({"webdav": {"backend": "rclone", "rclone_remote": "jianguoyun:researcher/raw"}}).upload(str(file))
+            self.assertFalse(result["success"])
+            self.assertEqual(result["error"], "Zotero Web API item unavailable: ABCD1234")
 
-            self.assertTrue(result["success"])
-            command = run.call_args.args[0]
-            self.assertEqual(command[:2], ["rclone", "copyto"])
-            self.assertEqual(command[-1], "jianguoyun:researcher/raw/paper.pdf")
+    def test_manager_has_no_zotero_local_api(self):
+        self.assertFalse(hasattr(WikiSourceManager, "zotero"))
+
+    def test_pdf_and_fulltext_use_zotero_web_api(self):
+        class RemoteManager(WikiSourceManager):
+            def zotero_web_get(self, endpoint):
+                if endpoint == "/items/PARENT01/children":
+                    return [{"key": "ATTACH01", "data": {"itemType": "attachment", "contentType": "application/pdf", "title": "PDF"}}]
+                if endpoint == "/items/ATTACH01/fulltext":
+                    return {"content": "远程全文"}
+                raise AssertionError(endpoint)
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = RemoteManager({"wiki_root": str(root)})
+            attachment = manager.pdf("PARENT01")
+            path, count = manager.text("ATTACH01", "remote", dry_run=True)
+
+            self.assertEqual(attachment["key"], "ATTACH01")
+            self.assertEqual(path, "raw/remote-zotero-fulltext.txt")
+            self.assertEqual(count, 4)
 
     def test_config_loads_private_codex_env_before_openclaw_env(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {}, clear=True):
@@ -412,27 +484,92 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
             self.assertEqual(loaded["webdav"]["username"], "private-user")
 
-    def test_attachment_uses_jianguoyun_remote_when_local_config_is_placeholder(self):
-        manager = AttachmentManager({"webdav": {"provider": "jianguoyun", "rclone_remote": "${JIANGUOYUN_RCLONE_REMOTE}"}})
+    def test_attachment_upload_for_existing_zotero_attachment_requires_yes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "paper.pdf"
+            file.write_bytes(b"pdf")
+            result = AttachmentManager({"webdav": {"url": "https://dav.example/"}}).upload(
+                str(file), attachment_key="ATTACH01"
+            )
 
-        target = manager._rclone_target("raw/paper.pdf")
-
-        self.assertEqual(target, "jianguoyun:raw/paper.pdf")
-
-    @patch("scripts.manage.attachments.subprocess.run")
-    def test_attachment_download_relative_raw_path_stays_in_wiki_raw(self, run):
-        run.return_value = SimpleNamespace(returncode=0, stdout="", stderr="")
-        with tempfile.TemporaryDirectory() as temp, patch("scripts.manage.attachments.WIKI_ROOT", Path(temp)):
-            result = AttachmentManager({"webdav": {"backend": "rclone", "rclone_remote": "jianguoyun:"}}).download("raw/paper.pdf", "raw/paper.pdf")
-
-            self.assertTrue(result["success"])
-            self.assertEqual(Path(result["downloaded_path"]), Path(temp) / "raw" / "paper.pdf")
+            self.assertFalse(result["success"])
+            self.assertEqual(result["error"], "attachment upload requires --yes")
 
     def test_attachment_download_rejects_relative_path_outside_raw(self):
-        result = AttachmentManager({"webdav": {"backend": "rclone", "rclone_remote": "jianguoyun:"}}).download("raw/paper.pdf", "paper.pdf")
+        result = AttachmentManager({"webdav": {"url": "https://dav.example/"}}).download("https://dav.example/paper.pdf", "paper.pdf")
 
         self.assertFalse(result["success"])
         self.assertEqual(result["error"], "target_path must be under wiki/raw")
+
+    def test_attachment_download_rejects_absolute_path_outside_wiki_raw(self):
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp) / "paper.pdf"
+            result = AttachmentManager({"webdav": {"url": "https://dav.example/"}}).download(
+                "https://dav.example/paper.pdf", str(target)
+            )
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["error"], "target_path must be under wiki/raw")
+
+    def test_plain_attachment_transfer_rejects_zotero_webdav_package_path(self):
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "paper.pdf"
+            file.write_bytes(b"pdf")
+            result = AttachmentManager({"webdav": {"url": "https://dav.example/"}}).upload(
+                str(file), remote_path="zotero/ATTACH01.zip"
+            )
+
+            self.assertFalse(result["success"])
+            self.assertEqual(result["error"], "reserved Zotero WebDAV attachment path")
+
+    def test_jianguoyun_missing_attachment_parent_is_treated_as_missing_package(self):
+        missing_parent = HTTPError(
+            "https://dav.example/zotero/ATTACH01.prop",
+            409,
+            "Conflict",
+            None,
+            BytesIO(b"<s:exception>AncestorsNotFound</s:exception>"),
+        )
+        manager = AttachmentManager({"webdav": {"url": "https://dav.example/"}})
+
+        with patch("scripts.manage.attachments.urllib.request.urlopen", side_effect=missing_parent):
+            self.assertIsNone(manager._webdav_get("zotero/ATTACH01.prop"))
+
+    def test_attachment_upload_restores_original_package_after_partial_failure(self):
+        class PartialFailureAttachmentManager(AttachmentManager):
+            def __init__(self):
+                super().__init__({"webdav": {"url": "https://dav.example/"}})
+                self.remote = {
+                    "zotero/ATTACH01.zip": b"old-archive",
+                    "zotero/ATTACH01.prop": b"old-prop",
+                }
+                self.put_count = 0
+
+            def _zotero_attachment(self, attachment_key):
+                return {"key": attachment_key, "version": 4, "data": {"filename": "paper.pdf"}}
+
+            def _webdav_get(self, remote_path):
+                return self.remote.get(remote_path)
+
+            def _webdav_put(self, remote_path, content):
+                self.put_count += 1
+                if self.put_count == 2:
+                    raise RuntimeError("模拟 PROP 写入失败")
+                self.remote[remote_path] = content
+
+            def _webdav_delete(self, remote_path):
+                self.remote.pop(remote_path, None)
+
+        with tempfile.TemporaryDirectory() as temp:
+            file = Path(temp) / "paper.pdf"
+            file.write_bytes(b"new-pdf")
+            manager = PartialFailureAttachmentManager()
+            result = manager.upload(str(file), attachment_key="ATTACH01", yes=True)
+
+        self.assertFalse(result["success"])
+        self.assertTrue(result["recovered"])
+        self.assertEqual(manager.remote["zotero/ATTACH01.zip"], b"old-archive")
+        self.assertEqual(manager.remote["zotero/ATTACH01.prop"], b"old-prop")
 
     def test_source_ids_extract_all_strong_identifier_kinds(self):
         tool = InteroperabilityManager(self.manager(Path(tempfile.mkdtemp())))
@@ -445,7 +582,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertEqual(pmid["pmid"], "12345678")
         self.assertEqual(isbn["isbn"], "0306406152")
 
-    def test_source_update_preserves_existing_source_ids(self):
+    def test_source_update_replaces_supplied_source_ids(self):
         from scripts.utils import frontmatter
 
         with tempfile.TemporaryDirectory() as temp:
@@ -461,45 +598,59 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             InteroperabilityManager(manager)._update_source(page, {"zotero_item_key": "NEW00001", "sourceIds": ["doi/10.1000/test", "pmid/12345678"]})
             metadata, _ = frontmatter(page.read_text(encoding="utf-8"))
 
-            self.assertEqual(metadata["sourceIds"], ["arxiv/2401.12345", "pmid/12345678", "doi/10.1000/test"])
+            self.assertEqual(metadata["sourceIds"], ["doi/10.1000/test", "pmid/12345678"])
 
-    def test_public_cli_excludes_retired_commands(self):
+    def test_public_cli_places_summarize_under_manage(self):
         parser = cli.build_parser()
         top_level = next(action for action in parser._actions if action.dest == "module")
         manage_parser = top_level.choices["manage"]
         manage_action = next(action for action in manage_parser._actions if action.dest == "manage_cmd")
 
-        self.assertEqual(set(top_level.choices), {"search", "summarize", "manage"})
+        self.assertEqual(set(top_level.choices), {"search", "manage"})
+        self.assertIn("summarize", manage_action.choices)
         self.assertNotIn("query", manage_action.choices)
         self.assertNotIn("index", manage_action.choices)
 
-    def test_summarize_updates_source_with_standard_sections(self):
+    @patch("scripts.summarize.summarizer.WikiSourceManager")
+    @patch("scripts.summarize.summarizer.Summarizer._call_deepseek")
+    def test_summarize_returns_zotero_bibliography_and_deepseek_json(self, call_deepseek, manager_class):
         from scripts.summarize import Summarizer
 
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            source = root / "sources" / "demo.md"
-            source.parent.mkdir()
-            source.write_text(
-                "---\npageType: source\nid: source.demo\ntitle: Demo 2026 - Paper\nzotero_item_key: ABCD1234\n"
-                "zotero_doi: 10.1000/demo\n---\n# Demo 2026 - Paper\n",
-                encoding="utf-8",
-            )
+        manager = manager_class.return_value
+        manager.zotero_item.return_value = {
+            "key": "ABCD1234",
+            "citekey": "zhang2026memory",
+            "identifiers": {"doi": "10.1000/demo", "isbn": "9787300000000"},
+            "data": {
+                "title": "记忆研究示例",
+                "abstractNote": "该研究检验网络使用与自传体记忆之间的关系。",
+                "date": "2026-09-20",
+                "publicationTitle": "心理学报",
+                "itemType": "journalArticle",
+                "url": "https://example.org/article",
+                "creators": [{"creatorType": "author", "firstName": "小明", "lastName": "张"}],
+            },
+        }
+        manager.pdf.return_value = {"key": "PDF12345", "title": "全文 PDF"}
+        call_deepseek.return_value = {
+            "one_sentence_summary": "网络使用与自传体记忆存在可检验的关联。",
+            "key_points": ["研究聚焦网络使用。", "研究检验自传体记忆。"],
+        }
 
-            result = Summarizer({"wiki_root": str(root)}).summarize("source.demo", abstract="这是可核验的摘要内容。")
+        result = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-chat"}}).summarize("abcd1234")
 
-            content = source.read_text(encoding="utf-8")
-            self.assertTrue(result["success"])
-            self.assertEqual(result["output_path"], str(source))
-            self.assertEqual(result["summary_source"], "abstract")
-            self.assertEqual(result["input_priority"], ["abstract", "source_frontmatter", "pdf"])
-            self.assertEqual(result["source"]["zotero_item_key"], "ABCD1234")
-            self.assertEqual(result["bibliography"]["title"], "Demo 2026 - Paper")
-            self.assertEqual(result["bibliography"]["doi"], "10.1000/demo")
-            for heading in ("## 一句话总结", "## 题录", "## 关键内容", "## 待确认", "## 相关链接"):
-                self.assertIn(heading, content)
-            self.assertIn("这是可核验的摘要内容。", content)
-            self.assertLess(content.index("## 题录"), content.index("## 一句话总结"))
-            self.assertLess(content.index("## 一句话总结"), content.index("## 关键内容"))
-            self.assertLess(content.index("## 关键内容"), content.index("## 相关链接"))
-            self.assertLess(content.index("## 相关链接"), content.index("## 待确认"))
+        self.assertTrue(result["success"])
+        self.assertEqual(result["item_key"], "ABCD1234")
+        self.assertEqual(result["abstract_source"], "zotero_abstract")
+        self.assertEqual(result["abstract"], "该研究检验网络使用与自传体记忆之间的关系。")
+        self.assertEqual(result["input_priority"], ["argument_abstract", "zotero_abstract", "bound_source_pdf_abstract"])
+        self.assertEqual(result["yaml"]["pageType"], "source")
+        self.assertEqual(result["yaml"]["zotero_item_key"], "ABCD1234")
+        self.assertNotIn("sourceIds", result["yaml"])
+        self.assertEqual(result["bibliography"]["title"], "记忆研究示例")
+        self.assertEqual(result["bibliography"]["authors"], ["张, 小明"])
+        self.assertEqual(result["bibliography"]["doi"], "10.1000/demo")
+        self.assertEqual(result["zotero_attachment"]["key"], "PDF12345")
+        self.assertEqual(result["one_sentence_summary"], "网络使用与自传体记忆存在可检验的关联。")
+        self.assertEqual(len(result["key_points"]), 2)
+        call_deepseek.assert_called_once()

@@ -5,39 +5,40 @@
 ## 能力边界
 
 - 外部检索：通过 Jina、Exa、Tavily MCP 发现网页与研究线索，并用 Semantic Scholar 检索和核验论文与引用元数据。
-- 本地知识库管理：本地 Zotero 服务读取条目与全文，Zotero Web API 同步确认后的条目和笔记；维护 `wiki/` 下的来源、综合笔记、概念、实体、报告和原始附件。
-- 附件传递：坚果云通过 HTTPS 直连 WebDAV，或通过 rclone 私有远端同步 PDF、补充材料等附件；下载统一保存至 `wiki/raw/`。
+- 本地知识库管理：通过 Zotero Web API 读取条目、笔记与全文索引，并对齐已绑定 source 的条目属性；维护 `wiki/` 下的来源、综合笔记、概念、实体、报告和原始附件。
+- 附件传递：坚果云通过 HTTPS WebDAV 传递普通文件，并保存 Zotero 存储型附件的 `.zip/.prop` 包；下载统一保存至 `wiki/raw/`。
 - 笔记内容操作：使用 Obsidian CLI 读取、创建、编辑 Markdown 笔记及其属性、标签、任务和链接。
-- RAG：使用 gbrain MCP 生成 embedding，执行关键词检索、混合 RAG 查询与结构信息提取。
-- 论文排版：使用 Quarto 进行文稿渲染、APA 7 排版与引用核验。
+- RAG：通过 gbrain 的 MCP 或 CLI 入口生成 embedding，执行关键词检索、混合 RAG 查询与结构信息提取。
+- Office 文档：通过 Office CLI 的 MCP 或 CLI 入口读取、检查和编辑 Word、Excel 与 PowerPoint 文件。
+- 论文排版：APA 7 手稿使用 Quarto 的 `apaquarto` 扩展进行渲染与引用核验；不维护自定义 CSL。
 
 外部检索、wiki 与 Zotero 同步、Obsidian 笔记编辑、gbrain RAG 分别由不同工具负责，不能互相替代。RAG 或检索结果只能作为线索；学术结论仍须回到原始文献、Zotero 条目和来源页面核验。
 
 ## 仓库结构
 
 - `src/`：基本功能的唯一事实源，开发与修改均从这里开始。
-- `dist/`：由基本功能生成的宿主平台适配版。
-- `dist/codex/skills/researcher/`：Codex 发布版。
+- `dist/`：由基本功能生成的通用安装包。
+- `dist/skills/researcher/`：唯一发布目录，包含可安装的技能内容。
 - `docs/`：命令手册、适配说明、开发与维护文档。
 
 ## 安装
 
-开发时直接使用 `src/`。安装 Codex 发布版时，将 `dist/codex/skills/researcher/` 整个目录复制到本地 `skills/researcher/`，保留本地已有的 `scripts/config.json`，不要用发布包覆盖它。
-
-其他宿主平台的适配包位于 `dist/<platform>/skills/researcher/`，应按各平台自己的技能目录约定安装。
+开发时直接使用 `src/`。建议将 `dist/skills/researcher/` 整个目录安装到用户根目录的 `~/.agents/skills/researcher/`。若目标目录已有本地 `scripts/config.json`，必须保留该文件，不要用发布包覆盖它。不同宿主可共享同一安装包，并按自己的技能发现机制加载该目录。
 
 ## 配置
 
-`scripts/config.json` 保存非敏感的服务地址、目录与运行参数；真实密钥只通过环境变量或 MCP 服务配置提供。公开仓库与提交记录中不得写入真实密钥、密码或个人绝对路径。
+`scripts/config.json` 保存非敏感的服务地址、目录与运行参数；真实密钥只通过环境变量或 MCP 服务配置提供。可用 `RESEARCHER_ENV` 指定本地凭据文件；未指定时按技能目录 `.env`、`~/.codex/.env` 的顺序读取。公开仓库与提交记录中不得写入真实密钥、密码或个人绝对路径。
 
 ### 环境变量
 
 | 变量 | 用途 | 配置位置 |
 |---|---|---|
 | `WIKI_ROOT` | wiki 根目录；未配置时默认 `~/.agents/wiki` | 环境变量或 `scripts/config.json` |
+| `RESEARCHER_ENV` | 可选的本地凭据文件路径，优先级最高 | 环境变量 |
 | `JINA_API_KEY` | Jina MCP 的网页阅读、搜索和内容提取 | 环境变量或 MCP 服务配置 |
 | `EXA_API_KEY` | Exa MCP 的语义检索与研究型发现 | 环境变量或 MCP 服务配置 |
 | `TAVILY_API_KEY` | Tavily MCP 的联网检索 | 环境变量或 MCP 服务配置 |
+| `DEEPSEEK_API_KEY` | `summarize` 的摘要结构化处理 | `~/.codex/.env` |
 | `SEMANTIC_SCHOLAR_API_KEY` | Semantic Scholar 学术元数据检索 | 环境变量 |
 | `ZOTERO_USER_ID` | Zotero Web API 的个人库 ID | 环境变量 |
 | `ZOTERO_API_KEY` | Zotero Web API 写入与同步 | 环境变量 |
@@ -49,13 +50,16 @@
 | 依赖 | 作用 |
 |---|---|
 | Obsidian 与 `obsidian-cli` | Markdown 笔记内容、属性、标签、任务和链接维护 |
-| Zotero Desktop | 本地条目、附件与全文读取；本地 API 默认地址为 `http://127.0.0.1:23119` |
-| Zotero Web API | 将确认后的 wiki 笔记写回 Zotero 子笔记 |
+| Zotero Web API | 条目、笔记、全文索引、标签与元数据同步 |
 | Quarto | 文稿渲染、APA 7 排版和引用核验 |
-| gbrain MCP | embedding、关键词检索、混合 RAG 查询与结构提取 |
+| gbrain（MCP 或 CLI） | embedding、关键词检索、混合 RAG 查询与结构提取 |
+| Office CLI（MCP 或 CLI） | Word、Excel、PowerPoint 文件的读取、检查和编辑 |
 | Jina、Exa、Tavily MCP | 外部网页与研究线索检索 |
+| DeepSeek API | 根据 Zotero 摘要生成单篇来源的结构化总结 |
 
-WebDAV 地址、服务商和路径规则由 `scripts/config.json` 的 `webdav` 区块管理。默认 `backend` 为 `https`；内置坚果云 WebDAV 地址和 `jianguoyun:` rclone 远端名称，可通过 `--backend rclone` 使用附件同步。Codex 技能只从 `~/.codex/.env` 与本机私有 rclone 配置读取账号、密码和配置路径，不能写入仓库。上传位置可通过 `manage upload --remote-path` 明确指定；下载文件应保存到 wiki 的 `raw/` 目录。
+使用前检查当前宿主提供的 gbrain 与 Office CLI 入口；可通过已配置的 MCP 服务或可执行 CLI 调用，命令和服务配置以所在环境为准。gbrain 的安装与使用方法详见 [gbrain 官方仓库](https://github.com/garrytan/gbrain)。
+
+WebDAV 地址、服务商和路径规则由 `scripts/config.json` 的 `webdav` 区块管理。普通文件通过 `manage upload --remote-path` 指定位置；已有 Zotero 存储型附件以 `--attachment-key` 访问对应的 `zotero/<key>.zip` 与 `zotero/<key>.prop`。附件下载文件应保存到 wiki 的 `raw/` 目录。
 
 ## 知识库操作
 
@@ -72,7 +76,7 @@ python src/scripts/main.py search --keyword "working memory" --source semantic_s
 
 ### manager 与 Zotero 同步
 
-`manage` 负责 wiki 结构检查、来源页管理、Zotero 笔记同步和 WebDAV 附件传递：
+`manage` 负责 wiki 结构检查、来源页管理、Zotero item 属性对齐和 WebDAV 附件传递：
 
 ```powershell
 python src/scripts/main.py manage stats
@@ -83,24 +87,29 @@ python src/scripts/main.py manage get --source-id source.example
 python src/scripts/main.py manage filter --has-zotero-key true
 python src/scripts/main.py manage search --keyword memory
 python src/scripts/main.py manage add --item-key TSGZHJMK --dry-run
-python src/scripts/main.py manage pull --note-key ERZMJJTP --dry-run
-python src/scripts/main.py manage pull --note-key ERZMJJTP --as-synthesis
-python src/scripts/main.py manage push --file syntheses/example.md --yes
+python src/scripts/main.py manage pull --source-file sources/example.md
+python src/scripts/main.py manage pull --source-file sources/example.md --yes
+python src/scripts/main.py manage push --item-key ABCD1234
+python src/scripts/main.py manage push --item-key ABCD1234 --yes
 python src/scripts/main.py manage upload --file-path <pdf-path> --remote-path <webdav-path>
-python src/scripts/main.py manage upload --backend rclone --file-path <pdf-path> --remote-path raw/<filename>.pdf
+python src/scripts/main.py manage upload --file-path <pdf-path> --remote-path raw/<filename>.pdf
+python src/scripts/main.py manage upload --file-path <pdf-path> --attachment-key ABCD1234 --yes
 python src/scripts/main.py manage download --remote-url <webdav-url> --target-path raw/<filename>.pdf
-python src/scripts/main.py summarize --source-id source.example --pdf-path raw/paper.pdf
+python src/scripts/main.py manage download --attachment-key ABCD1234 --target-path raw/<filename>.pdf
+python src/scripts/main.py manage summarize --item-key RM4V9XK8
 python src/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
 python src/scripts/main.py manage backfill --scope all --dry-run
 python src/scripts/main.py manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
 python src/scripts/main.py manage refresh --source-file sources/example.md --dry-run
-python src/scripts/main.py manage publish --source-file sources/example.md --dry-run
+python src/scripts/main.py manage publish --source-file sources/example.md --ris metadata.ris --dry-run
 python src/scripts/main.py manage tag --dry-run
 ```
 
-`manage push` 在 Markdown 内容可能发生有损转换时会停止。只有在确认风险后，才可同时使用 `--allow-lossy --yes` 写入 Zotero。
+`manage pull/push` 默认只预览已唯一绑定的 Zotero 顶层 item 与 source YAML 之间的属性差异；加 `--yes` 才写入。不再传输 Zotero 子笔记或 wiki 正文。
 
-`manage audit` 读取 Zotero、`sources/` 和 `syntheses/`，报告缺失绑定、重复绑定、强标识符冲突、元数据漂移与反向 tag 缺失；synthesis 会记录 DOI、arXiv、PMID、ISBN 与 source wikilink 的原文和行号。所有 `manage` 命令使用统一 JSON：`success` 表示命令是否成功执行，`consistent` 表示知识库是否一致；只有 `--strict` 会因一致性问题返回非零。`backfill`、`bind`、`refresh`、`publish` 与 `tag` 均需先预览，再以 `--yes` 明确确认写入；`bind`、`refresh`、`publish` 和 `backfill` 的实际 source 写入均先验证 wiki ZIP 备份。
+`manage summarize` 只读 Zotero 条目并返回 JSON，不会创建或改写 source 页面。JSON 的 `yaml`、`bibliography`、`one_sentence_summary`、`key_points` 分别对应 source 页面 YAML 头、题录、一句话总结与关键内容；`abstract` 保留为可核验原文。默认使用 Zotero 的 `abstractNote`，可用 `--abstract` 显式覆盖。
+
+`manage audit` 只读检查 Zotero item 与 `sources/` 的绑定，不审计综合页正文或题录事实；`manage lint` 检查必要 YAML 字段及链接格式与断链，可用 `--path` 检查子集。顶层 `search` 与所有 `manage` 命令返回统一 JSON：`success` 表示执行状态，`consistent` 表示一致性；只有 `--strict` 会因一致性问题返回非零。`backfill`、`bind`、`refresh`、`publish` 与 `tag` 均需先预览，再以 `--yes` 确认写入；相关 source 写入按命令要求先验证 wiki ZIP 备份。
 
 ### Obsidian 笔记操作
 
@@ -116,9 +125,9 @@ obsidian tasks daily todo
 obsidian tags sort=count counts
 ```
 
-### gbrain MCP 检索与 RAG
+### gbrain 检索与 RAG
 
-gbrain MCP 负责知识库向量化、精确或关键词检索、混合 RAG 查询及结构信息提取：
+gbrain 负责知识库向量化、精确或关键词检索、混合 RAG 查询及结构信息提取。以下为 CLI 示例；使用 MCP 时调用当前环境中对应的工具：
 
 ```text
 gbrain embed
@@ -127,9 +136,13 @@ gbrain query "工作记忆训练的长期迁移证据" --limit 10
 gbrain extract
 ```
 
+### Office 文档操作
+
+Office CLI 可通过 MCP 或 CLI 入口处理 Word、Excel 与 PowerPoint 文件。先查看当前入口提供的命令或工具说明，再按具体文档格式读取、编辑和验证；论文引用与排版仍以文稿所选的 Quarto 配置为准。
+
 ## 文档
 
 - [命令手册](docs/manule.md)
-- [Codex 适配说明](docs/researcher-codex-adaptation.md)
+- [通用发布说明](docs/researcher-distribution.md)
 - [审计整改说明](docs/researcher-audit-remediation-2026-09-17.md)
 - [开发规范](AGENTS.md)
