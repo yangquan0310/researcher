@@ -907,7 +907,7 @@ class WikiSourceManager:
             temporary = Path(handle.name)
         temporary.replace(path)
 
-    def zotero_item(self, item_key: str) -> dict | None:
+    def zotero_item(self, item_key: str, strict: bool = False) -> dict | None:
         """通过 Zotero Web API 读取单个顶层条目。"""
         path = f"/items/{urllib.parse.quote(item_key)}"
         try:
@@ -915,7 +915,9 @@ class WikiSourceManager:
             data = item.get("data", item) if isinstance(item, dict) else {}
             if data and data.get("itemType") not in {"attachment", "note", "annotation"}:
                 return self._zotero_record(item)
-        except RuntimeError:
+        except RuntimeError as exc:
+            if strict and not str(exc).startswith("Zotero Web API GET failed: HTTP 404:"):
+                raise
             return None
         return None
 

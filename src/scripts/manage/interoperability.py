@@ -169,16 +169,30 @@ class InteroperabilityManager:
         selected_keys = {normalize_key(key) for key in item_keys or []}
         if any(not KEY_RE.fullmatch(key) for key in selected_keys):
             return self._result("audit", "subset", False, errors=[{"code": "invalid-item-key", "message": "item key must contain 8 letters or digits"}])
-        try:
-            zotero, snapshot = self.m.zotero_inventory(collection_key=collection_key)
-        except RuntimeError as exc:
-            return self._result("audit", scope, False, errors=[{"code": "blocked", "message": str(exc)}], stats={"zotero_access": "blocked"})
         all_sources = self.binding_sources()
         if subset:
             sources = [source for source in all_sources if source["file"] in selected_files or source["zotero_item_key"] in selected_keys]
-            active_keys = selected_keys | {source["zotero_item_key"] for source in sources if source["zotero_item_key"]}
-            zotero = [item for item in zotero if item["key"] in active_keys]
+            active_keys = selected_keys | {source["zotero_item_key"] for source in sources if source["zotero_item_key"] and KEY_RE.fullmatch(source["zotero_item_key"])}
+            zotero = []
+            try:
+                for key in sorted(active_keys):
+                    item = self.m.zotero_item(key, strict=True)
+                    if item and (not collection_key or collection_key in (item.get("data") or {}).get("collections", [])):
+                        zotero.append(item)
+            except Exception as exc:
+                return self._result("audit", "subset", False, errors=[{"code": "blocked", "message": str(exc)}], stats={"zotero_access": "blocked", "coverage": "subset"})
+            snapshot = {
+                "zotero_access": "web" if active_keys else "not-requested",
+                "zotero_lookup": "item-key",
+                "zotero_requested": len(active_keys),
+                "zotero_resolved": len(zotero),
+                "collection_key": collection_key,
+            }
         else:
+            try:
+                zotero, snapshot = self.m.zotero_inventory(collection_key=collection_key)
+            except RuntimeError as exc:
+                return self._result("audit", scope, False, errors=[{"code": "blocked", "message": str(exc)}], stats={"zotero_access": "blocked"})
             by_key = {item["key"]: item for item in zotero}
             sources = [source for source in all_sources if source["zotero_item_key"] in by_key] if collection_key else all_sources
         zotero_by_key: dict[str, list[dict]] = {}

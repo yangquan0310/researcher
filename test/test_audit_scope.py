@@ -13,15 +13,18 @@ from scripts.manage.interoperability import InteroperabilityManager
 class AuditScopeTests(unittest.TestCase):
     def setUp(self):
         self.manager = Mock()
-        self.manager.zotero_inventory.return_value = (
-            [{
+        self.item = {
                 "key": "ABCDEFGH",
                 "title": "Example paper",
                 "identifiers": {"doi": "10.1234/example", "arxiv": "", "pmid": "", "isbn": ""},
                 "tags": [{"tag": "wiki:source.example"}],
-            }],
+                "data": {"collections": []},
+            }
+        self.manager.zotero_inventory.return_value = (
+            [self.item],
             {"zotero_access": "web", "zotero_total": 1},
         )
+        self.manager.zotero_item.return_value = self.item
         self.source = {
             "file": "sources/example.md",
             "id": "source.example",
@@ -73,22 +76,37 @@ class AuditScopeTests(unittest.TestCase):
         self.manager.zotero_inventory.assert_called_once_with(collection_key="COLLECT1")
 
     def test_item_key_subset_does_not_report_other_zotero_items(self):
-        extra = dict(self.manager.zotero_inventory.return_value[0][0], key="ZZZZZZZZ", tags=[])
-        self.manager.zotero_inventory.return_value = ([self.manager.zotero_inventory.return_value[0][0], extra], {})
+        self.manager.zotero_inventory.side_effect = AssertionError("subset audit must not enumerate Zotero")
         with patch.object(self.audit_manager, "binding_sources", return_value=[self.source]):
             result = self.audit_manager.audit(item_keys=["ABCDEFGH"])
         self.assertTrue(result["consistent"])
         self.assertEqual(result["scope"], "subset")
         self.assertEqual(result["stats"]["coverage"], "subset")
         self.assertEqual(result["stats"]["zotero_items"], 1)
+        self.assertEqual(result["stats"]["zotero_lookup"], "item-key")
+        self.manager.zotero_item.assert_called_once_with("ABCDEFGH", strict=True)
 
     def test_missing_requested_key_is_not_reported_as_consistent(self):
+        self.manager.zotero_inventory.side_effect = AssertionError("subset audit must not enumerate Zotero")
+        self.manager.zotero_item.return_value = None
         with patch.object(self.audit_manager, "binding_sources", return_value=[]):
             result = self.audit_manager.audit(item_keys=["ZZZZZZZZ"])
         self.assertFalse(result["consistent"])
         self.assertEqual(result["items"][0]["issue"], "requested-item-key-not-found")
 
+    def test_subset_zotero_failure_is_blocked_not_reported_as_missing(self):
+        self.manager.zotero_inventory.side_effect = AssertionError("subset audit must not enumerate Zotero")
+        self.manager.zotero_item.side_effect = RuntimeError("network unavailable")
+        self.manager.rel.side_effect = lambda path: str(path).replace("\\", "/")
+        self.manager.select_pages.return_value = ["sources/example.md"]
+        with patch.object(self.audit_manager, "binding_sources", return_value=[self.source]):
+            result = self.audit_manager.audit(paths=["sources/example.md"])
+        self.assertFalse(result["success"])
+        self.assertIsNone(result["consistent"])
+        self.assertEqual(result["errors"][0]["code"], "blocked")
+
     def test_source_subset_detects_duplicate_outside_selection(self):
+        self.manager.zotero_inventory.side_effect = AssertionError("subset audit must not enumerate Zotero")
         self.manager.rel.side_effect = lambda path: str(path).replace("\\", "/")
         self.manager.select_pages.return_value = ["sources/example.md"]
         duplicate = dict(self.source, file="sources/copy.md")
@@ -98,8 +116,11 @@ class AuditScopeTests(unittest.TestCase):
         self.assertEqual(result["conflicts"][0]["issue"], "duplicate-zotero-item-key")
         self.assertEqual(result["bindings"][0]["source_binding_count"], 2)
         self.assertEqual(result["bindings"][0]["status"], "duplicate-source-binding")
+        self.manager.zotero_item.assert_called_once_with("ABCDEFGH", strict=True)
 
     def test_missing_zotero_key_has_explicit_binding_result(self):
+        self.manager.zotero_item.return_value = None
+        self.manager.zotero_inventory.side_effect = AssertionError("subset audit must not enumerate Zotero")
         missing = dict(self.source, zotero_item_key="ZZZZZZZZ")
         with patch.object(self.audit_manager, "binding_sources", return_value=[missing]):
             result = self.audit_manager.audit(item_keys=["ZZZZZZZZ"])

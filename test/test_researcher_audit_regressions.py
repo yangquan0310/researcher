@@ -473,6 +473,21 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertFalse(result["success"])
             self.assertEqual(result["error"], "Zotero Web API item unavailable: ABCD1234")
 
+    def test_strict_zotero_item_lookup_distinguishes_not_found_from_api_failure(self):
+        class LookupManager(WikiSourceManager):
+            def __init__(self, error):
+                super().__init__({"wiki_root": tempfile.gettempdir()})
+                self.error = error
+
+            def zotero_web_get(self, endpoint):
+                raise RuntimeError(self.error)
+
+        self.assertIsNone(LookupManager("Zotero Web API GET failed: HTTP 404: Not Found").zotero_item("ABCD1234", strict=True))
+        with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
+            LookupManager("Zotero Web API GET failed: HTTP 503: unavailable").zotero_item("ABCD1234", strict=True)
+        with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
+            LookupManager("Zotero Web API GET failed: HTTP 503: body mentions HTTP 404: elsewhere").zotero_item("ABCD1234", strict=True)
+
     def test_manager_has_no_zotero_local_api(self):
         self.assertFalse(hasattr(WikiSourceManager, "zotero"))
 

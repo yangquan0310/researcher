@@ -347,7 +347,7 @@ python src/scripts/main.py manage download --attachment-key ABCD1234 --target-pa
 
 ## `manage audit`
 
-只读审计 Zotero 顶层书目与 `sources/` 的唯一绑定、失效 key、重复绑定及现有反向 tag 冲突；不核查题录内容或 `syntheses/`。默认通过 Zotero Web API 分页遍历顶层条目，排除附件、笔记、批注和删除项；API 不可用时返回阻塞错误，绝不据此给出一致结论。
+只读审计 Zotero 顶层书目与 `sources/` 的唯一绑定、失效 key、重复绑定及现有反向 tag 冲突；不核查题录内容或 `syntheses/`。全库审计通过 Zotero Web API 分页遍历顶层条目，排除附件、笔记、批注和删除项；带 `--path` 或 `--item-key` 的子集审计只按目标 item key 请求 Zotero 条目，同时扫描本地 source 以确认绑定唯一。Zotero API 不可用时返回阻塞错误，绝不据此给出一致结论。
 
 ```powershell
 python src/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
