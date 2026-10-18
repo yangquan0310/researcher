@@ -1063,6 +1063,25 @@ class WikiSourceManager:
             body = exc.read().decode("utf-8", errors="replace")
             raise RuntimeError(f"Zotero Web API PUT failed: HTTP {exc.code}: {body}") from exc
 
+    def zotero_web_patch(self, path: str, payload: object, version: object | None = None) -> dict:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        extra = {}
+        if version:
+            extra["If-Unmodified-Since-Version"] = str(version)
+        req = urllib.request.Request(
+            self.zotero_web_base() + path,
+            data=data,
+            method="PATCH",
+            headers=self.zotero_web_headers(extra),
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as response:
+                raw = response.read().decode("utf-8", errors="replace")
+                return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Zotero Web API PATCH failed: HTTP {exc.code}: {body}") from exc
+
     def zotero_web_raw(self, path: str) -> str:
         req = urllib.request.Request(self.zotero_web_base() + path, headers=self.zotero_web_headers())
         try:
