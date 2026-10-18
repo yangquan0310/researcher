@@ -14,6 +14,7 @@ from scripts.utils import frontmatter
 
 SOURCE_TO_ITEM = {
     "title": "title",
+    "zotero_publication_title": "publicationTitle",
     "zotero_doi": "DOI",
     "zotero_issn": "ISSN",
     "zotero_isbn": "ISBN",
