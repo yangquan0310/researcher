@@ -18,7 +18,7 @@
 
 `scripts/config.json` 默认从技能脚本目录加载，与当前工作目录无关。真实凭据不写入配置文件：可用 `RESEARCHER_ENV` 指向本地 `.env`，未设置时依次尝试技能目录 `.env` 与 `~/.codex/.env`。环境变量已经存在时不会被本地文件覆盖。
 
-写入 source 前的 ZIP 备份由 `backup.path` 配置，路径相对时以 wiki 根目录为基准；`backup.exclude` 可排除大型目录，默认排除 `raw/assets`。备份文件必须通过压缩包内容校验后才会用于后续写入。
+写入前的 ZIP 备份由 `backup.enabled` 控制，默认为 `true`；设为 `false` 时，`bind`、`refresh`、`backfill`、`publish` 等互通写入不创建 ZIP 备份，返回结果中的 `backup_path` 为 `null`。启用备份时，`backup.path` 指定路径（相对路径以 wiki 根目录为基准），`backup.exclude` 可排除大型目录，默认排除 `raw/assets`。备份文件必须通过压缩包内容校验后才会用于后续写入。
 
 ## `search`
 
@@ -368,7 +368,7 @@ python src/scripts/main.py manage publish --source-file sources/example.md --ris
 python src/scripts/main.py manage tag --from-report reports/researcher-zotero-audit.md --dry-run
 ```
 
-`publish` 必须提供正式 RIS 或 BibTeX，并且 source 或交换文件需具备 DOI、ISBN、arXiv、PMID 等强标识符；创建时会保留交换文件中的作者、期刊、卷期页、摘要与 URL。source 与交换文件的强标识符、标题或年份冲突时会拒绝创建。标题或作者年份近似匹配不会触发创建。`refresh` 只更新允许的 Zotero 元数据字段，保留 source 的人工正文。`backfill`、`bind`、`refresh` 与 `publish` 在实际写入 source 前均创建并验证 wiki ZIP 备份。
+`publish` 必须提供正式 RIS 或 BibTeX，并且 source 或交换文件需具备 DOI、ISBN、arXiv、PMID 等强标识符；创建时会保留交换文件中的作者、期刊、卷期页、摘要与 URL。source 与交换文件的强标识符、标题或年份冲突时会拒绝创建。标题或作者年份近似匹配不会触发创建。`refresh` 只更新允许的 Zotero 元数据字段，保留 source 的人工正文。`backfill`、`bind`、`refresh` 与 `publish` 在实际写入 source 前按 `backup.enabled` 配置创建并验证 wiki ZIP 备份；设为 `false` 时跳过备份。
 
 ## 返回格式
 
