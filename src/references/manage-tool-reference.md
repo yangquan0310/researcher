@@ -51,7 +51,7 @@
 
 | 命令 | 输入 | 主要输出和写入边界 |
 |---|---|---|
-| `manage summarize` | `--item-key <key>`，可选 `--abstract <已核验摘要>` | 优先使用显式摘要或 Zotero 摘要；两者缺失时尝试从唯一绑定 source 的 `raw_path` PDF 首页提取英文或中文摘要，返回元数据、摘要、候选 YAML、题录、一句话总结与关键内容 JSON；只读，不直接改 source |
+| `manage summarize` | `--item-key <key>`，可选 `--abstract <已核验摘要>` | 优先使用显式摘要或 Zotero 摘要；两者缺失时先从唯一绑定 source 的 `raw_path` PDF 提取文本，未找到摘要再尝试 OCR 前三页；返回元数据、摘要、候选 YAML、题录、一句话总结与关键内容 JSON；只读，不直接改 source |
 | `manage add` | `--item-key <key>`，可选 `--slug`、`--title`、`--note-title`、`--no-fulltext`、`--overwrite`、`--dry-run` | 返回拟创建或已创建 source 的路径/状态；不带 `--dry-run` 可写入 source |
 | `manage pull` | `--source-file sources/<文件>.md` 或 `--item-key <key>`，可选 `--dry-run`、`--yes` | 从唯一绑定的 Zotero 顶层 item 拉取属性到 source YAML；默认预览，`--yes` 才写入；不修改正文、子笔记或附件 |
 | `manage push` | `--source-file sources/<文件>.md` 或 `--item-key <key>`，可选重复 `--clear-field <source YAML 字段>`、`--dry-run`、`--yes` | 将 source YAML 中明确映射的非空属性更新到对应 Zotero item；指定 `--clear-field` 可请求清除映射属性，但 source 对应字段必须为空；默认预览，`--yes` 才以带版本条件的局部更新写入并回读；不推送正文、子笔记或附件 |
@@ -60,6 +60,8 @@
 | `manage refresh` | 可选 `--source-file`、`--item-key` 或 `--from-report`、`--dry-run`、`--yes`；三种目标都不指定时处理全部 source | 从 Zotero 刷新 source 的允许字段；返回逐页 `items[].changes` 与失败信息 |
 | `manage publish` | `--source-file <路径>`，`--ris <文件>` 或 `--bibtex <文件>`，可选 `--dry-run`、`--yes` | 核验强标识符和重复条目后预览或新建 Zotero item；返回候选 payload、冲突或新 item key |
 | `manage tag` | 可选 `--from-report`、`--dry-run`、`--yes` | 对 audit 发现的缺失反向 tag 预览或补写；返回 item key 与 tag |
+
+`manage summarize` 对扫描版 PDF 的 OCR 是尽力尝试：需要 `pypdfium2`、Tesseract 可执行文件及匹配文献语言的训练数据；可用 `chi_sim` 和/或 `eng`。无法 OCR 或无法从前几页识别摘要时，返回结构化失败，不会根据题录猜写摘要。
 
 `pull/push` 的属性映射为：`title` ↔ `title`，`zotero_doi` ↔ `DOI`，`zotero_issn` ↔ `ISSN`，`zotero_isbn` ↔ `ISBN`，`zotero_url` ↔ `url`，`zotero_volume` ↔ `volume`，`zotero_issue` ↔ `issue`，`zotero_pages` ↔ `pages`，`zotero_publisher` ↔ `publisher`，`zotero_place` ↔ `place`，`zotero_edition` ↔ `edition`，`zotero_series` ↔ `series`，`zotero_num_pages` ↔ `numPages`。`pull` 还对齐 `zotero_item_key`、`zotero_type` 和 Zotero 可提供的 `zotero_citekey`；`push` 不改 item key、类型、citekey、作者、年份、标签或附件。空值默认不清除另一端已有属性；如需清除，只能对映射字段显式重复指定 `--clear-field <source YAML 字段>`，并且 source 中对应属性必须为空。清除请求会在预览中显示，只有 `--yes` 才执行；`push` 使用带版本条件的局部 `PATCH`，普通字段只发送变更值，显式清除字段发送空字符串，随后回读验证，不重传未修改属性。缺失绑定、重复绑定、字段不支持或 source 字段非空均阻止写入。Zotero 多值 `ISSN` 中已包含 source 的 `zotero_issn` 时视为对齐，不用单个编号覆盖其他编号；多值冲突则阻止 `push` 写入。
 

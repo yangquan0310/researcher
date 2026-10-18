@@ -330,19 +330,45 @@ class Summarizer:
 
                     import pypdfium2 as pdfium
 
+                    languages_result = subprocess.run(
+                        ["tesseract", "--list-langs"],
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                    if languages_result.returncode != 0:
+                        message = languages_result.stderr.strip() or "无法读取 Tesseract 语言包"
+                        raise RuntimeError(message)
+                    available_languages = {
+                        line.strip()
+                        for line in languages_result.stdout.splitlines()
+                        if re.fullmatch(r"[A-Za-z0-9_]+", line.strip())
+                    }
+                    languages = [
+                        language for language in ("chi_sim", "eng")
+                        if language in available_languages
+                    ]
+                    if not languages:
+                        raise RuntimeError("Tesseract 未安装 chi_sim 或 eng 语言数据")
+                    ocr_language = "+".join(languages)
+
                     pdf = pdfium.PdfDocument(str(p))
-                    for page_idx in range(len(pdf)):
+                    page_limit = min(len(pdf), max_pages) if max_pages is not None else len(pdf)
+                    for page_idx in range(page_limit):
                         page = pdf[page_idx]
                         bitmap = page.render(scale=1.5)
                         img = bitmap.to_pil()
-                        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tmp:
-                            img.save(tmp.name)
+                        with tempfile.TemporaryDirectory() as temp_dir:
+                            image_path = Path(temp_dir) / "page.png"
+                            img.save(image_path)
                             proc = subprocess.run(
-                                ["tesseract", tmp.name, "-", "-l", "eng"],
+                                ["tesseract", str(image_path), "stdout", "-l", ocr_language],
                                 capture_output=True,
                                 text=True,
                                 timeout=30,
                             )
+                            if proc.returncode != 0:
+                                raise RuntimeError(proc.stderr.strip() or "Tesseract OCR 失败")
                             if proc.stdout.strip():
                                 result["image_ocr"].append(
                                     {"page": page_idx + 1, "text": proc.stdout.strip()[:2000]}
@@ -449,7 +475,7 @@ class Summarizer:
             return None
         return abstract
 
-    def _bound_source_pdf_abstract(self, manager: WikiSourceManager, item_key: str) -> tuple[str, str] | None:
+    def _bound_source_pdf_abstract(self, manager: WikiSourceManager, item_key: str) -> dict[str, str | None] | None:
         matches = [
             source for source in manager.list()
             if str(source.get("zotero_item_key") or "").upper() == item_key.upper()
@@ -474,7 +500,11 @@ class Summarizer:
 
         extracted = self._extract_pdf(str(pdf_path), max_pages=3)
         if not extracted.get("success"):
-            return None
+            return {
+                "abstract": None,
+                "path": raw_path,
+                "error": str(extracted.get("error") or "PDF 文本提取失败"),
+            }
         abstract = self._abstract_section("\n".join(extracted.get("page_texts") or []))
         if not abstract:
             layout_pages = extracted.get("layout_page_texts") or []
@@ -483,8 +513,24 @@ class Summarizer:
                     layout_pages[0], str(metadata.get("title") or matches[0].get("title") or "")
                 )
         if not abstract:
-            return None
-        return abstract, Path(raw_path).as_posix()
+            ocr_result = self._extract_pdf(str(pdf_path), ocr=True, max_pages=3)
+            if not ocr_result.get("success"):
+                return {
+                    "abstract": None,
+                    "path": raw_path,
+                    "error": str(ocr_result.get("error") or "PDF OCR 失败"),
+                }
+            ocr_text = "\n".join(
+                str(page.get("text") or "") for page in ocr_result.get("image_ocr") or []
+            )
+            abstract = self._abstract_section(ocr_text)
+        if not abstract:
+            return {
+                "abstract": None,
+                "path": Path(raw_path).as_posix(),
+                "error": str(ocr_result.get("image_ocr_error") or "前几页未识别到可用摘要"),
+            }
+        return {"abstract": abstract, "path": Path(raw_path).as_posix(), "error": None}
 
     def _basic_info_rows(self, meta: dict, source_id: str, title: str, paper_type: str, importance: str) -> list[str]:
         authors = meta.get("author") or meta.get("authors")
@@ -542,11 +588,12 @@ class Summarizer:
         pdf_evidence = None
         if not argument_abstract and not zotero_abstract:
             pdf_evidence = self._bound_source_pdf_abstract(manager, item["key"])
-        evidence = argument_abstract or zotero_abstract or (pdf_evidence[0] if pdf_evidence else "")
+        pdf_abstract = pdf_evidence.get("abstract") if pdf_evidence else None
+        evidence = argument_abstract or zotero_abstract or pdf_abstract or ""
         abstract_source = (
             "argument_abstract" if argument_abstract else
             "zotero_abstract" if zotero_abstract else
-            "source_pdf_abstract" if pdf_evidence else None
+            "source_pdf_abstract" if pdf_abstract else None
         )
         result = {
             "success": False,
@@ -554,7 +601,7 @@ class Summarizer:
             "item_key": item["key"],
             "input_priority": ["argument_abstract", "zotero_abstract", "bound_source_pdf_abstract"],
             "abstract_source": abstract_source,
-            "abstract_evidence_path": pdf_evidence[1] if pdf_evidence else None,
+            "abstract_evidence_path": pdf_evidence.get("path") if pdf_abstract else None,
             "yaml": self._yaml(item, bibliography, attachment),
             "bibliography": bibliography,
             "abstract": evidence or None,
@@ -567,6 +614,11 @@ class Summarizer:
         if not evidence:
             result["error"] = "No abstract found in Zotero or the uniquely bound source PDF; provide --abstract to summarize"
             result["errors"].append(result["error"])
+            if pdf_evidence and pdf_evidence.get("error"):
+                result["errors"].append({
+                    "code": "source-pdf-extraction-failed",
+                    "message": pdf_evidence["error"],
+                })
             return result
 
         try:
