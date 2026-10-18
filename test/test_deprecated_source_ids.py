@@ -177,6 +177,22 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertIn("unexpected recall test", result["abstract"])
         self.assertNotIn("Introduction of the topic", result["abstract"])
 
+    def test_abstract_section_extracts_chinese_fullwidth_heading(self):
+        text = """［摘要］
+中介效应分析与调节效应分析在经验研究中被广泛使用，但存在误用。本文讨论分析偏误及因果识别应用。
+［关键词］
+因果推断；中介效应；调节效应
+一、引言
+引言正文不属于摘要。
+"""
+
+        result = Summarizer._abstract_section(text)
+
+        self.assertEqual(
+            result,
+            "中介效应分析与调节效应分析在经验研究中被广泛使用，但存在误用。本文讨论分析偏误及因果识别应用。",
+        )
+
     def test_unlabelled_layout_abstract_requires_a_clear_body_boundary(self):
         layout_text = "\n".join(
             [
