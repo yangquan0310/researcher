@@ -22,13 +22,13 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.source.write_text(
             "---\ntitle: Old title\npageType: source\nid: source.example\n"
             "createdAt: 2026-10-18T10:00:00+08:00\nupdatedAt: 2026-10-18T10:00:00+08:00\n"
-            "zotero_item_key: ABCDEFGH\nzotero_type: review\nraw_path: raw/papers/example.pdf\n"
+            "zotero_item_key: ABCDEFGH\nzotero_type: review\nzotero_publication_title: Old Journal\nraw_path: raw/papers/example.pdf\n"
             "zotero_doi: 10.1234/old\n---\n\n## 一句话总结\n\n保持正文不变。\n",
             encoding="utf-8",
         )
         self.item = {
             "key": "ABCDEFGH", "version": 3,
-            "data": {"key": "ABCDEFGH", "itemType": "journalArticle", "title": "New title", "DOI": "10.1234/new", "ISSN": "", "url": "", "volume": "", "issue": "", "pages": "", "version": 3, "tags": []},
+            "data": {"key": "ABCDEFGH", "itemType": "journalArticle", "title": "New title", "publicationTitle": "Journal of Examples", "DOI": "10.1234/new", "ISSN": "", "url": "", "volume": "", "issue": "", "pages": "", "version": 3, "tags": []},
         }
         self.manager.zotero_web_get = Mock(return_value=self.item)
         self.manager.zotero_web_put = Mock(return_value={})
@@ -58,6 +58,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertTrue(result["dry_run"])
         self.assertEqual(result["items"][0]["changes"]["title"]["after"], "New title")
+        self.assertEqual(result["items"][0]["changes"]["zotero_publication_title"]["after"], "Journal of Examples")
         self.assertEqual(result["items"][0]["changes"]["zotero_doi"]["after"], "10.1234/new")
         self.assertNotIn("zotero_type", result["items"][0]["changes"])
         self.assertEqual(self.source.read_text(encoding="utf-8"), original)
@@ -68,6 +69,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertFalse(result["dry_run"])
         meta, body = frontmatter(self.source.read_text(encoding="utf-8"))
         self.assertEqual(meta["title"], "New title")
+        self.assertEqual(meta["zotero_publication_title"], "Journal of Examples")
         self.assertEqual(meta["zotero_doi"], "10.1234/new")
         self.assertEqual(meta["zotero_type"], "review")
         self.assertEqual(meta["raw_path"], "raw/papers/example.pdf")
@@ -87,6 +89,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertTrue(result["dry_run"])
         self.assertEqual(result["items"][0]["changes"]["title"]["after"], "Old title")
+        self.assertEqual(result["items"][0]["changes"]["publicationTitle"]["after"], "Old Journal")
         self.assertEqual(result["items"][0]["changes"]["DOI"]["after"], "10.1234/old")
         self.manager.zotero_web_patch.assert_not_called()
 
@@ -100,6 +103,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.manager.zotero_web_patch.assert_not_called()
 
     def test_push_clears_explicit_field_and_verifies_readback(self):
+        self.source.write_text(self.source.read_text(encoding="utf-8").replace("zotero_publication_title: Old Journal", "zotero_publication_title: Journal of Examples"), encoding="utf-8")
         self.item["data"]["volume"] = "5"
         self.item["data"]["title"] = "Old title"
         self.item["data"]["DOI"] = "10.1234/old"
@@ -126,7 +130,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.manager.zotero_web_get.assert_not_called()
 
     def test_push_uses_version_and_verifies_readback(self):
-        updated = {**self.item, "version": 4, "data": {**self.item["data"], "title": "Old title", "DOI": "10.1234/old", "version": 4}}
+        updated = {**self.item, "version": 4, "data": {**self.item["data"], "title": "Old title", "publicationTitle": "Old Journal", "DOI": "10.1234/old", "version": 4}}
         self.manager.zotero_web_get.side_effect = [self.item, updated]
         result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
         self.assertTrue(result["success"])
@@ -134,6 +138,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         args, kwargs = self.manager.zotero_web_patch.call_args
         self.assertEqual(args[0], "/items/ABCDEFGH")
         self.assertEqual(args[1]["title"], "Old title")
+        self.assertEqual(args[1]["publicationTitle"], "Old Journal")
         self.assertEqual(args[1]["DOI"], "10.1234/old")
         self.assertEqual(kwargs["version"], 3)
         self.assertEqual(self.source.read_text(encoding="utf-8").count("保持正文不变。"), 1)
