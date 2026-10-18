@@ -149,7 +149,7 @@ python skills/scripts/main.py manage summarize --item-key RM4V9XK8
 
 ### 单篇摘要 JSON
 
-`manage summarize --item-key <key>` 先读取 Zotero 顶层条目的题录、`abstractNote` 与 PDF 附件元数据，再由 DeepSeek 仅根据摘要生成 JSON。返回中的 `yaml`、`bibliography`、`one_sentence_summary` 与 `key_points` 分别对应 source 页的 YAML 头、`## 题录`、`## 一句话总结` 与 `## 关键内容`；同时保留原始 `abstract` 以便核验。此命令只读，不创建或覆盖 `sources/*.md`。
+`manage summarize --item-key <key>` 先读取 Zotero 顶层条目的题录、`abstractNote` 与 PDF 附件元数据；若 Zotero 摘要缺失，则从唯一绑定 source 的 `raw_path` PDF 首页尝试提取以 `Abstract` 或 `摘要` 标注的摘要，再由 DeepSeek 仅根据摘要生成 JSON。返回中的 `yaml`、`bibliography`、`one_sentence_summary` 与 `key_points` 分别对应 source 页的 YAML 头、`## 题录`、`## 一句话总结` 与 `## 关键内容`；同时保留原始 `abstract` 以便核验。此命令只读，不创建或覆盖 `sources/*.md`。
 
 如需以已核验文本覆盖 Zotero 摘要，可显式提供 `--abstract`；缺少两者之一时命令会返回结构化错误，不会编造摘要内容。
 
@@ -183,7 +183,7 @@ python skills/scripts/main.py manage publish --source-file sources/example.md --
 python skills/scripts/main.py manage tag --dry-run
 ```
 
-`manage pull` 从 Zotero 顶层 item 拉取属性到唯一绑定的 source YAML；`manage push` 从该 source YAML 更新 Zotero item 的对应字段。两者默认只预览，`--yes` 才写入；不传输笔记正文、Zotero 子笔记或附件。空字段及不支持的字段不会被静默覆盖。
+`manage pull` 从 Zotero 顶层 item 拉取属性到唯一绑定的 source YAML；`manage push` 从该 source YAML 更新 Zotero item 的对应字段。两者默认只预览，`--yes` 才写入；不传输笔记正文、Zotero 子笔记或附件。push 使用带版本条件的局部更新，只发送变更字段；空字段默认跳过，确需清除 Zotero 映射属性时，必须显式指定 `manage push --clear-field <source YAML 字段>`，且 source 对应字段为空，先检查预览再加 `--yes`。
 
 `audit` 只读核对 Zotero 条目与 `sources/` 的双向绑定；`syntheses/` 是本地 source 的整合，其 wikilink 由 `lint` 检查。Zotero 不可访问时返回 `blocked`，不得视为一致。所有 `manage` 命令均返回标准 JSON 信封；`success` 只表示命令执行状态，`consistent` 表示一致性。`lint` 与 `validate` 的问题记录在 `consistent`，仅 `--strict` 会因一致性问题返回非零退出码。`backfill`、`bind`、`refresh`、`publish` 和 `tag` 默认不写入，必须先 `--dry-run` 预览，再用 `--yes` 确认；`backfill`、`bind`、`refresh` 和 `publish` 的实际 source 写入会先验证 wiki ZIP 备份。
 
