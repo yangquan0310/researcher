@@ -246,48 +246,44 @@ python src/scripts/main.py manage add --item-key TSGZHJMK --overwrite --no-fullt
 
 ## `manage pull`
 
-默认将 Zotero 笔记写入其父 Zotero 条目对应的 `sources/` 页面。只有确认笔记属于多来源综合时，才使用 `--as-synthesis` 写入 `syntheses/`。
+从 Zotero 顶层书目条目拉取已映射属性，更新唯一绑定的 `sources/` 页 YAML。默认只预览；指定 `--yes` 才写入。不会覆盖 source 正文、Zotero 子笔记或附件。
 
 ### 参数
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---:|---|---|
-| `--note-key` | 字符串 | 否 | 无 | 指定单个 Zotero note key。 |
-| `--parent-key` | 字符串 | 否 | 无 | 按父条目拉取子笔记。 |
-| `--overwrite` | 布尔开关 | 否 | 关闭 | 覆盖已有文件。 |
-| `--dry-run` | 布尔开关 | 否 | 关闭 | 仅模拟，不写文件。 |
-| `--as-synthesis` | 布尔开关 | 否 | 关闭 | 确认多来源综合后，创建或更新 `syntheses/` 页面。 |
+| `--source-file` | 路径 | 条件必填 | 无 | `sources/` 下已有的页面；与 `--item-key` 至少提供一个。 |
+| `--item-key` | 字符串 | 条件必填 | 无 | 已唯一绑定的 Zotero 顶层 item key。 |
+| `--dry-run` | 布尔开关 | 否 | 默认预览 | 强制只预览，不写文件。 |
+| `--yes` | 布尔开关 | 否 | 关闭 | 确认将预览字段写入 source YAML。 |
 
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage pull --note-key ERZMJJTP
-python src/scripts/main.py manage pull --parent-key ABCD1234 --dry-run
-python src/scripts/main.py manage pull --note-key ERZMJJTP --as-synthesis
+python src/scripts/main.py manage pull --source-file sources/example.md
+python src/scripts/main.py manage pull --item-key ABCD1234 --yes
 ```
 
 ## `manage push`
 
-将 wiki `syntheses/` 页面推送回 Zotero 笔记。
+从唯一绑定的 `sources/` 页 YAML 更新 Zotero 顶层 item 的对应字段。默认只预览；指定 `--yes` 才按 Zotero 版本写入并回读。不会推送正文、子笔记、标签或附件。
 
 ### 参数
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---:|---|---|
-| `--file` | 路径 | 是 | 无 | 要推送的 wiki Markdown 文件。 |
-| `--parent-key` | 字符串 | 否 | 无 | 新建 Zotero note 时的父条目 key。 |
+| `--source-file` | 路径 | 条件必填 | 无 | `sources/` 下已有的页面；与 `--item-key` 至少提供一个。 |
+| `--item-key` | 字符串 | 条件必填 | 无 | 已唯一绑定的 Zotero 顶层 item key。 |
 | `--yes` | 布尔开关 | 否 | 关闭 | 确认写入操作。 |
-| `--dry-run` | 布尔开关 | 否 | 关闭 | 仅模拟，不写入 Zotero。 |
-| `--allow-lossy` | 布尔开关 | 否 | 关闭 | 确认接受表格、引用块、任务、图片、wikilink 等不支持 Markdown 的有损转换。 |
+| `--dry-run` | 布尔开关 | 否 | 默认预览 | 强制只预览，不写入 Zotero。 |
 
-推送预览会返回 HTML 预览。若页面包含无法无损转换的 Markdown，命令会停止；只有同时指定 `--allow-lossy` 和 `--yes` 才会写入 Zotero。
+映射字段为 `title`、`zotero_doi`、`zotero_issn`、`zotero_isbn`、`zotero_url`、`zotero_volume`、`zotero_issue`、`zotero_pages`、`zotero_publisher`、`zotero_place`、`zotero_edition`、`zotero_series`、`zotero_num_pages`。`pull` 另对齐 `zotero_item_key`、`zotero_type` 与可用的 `zotero_citekey`；`push` 不改变 Zotero item key、条目类型、citekey、作者和年份。空值不自动清除另一端已有内容；重复绑定、无效 DOI 和不支持的字段会阻止写入。
 
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage push --file syntheses\example.md --yes
-python src/scripts/main.py manage push --file syntheses\example.md --parent-key ABCD1234 --dry-run
-python src/scripts/main.py manage push --file syntheses\example.md --allow-lossy --yes
+python src/scripts/main.py manage push --source-file sources/example.md
+python src/scripts/main.py manage push --item-key ABCD1234 --yes
 ```
 
 ## `manage upload`

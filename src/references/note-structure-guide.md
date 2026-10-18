@@ -167,5 +167,5 @@
 
 - 新建或改写单篇文章笔记时，先在 `sources/` 创建与 Zotero 条目一对一绑定的页面，再按文献类型补充结构。
 - 不要把综述写成实证，也不要把理论评论写成实证报告。
-- 笔记标题、frontmatter 和正文结构尽量一致，方便后续 `manage push` 同步到 Zotero。
-- 含表格、引用块、任务、图片或 wikilink 的内容会触发有损转换保护；只有确认 `--allow-lossy` 后才能推送。
+- 笔记题录与 frontmatter 中的 Zotero 对应字段应保持一致；`manage pull` 和 `manage push` 只对齐已绑定 source 与 Zotero item 的属性，不传输正文。
+- 表格、引用块、任务、图片和 wikilink 保留在 wiki 正文中；不得把 `manage push` 当作 Zotero 子笔记或正文同步命令。

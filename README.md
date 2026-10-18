@@ -76,7 +76,7 @@ python src/scripts/main.py search --keyword "working memory" --source semantic_s
 
 ### manager 与 Zotero 同步
 
-`manage` 负责 wiki 结构检查、来源页管理、Zotero 笔记同步和 WebDAV 附件传递：
+`manage` 负责 wiki 结构检查、来源页管理、Zotero item 属性对齐和 WebDAV 附件传递：
 
 ```powershell
 python src/scripts/main.py manage stats
@@ -87,9 +87,10 @@ python src/scripts/main.py manage get --source-id source.example
 python src/scripts/main.py manage filter --has-zotero-key true
 python src/scripts/main.py manage search --keyword memory
 python src/scripts/main.py manage add --item-key TSGZHJMK --dry-run
-python src/scripts/main.py manage pull --note-key ERZMJJTP --dry-run
-python src/scripts/main.py manage pull --note-key ERZMJJTP --as-synthesis
-python src/scripts/main.py manage push --file syntheses/example.md --yes
+python src/scripts/main.py manage pull --source-file sources/example.md
+python src/scripts/main.py manage pull --source-file sources/example.md --yes
+python src/scripts/main.py manage push --item-key ABCD1234
+python src/scripts/main.py manage push --item-key ABCD1234 --yes
 python src/scripts/main.py manage upload --file-path <pdf-path> --remote-path <webdav-path>
 python src/scripts/main.py manage upload --file-path <pdf-path> --remote-path raw/<filename>.pdf
 python src/scripts/main.py manage upload --file-path <pdf-path> --attachment-key ABCD1234 --yes
@@ -104,7 +105,7 @@ python src/scripts/main.py manage publish --source-file sources/example.md --ris
 python src/scripts/main.py manage tag --dry-run
 ```
 
-`manage push` 在 Markdown 内容可能发生有损转换时会停止。只有在确认风险后，才可同时使用 `--allow-lossy --yes` 写入 Zotero。
+`manage pull/push` 默认只预览已唯一绑定的 Zotero 顶层 item 与 source YAML 之间的属性差异；加 `--yes` 才写入。不再传输 Zotero 子笔记或 wiki 正文。
 
 `manage summarize` 只读 Zotero 条目并返回 JSON，不会创建或改写 source 页面。JSON 的 `yaml`、`bibliography`、`one_sentence_summary`、`key_points` 分别对应 source 页面 YAML 头、题录、一句话总结与关键内容；`abstract` 保留为可核验原文。默认使用 Zotero 的 `abstractNote`，可用 `--abstract` 显式覆盖。
 

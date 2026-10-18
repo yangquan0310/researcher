@@ -17,7 +17,7 @@
 
 ## Zotero 三方互通
 
-发布包保留 `manage audit`、`backfill`、`publish`、`bind`、`refresh` 与 `tag`，用于 Zotero 顶层书目、wiki `sources/` 和 `syntheses/` 的三方审计与受控修复。
+发布包保留 `manage audit`、`backfill`、`publish`、`bind`、`refresh` 与 `tag`，用于 Zotero 顶层书目、wiki `sources/` 和 `syntheses/` 的审计与受控修复。`manage pull/push` 仅对齐已唯一绑定的顶层 Zotero item 与 source 的 YAML 属性，不再作为 Zotero 子笔记正文同步入口。
 
 - 所有 `manage` 命令返回统一 JSON；`success` 表示执行状态，`consistent` 表示知识库一致性，只有 `--strict` 会因一致性问题返回非零。
 - Zotero 全库读取、条目、笔记、全文索引和写入统一使用 Web API；不可访问时返回 `blocked`。

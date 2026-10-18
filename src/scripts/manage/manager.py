@@ -349,7 +349,7 @@ class WikiSourceManager:
             "fulltext_chars": fulltext_chars,
         }
 
-    def pull(
+    def pull_note(
         self,
         note_key: str | None = None,
         parent_key: str | None = None,
@@ -440,7 +440,7 @@ class WikiSourceManager:
                 return self.sources_dir / source["file"]
         return None
 
-    def push(
+    def push_note(
         self,
         file: str,
         parent_key: str | None = None,
@@ -544,6 +544,16 @@ class WikiSourceManager:
             "zotero_note_version": updated_data.get("version") or updated.get("version"),
             "response": response,
         }
+
+    def pull(self, source_file: str | None = None, item_key: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
+        """从 Zotero 顶层 item 拉取已映射属性到单篇 source。"""
+        from scripts.manage.property_sync import ItemPropertySync
+        return ItemPropertySync(self).pull(source_file=source_file, item_key=item_key, dry_run=dry_run, yes=yes)
+
+    def push(self, source_file: str | None = None, item_key: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
+        """从单篇 source 推送已映射属性到 Zotero 顶层 item。"""
+        from scripts.manage.property_sync import ItemPropertySync
+        return ItemPropertySync(self).push(source_file=source_file, item_key=item_key, dry_run=dry_run, yes=yes)
 
     def validate(self, source_wiki: str | None = None) -> dict:
         """Validate six-directory Codex wiki structure and forbidden root items."""

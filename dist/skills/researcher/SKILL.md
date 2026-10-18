@@ -149,7 +149,7 @@ python skills/scripts/main.py manage summarize --item-key RM4V9XK8
 
 ### manager 与 Zotero 同步
 
-`manager` 负责 wiki 结构检查、source 管理、Zotero 笔记同步与 WebDAV 附件传递：
+`manager` 负责 wiki 结构检查、source 管理、Zotero item 属性对齐与 WebDAV 附件传递：
 
 ```powershell
 python skills/scripts/main.py manage stats
@@ -160,9 +160,10 @@ python skills/scripts/main.py manage get --source-id source.example
 python skills/scripts/main.py manage filter --has-zotero-key true
 python skills/scripts/main.py manage search --keyword memory
 python skills/scripts/main.py manage add --item-key TSGZHJMK --dry-run
-python skills/scripts/main.py manage pull --note-key ERZMJJTP --dry-run
-python skills/scripts/main.py manage pull --note-key ERZMJJTP --as-synthesis
-python skills/scripts/main.py manage push --file syntheses/example.md --yes
+python skills/scripts/main.py manage pull --source-file sources/example.md
+python skills/scripts/main.py manage pull --source-file sources/example.md --yes
+python skills/scripts/main.py manage push --item-key ABCD1234
+python skills/scripts/main.py manage push --item-key ABCD1234 --yes
 python skills/scripts/main.py manage upload --file-path <pdf-path>
 python skills/scripts/main.py manage upload --file-path <pdf-path> --remote-path raw/<filename>.pdf
 python skills/scripts/main.py manage upload --file-path <pdf-path> --attachment-key ABCD1234 --yes
@@ -176,7 +177,7 @@ python skills/scripts/main.py manage publish --source-file sources/example.md --
 python skills/scripts/main.py manage tag --dry-run
 ```
 
-`manage push` 会先预览 HTML；页面含表格、引用块、任务、图片或 wikilink 时，必须额外指定 `--allow-lossy` 才能允许有损转换写入 Zotero。
+`manage pull` 从 Zotero 顶层 item 拉取已映射属性到唯一绑定的 source YAML；`manage push` 从该 YAML 更新对应 Zotero item 字段。两者默认只预览，`--yes` 才写入；不传输笔记正文、Zotero 子笔记或附件。完整字段和边界见开发仓库的 `docs/manule.md`。
 
 `audit` 只读核对 Zotero、`sources/` 与 `syntheses/` 的三方绑定；`zotero_refs` 会反查已绑定 source，避免把有效引用误报为缺失。Zotero 不可访问时返回 `blocked`，不得视为一致。所有 `manage` 命令均返回标准 JSON 信封；`success` 只表示命令执行状态，`consistent` 表示一致性。`lint` 与 `validate` 的问题记录在 `consistent`，仅 `--strict` 会因一致性问题返回非零退出码。`backfill`、`bind`、`refresh`、`publish` 和 `tag` 默认不写入，必须先 `--dry-run` 预览，再用 `--yes` 确认；`backfill`、`bind`、`refresh` 和 `publish` 的实际 source 写入会先验证 wiki ZIP 备份。
 

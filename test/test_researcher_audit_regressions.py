@@ -116,7 +116,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             for name in ("sources", "syntheses", "concepts", "entities", "reports", "raw"):
                 (root / name).mkdir(exist_ok=True)
 
-            result = manager.pull(note_key="note1")
+            result = manager.pull_note(note_key="note1")
 
             self.assertTrue(result["success"])
             self.assertFalse(any(root.rglob("index.md")))
@@ -149,7 +149,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             source_path = root / "sources" / "parent.md"
             source_path.write_text(source_path.read_text(encoding="utf-8").replace("title: 测试页面", "title: 测试页面\nzotero_item_key: parent1"), encoding="utf-8")
 
-            result = manager.pull(note_key="note1")
+            result = manager.pull_note(note_key="note1")
 
             self.assertTrue(result["success"])
             self.assertIn("证据内容", source_path.read_text(encoding="utf-8"))
@@ -238,7 +238,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            result = manager.push("syntheses/table.md", yes=True)
+            result = manager.push_note("syntheses/table.md", yes=True)
 
             self.assertFalse(result["success"])
             self.assertIn("unsupported_markdown", result)
@@ -264,7 +264,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertEqual(calls["item_key"], "ITEM1")
 
-    def test_manage_pull_passes_as_synthesis(self):
+    def test_manage_pull_defaults_to_item_property_preview(self):
         calls = {}
 
         class FakeManager:
@@ -276,14 +276,15 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 return {"success": True}
 
         args = SimpleNamespace(
-            manage_cmd="pull", note_key="NOTE1", parent_key=None, overwrite=False,
-            dry_run=True, as_synthesis=True,
+            manage_cmd="pull", source_file="sources/example.md", item_key=None,
+            dry_run=False, yes=False,
         )
         with patch("scripts.manage.WikiSourceManager", FakeManager):
             result = cli.cmd_manage(args, {})
 
         self.assertTrue(result["success"])
-        self.assertTrue(calls["as_synthesis"])
+        self.assertEqual(calls["source_file"], "sources/example.md")
+        self.assertTrue(calls["dry_run"])
 
     def test_interoperability_normalizes_strong_identifiers(self):
         self.assertEqual(normalize_doi("https://doi.org/10.1000/ABC)."), "10.1000/abc")

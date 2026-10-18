@@ -93,6 +93,20 @@ class InteroperabilityManager:
     def __init__(self, manager):
         self.m = manager
 
+    def binding_sources(self) -> list[dict]:
+        """只读取 source 的 Zotero 绑定字段供属性同步做唯一性检查。"""
+        rows: list[dict] = []
+        for path in self.m.files(self.m.sources_dir):
+            meta, _ = frontmatter(path.read_text(encoding="utf-8-sig", errors="ignore"))
+            raw_key = clean(meta.get("zotero_item_key"))
+            rows.append({
+                "file": self.m.rel(path),
+                "id": clean(meta.get("id")),
+                "zotero_item_key": normalize_key(raw_key),
+                "raw_zotero_item_key": raw_key,
+            })
+        return rows
+
     def sources(self) -> list[dict]:
         rows: list[dict] = []
         for path in self.m.files(self.m.sources_dir):

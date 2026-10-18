@@ -74,19 +74,17 @@ def cmd_manage(args, cfg):
         )
     if args.manage_cmd == "pull":
         return m.pull(
-            note_key=args.note_key,
-            parent_key=args.parent_key,
-            overwrite=args.overwrite,
-            dry_run=args.dry_run,
-            as_synthesis=args.as_synthesis,
+            source_file=args.source_file,
+            item_key=args.item_key,
+            dry_run=args.dry_run or not args.yes,
+            yes=args.yes,
         )
     if args.manage_cmd == "push":
         return m.push(
-            file=args.file,
-            parent_key=args.parent_key,
+            source_file=args.source_file,
+            item_key=args.item_key,
             yes=args.yes,
-            dry_run=args.dry_run,
-            allow_lossy=args.allow_lossy,
+            dry_run=args.dry_run or not args.yes,
         )
     if args.manage_cmd == "upload":
         from scripts.manage.attachments import AttachmentManager
@@ -158,18 +156,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp_add.add_argument("--no-fulltext", action="store_true")
     sp_add.add_argument("--overwrite", action="store_true")
     sp_add.add_argument("--dry-run", action="store_true")
-    sp_pull = sp.add_parser("pull")
-    sp_pull.add_argument("--note-key")
-    sp_pull.add_argument("--parent-key")
-    sp_pull.add_argument("--overwrite", action="store_true")
+    sp_pull = sp.add_parser("pull", help="从 Zotero 顶层 item 拉取属性到已绑定 source")
+    sp_pull.add_argument("--source-file", help="sources/ 中已有的页面")
+    sp_pull.add_argument("--item-key", help="已唯一绑定的 Zotero item key")
     sp_pull.add_argument("--dry-run", action="store_true")
-    sp_pull.add_argument("--as-synthesis", action="store_true", help="仅在确认是多来源综合笔记时使用")
-    sp_push = sp.add_parser("push")
-    sp_push.add_argument("--file", required=True)
-    sp_push.add_argument("--parent-key")
+    sp_pull.add_argument("--yes", action="store_true", help="确认将预览字段写入 source YAML")
+    sp_push = sp.add_parser("push", help="从已绑定 source 更新 Zotero 顶层 item 属性")
+    sp_push.add_argument("--source-file", help="sources/ 中已有的页面")
+    sp_push.add_argument("--item-key", help="已唯一绑定的 Zotero item key")
     sp_push.add_argument("--yes", action="store_true")
     sp_push.add_argument("--dry-run", action="store_true")
-    sp_push.add_argument("--allow-lossy", action="store_true", help="确认接受不支持 Markdown 的有损转换")
     sp_upload = sp.add_parser("upload", help="上传 PDF 等 WebDAV 附件")
     sp_upload.add_argument("--file-path", required=True)
     sp_upload.add_argument("--remote-path")
@@ -252,7 +248,7 @@ def standard_manage_result(result: dict, args) -> dict:
         "schema_version": "1.0",
         "success": bool(raw.get("success", True)),
         "action": raw.get("action", args.manage_cmd),
-        "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False))),
+        "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False) or (args.manage_cmd in {"pull", "push"} and not getattr(args, "yes", False)))),
         "snapshot_at": raw.get("snapshot_at"),
         "scope": raw.get("scope", getattr(args, "scope", "wiki")),
         "consistent": consistency,
