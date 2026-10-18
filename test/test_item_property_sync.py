@@ -118,6 +118,29 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertEqual(result["errors"][0]["code"], "invalid-zotero-doi")
         self.assertIn("zotero_doi: 10.1234/old", self.source.read_text(encoding="utf-8"))
 
+    def test_pull_preserves_one_issn_already_in_zotero_multivalue(self):
+        self.source.write_text(self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_issn: 0965-8211\nzotero_doi:"), encoding="utf-8")
+        self.item["data"]["ISSN"] = "0965-8211, 1464-0686"
+        result = self.manager.pull(item_key="ABCDEFGH")
+        self.assertTrue(result["success"])
+        self.assertNotIn("zotero_issn", result["items"][0]["changes"])
+
+    def test_push_preserves_other_zotero_issn(self):
+        self.source.write_text(self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_issn: 0965-8211\nzotero_doi:"), encoding="utf-8")
+        self.item["data"]["ISSN"] = "0965-8211, 1464-0686"
+        result = self.manager.push(item_key="ABCDEFGH")
+        self.assertTrue(result["success"])
+        self.assertNotIn("ISSN", result["items"][0]["changes"])
+        self.manager.zotero_web_put.assert_not_called()
+
+    def test_push_blocks_loss_of_multivalue_issn(self):
+        self.source.write_text(self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_issn: 9999-9999\nzotero_doi:"), encoding="utf-8")
+        self.item["data"]["ISSN"] = "0965-8211, 1464-0686"
+        result = self.manager.push(item_key="ABCDEFGH", yes=True, dry_run=False)
+        self.assertFalse(result["success"])
+        self.assertEqual(result["conflicts"][0]["issue"], "multivalue-issn-loss")
+        self.manager.zotero_web_put.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

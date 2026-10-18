@@ -278,7 +278,7 @@ python src/scripts/main.py manage pull --item-key ABCD1234 --yes
 | `--yes` | 布尔开关 | 否 | 关闭 | 确认写入操作。 |
 | `--dry-run` | 布尔开关 | 否 | 默认预览 | 强制只预览，不写入 Zotero。 |
 
-映射字段为 `title`、`zotero_doi`、`zotero_issn`、`zotero_isbn`、`zotero_url`、`zotero_volume`、`zotero_issue`、`zotero_pages`、`zotero_publisher`、`zotero_place`、`zotero_edition`、`zotero_series`、`zotero_num_pages`。`pull` 另对齐 `zotero_item_key`、`zotero_type` 与可用的 `zotero_citekey`；`push` 不改变 Zotero item key、条目类型、citekey、作者和年份。空值不自动清除另一端已有内容；重复绑定、无效 DOI 和不支持的字段会阻止写入。
+映射字段为 `title`、`zotero_doi`、`zotero_issn`、`zotero_isbn`、`zotero_url`、`zotero_volume`、`zotero_issue`、`zotero_pages`、`zotero_publisher`、`zotero_place`、`zotero_edition`、`zotero_series`、`zotero_num_pages`。`pull` 另对齐 `zotero_item_key`、`zotero_type` 与可用的 `zotero_citekey`；`push` 不改变 Zotero item key、条目类型、citekey、作者和年份。空值不自动清除另一端已有内容；重复绑定、无效 DOI 和不支持的字段会阻止写入。Zotero 的 `ISSN` 可能含纸本和在线两个编号：source 的 `zotero_issn` 若已是其中之一，视为已对齐，不覆盖另一编号；若与多值 Zotero `ISSN` 冲突，`push` 拒绝写入。
 
 ### 示例
 

@@ -39,6 +39,13 @@ class ItemPropertySync:
     def _error(action: str, code: str, message: str) -> dict:
         return {"success": False, "action": action, "errors": [{"code": code, "message": message}]}
 
+    @staticmethod
+    def _issn_values(value: object) -> set[str]:
+        """比较纸本/在线 ISSN 时忽略分隔符和连字符。"""
+        text = clean(value)
+        values = re.findall(r"(?<!\d)\d{4}-?[\dXx]{4}(?!\d)", text)
+        return {part.replace("-", "").upper() for part in values} or ({text.upper()} if text else set())
+
     def _source(self, action: str, source_file: str | None, item_key: str | None):
         wanted = normalize_key(item_key)
         if item_key and not KEY_RE.fullmatch(wanted):
@@ -109,6 +116,10 @@ class ItemPropertySync:
                     value = normalize_doi(value)
                     if not value:
                         return self._error("pull", "invalid-zotero-doi", "Zotero item 的 DOI 不是有效 DOI；未更新 source")
+                if source_field == "zotero_issn":
+                    existing = clean(meta.get(source_field))
+                    if existing and self._issn_values(existing) <= self._issn_values(value):
+                        value = existing
                 proposed[source_field] = value
         citekey = clean(data.get("citationKey") or data.get("citekey"))
         if citekey:
@@ -136,6 +147,7 @@ class ItemPropertySync:
         item, data = fetched
         changes = {}
         unsupported = []
+        conflicts = []
         for source_field, item_field in SOURCE_TO_ITEM.items():
             value = clean(meta.get(source_field))
             if not value:
@@ -148,9 +160,19 @@ class ItemPropertySync:
                 if not normalized:
                     return self._error("push", "invalid-doi", "source 的 zotero_doi 不是有效 DOI")
                 value = normalized
+            if source_field == "zotero_issn":
+                source_values = self._issn_values(value)
+                item_values = self._issn_values(data.get(item_field))
+                if source_values <= item_values:
+                    continue
+                if len(item_values) > 1 and not item_values <= source_values:
+                    conflicts.append({"field": source_field, "issue": "multivalue-issn-loss", "message": "source 的 ISSN 会删除 Zotero 中的其他编号；未写入"})
+                    continue
             if clean(data.get(item_field)) != value:
                 changes[item_field] = {"before": data.get(item_field), "after": value, "source_field": source_field}
         preview = {"file": row["file"], "zotero_item_key": row["zotero_item_key"], "changes": changes, "unsupported_fields": unsupported}
+        if conflicts:
+            return {"success": False, "action": "push", "dry_run": True, "consistent": False, "items": [preview], "conflicts": conflicts, "errors": [{"code": "multivalue-issn-conflict", "message": "需先裁定 Zotero 的多值 ISSN 与 source 属性"}]}
         if unsupported:
             return {"success": False, "action": "push", "dry_run": True, "items": [preview], "errors": [{"code": "unsupported-zotero-fields", "message": "该 Zotero item 类型不支持部分待写字段；未写入"}]}
         if not changes or dry_run or not yes:
