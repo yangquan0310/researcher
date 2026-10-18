@@ -15,11 +15,11 @@
 - 公开文档不写真实密钥和机器绑定绝对路径。
 - `wiki_root` 是统一根配置名，不使用平台专属前缀。
 
-## Zotero 三方互通
+## Zotero 与来源页互通
 
-发布包保留 `manage audit`、`backfill`、`publish`、`bind`、`refresh` 与 `tag`，用于 Zotero 顶层书目、wiki `sources/` 和 `syntheses/` 的审计与受控修复。`manage pull/push` 仅对齐已唯一绑定的顶层 Zotero item 与 source 的 YAML 属性，不再作为 Zotero 子笔记正文同步入口。
+发布包保留 `manage audit`、`backfill`、`publish`、`bind`、`refresh` 与 `tag`，用于 Zotero 顶层书目与 wiki `sources/` 的绑定审计及受控修复。`syntheses/` 的本地来源链接由 `lint` 检查。`manage pull/push` 仅对齐已唯一绑定的顶层 Zotero item 与 source 的 YAML 属性，不再作为 Zotero 子笔记正文同步入口。
 
-- 所有 `manage` 命令返回统一 JSON；`success` 表示执行状态，`consistent` 表示知识库一致性，只有 `--strict` 会因一致性问题返回非零。
+- 顶层 `search` 与所有 `manage` 命令返回统一 JSON；`success` 表示执行状态，`consistent` 表示结构或绑定一致性，只有 `--strict` 会因一致性问题返回非零。
 - Zotero 全库读取、条目、笔记、全文索引和写入统一使用 Web API；不可访问时返回 `blocked`。
 - 写入类命令先用 `--dry-run` 预览，再用 `--yes` 确认；不覆盖 source 的人工正文。
 - 坚果云附件通过 HTTPS WebDAV 传递；已有 Zotero 存储型附件按 `.zip/.prop` 包处理。

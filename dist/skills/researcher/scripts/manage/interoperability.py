@@ -1,4 +1,4 @@
-"""Zotero、source 与 synthesis 的三方互通实现。"""
+"""Zotero 与 source 的绑定审计及受控互通实现。"""
 
 from __future__ import annotations
 
@@ -88,13 +88,13 @@ def identifiers(metadata: dict, body: str = "") -> dict[str, str]:
 
 
 class InteroperabilityManager:
-    """在不改变 source 人工正文的前提下执行三方审计与受控写入。"""
+    """在不改变 source 人工正文的前提下审计 Zotero 绑定并受控写入。"""
 
     def __init__(self, manager):
         self.m = manager
 
     def binding_sources(self) -> list[dict]:
-        """只读取 source 的 Zotero 绑定字段供属性同步做唯一性检查。"""
+        """审计只读取 source 的关联字段，不提取题录或正文。"""
         rows: list[dict] = []
         for path in self.m.files(self.m.sources_dir):
             meta, _ = frontmatter(path.read_text(encoding="utf-8-sig", errors="ignore"))
@@ -106,6 +106,11 @@ class InteroperabilityManager:
                 "raw_zotero_item_key": raw_key,
             })
         return rows
+
+    @staticmethod
+    def _wiki_source_tags(item: dict) -> list[str]:
+        tags = {clean(tag.get("tag") if isinstance(tag, dict) else tag) for tag in item.get("tags", [])}
+        return sorted(tag for tag in tags if tag.startswith("wiki:source."))
 
     def sources(self) -> list[dict]:
         rows: list[dict] = []
@@ -152,61 +157,112 @@ class InteroperabilityManager:
             rows.append({"file": self.m.rel(path), "id": clean(meta.get("id")), "title": clean(meta.get("title")), "citations": citations})
         return rows
 
-    def audit(self, scope: str = "all", collection_key: str | None = None, report: str | None = None) -> dict:
+    def audit(self, scope: str = "all", collection_key: str | None = None, report: str | None = None, paths: list[str] | None = None, item_keys: list[str] | None = None) -> dict:
+        subset = bool(paths or item_keys)
+        if paths:
+            try:
+                selected_files = {self.m.rel(path) for path in self.m.select_pages(paths, {"sources"})}
+            except ValueError as exc:
+                return self._result("audit", "subset", False, errors=[{"code": "invalid-path", "message": str(exc)}])
+        else:
+            selected_files = set()
+        selected_keys = {normalize_key(key) for key in item_keys or []}
+        if any(not KEY_RE.fullmatch(key) for key in selected_keys):
+            return self._result("audit", "subset", False, errors=[{"code": "invalid-item-key", "message": "item key must contain 8 letters or digits"}])
         try:
             zotero, snapshot = self.m.zotero_inventory(collection_key=collection_key)
         except RuntimeError as exc:
             return self._result("audit", scope, False, errors=[{"code": "blocked", "message": str(exc)}], stats={"zotero_access": "blocked"})
-        sources = self.sources()
-        by_key = {item["key"]: item for item in zotero}
-        by_doi = self._index(zotero, "doi")
-        by_citekey = self._index(zotero, "citekey")
+        all_sources = self.binding_sources()
+        if subset:
+            sources = [source for source in all_sources if source["file"] in selected_files or source["zotero_item_key"] in selected_keys]
+            active_keys = selected_keys | {source["zotero_item_key"] for source in sources if source["zotero_item_key"]}
+            zotero = [item for item in zotero if item["key"] in active_keys]
+        else:
+            by_key = {item["key"]: item for item in zotero}
+            sources = [source for source in all_sources if source["zotero_item_key"] in by_key] if collection_key else all_sources
+        zotero_by_key: dict[str, list[dict]] = {}
+        for item in zotero:
+            zotero_by_key.setdefault(item["key"], []).append(item)
+        by_key = {key: rows[0] for key, rows in zotero_by_key.items()}
+        global_source_by_key: dict[str, list[dict]] = {}
+        for source in all_sources:
+            if source["zotero_item_key"]:
+                global_source_by_key.setdefault(source["zotero_item_key"], []).append(source)
         source_by_key: dict[str, list[dict]] = {}
-        source_by_identifier: dict[str, dict[str, list[dict]]] = {field: {} for field in ("doi", "arxiv", "pmid", "isbn")}
-        source_by_file = {row["file"].removesuffix(".md"): row for row in sources}
+        source_by_id: dict[str, list[dict]] = {}
         for source in sources:
             if source["zotero_item_key"]:
                 source_by_key.setdefault(source["zotero_item_key"], []).append(source)
-            for field, value in source["identifiers"].items():
-                if field in source_by_identifier and value:
-                    source_by_identifier[field].setdefault(value, []).append(source)
-        syntheses = self.syntheses(source_by_key)
+            if source["id"]:
+                source_by_id.setdefault(source["id"], []).append(source)
         items: list[dict] = []
         conflicts: list[dict] = []
+        bindings: list[dict] = []
+        for key, rows in zotero_by_key.items():
+            if len(rows) > 1:
+                conflicts.append(self._issue("duplicate", "duplicate-zotero-inventory-key", key=key, count=len(rows), recommendation="核对 Zotero 分页快照与库范围"))
         for key, rows in source_by_key.items():
             if len(rows) > 1:
                 conflicts.append(self._issue("duplicate", "duplicate-zotero-item-key", key=key, sources=[r["file"] for r in rows], recommendation="人工选择唯一 source 绑定"))
-        for doi, rows in source_by_identifier["doi"].items():
+        for source_id, rows in source_by_id.items():
             if len(rows) > 1:
-                conflicts.append(self._issue("duplicate", "duplicate-source-doi", doi=doi, sources=[r["file"] for r in rows], recommendation="人工处理 DOI 冲突"))
+                conflicts.append(self._issue("duplicate", "duplicate-source-id", source_id=source_id, sources=[r["file"] for r in rows], recommendation="为每个 source 保留唯一 id"))
+        if subset:
+            for key in source_by_key:
+                global_rows = global_source_by_key[key]
+                if len(global_rows) > len(source_by_key[key]):
+                    conflicts.append(self._issue("duplicate", "duplicate-zotero-item-key", key=key, sources=[row["file"] for row in global_rows], recommendation="人工选择唯一 source 绑定"))
+            for source_id in source_by_id:
+                global_rows = [row for row in all_sources if row["id"] == source_id]
+                if len(global_rows) > len(source_by_id[source_id]):
+                    conflicts.append(self._issue("duplicate", "duplicate-source-id", source_id=source_id, sources=[row["file"] for row in global_rows], recommendation="为每个 source 保留唯一 id"))
+            for key in sorted(selected_keys - by_key.keys()):
+                items.append(self._issue("invalid", "requested-item-key-not-found", key=key, recommendation="核对 Zotero item key 与所选库"))
         for source in sources:
-            item = by_key.get(source["zotero_item_key"])
-            if not source["zotero_item_key"]:
-                items.append(self._issue("missing-zotero", "source-missing-item-key", source=source, recommendation="核验后使用 publish 或 bind"))
+            key = source["zotero_item_key"]
+            raw_key = source.get("raw_zotero_item_key", key)
+            zotero_count = len(zotero_by_key.get(key, [])) if key else 0
+            source_count = len(global_source_by_key.get(key, [])) if key else 0
+            key_format_valid = bool(KEY_RE.fullmatch(raw_key)) if key else False
+            status = ("missing-key" if not key else "invalid-key-format" if not key_format_valid else "not-found" if zotero_count == 0 else "duplicate-zotero-item" if zotero_count > 1 else "duplicate-source-binding" if source_count > 1 else "matched")
+            bindings.append({
+                "file": source["file"], "source_id": source["id"], "zotero_item_key": raw_key,
+                "zotero_match_count": zotero_count, "source_binding_count": source_count,
+                "exists_in_zotero": zotero_count > 0, "unique_in_zotero": zotero_count == 1,
+                "unique_source_binding": source_count == 1, "status": status,
+            })
+            item = by_key.get(key)
+            if not key:
+                items.append(self._issue("missing-zotero", "source-missing-item-key", file=source["file"], source_id=source["id"], recommendation="核验来源性质后使用 bind 或 publish"))
                 continue
+            if not key_format_valid:
+                conflicts.append(self._issue("conflict", "invalid-source-item-key-format", file=source["file"], source_id=source["id"], key=raw_key, recommendation="使用 Zotero 原始 8 位 item key"))
             if not item:
-                items.append(self._issue("invalid", "source-item-key-not-found", source=source, key=source["zotero_item_key"], recommendation="核验后 bind 或 publish"))
+                items.append(self._issue("invalid", "source-item-key-not-found", file=source["file"], source_id=source["id"], key=key, recommendation="核验后 bind 或 publish"))
                 continue
-            mismatch = self._metadata_conflicts(source, item)
-            if mismatch:
-                conflicts.append(self._issue("conflict", "source-zotero-metadata-conflict", source=source, key=item["key"], evidence=mismatch, recommendation="人工核验强标识符后修复"))
+            if not re.fullmatch(r"source\.[^\s.]+(?:\.[^\s.]+)*", source["id"]):
+                conflicts.append(self._issue("conflict", "invalid-source-id-for-tag", file=source["file"], source_id=source["id"], key=item["key"], recommendation="先修正 source id 再检查反向 tag"))
+                continue
             tag = f"wiki:source.{source['id'].removeprefix('source.')}"
-            tags = {clean(t.get("tag") if isinstance(t, dict) else t) for t in item.get("tags", [])}
-            wiki_tags = sorted(value for value in tags if value.startswith("wiki:source."))
-            if len(set(wiki_tags)) > 1:
-                conflicts.append(self._issue("conflict", "multiple-wiki-source-tags", source=source, key=item["key"], evidence={"tags": wiki_tags}, recommendation="人工确认唯一 source 后再维护 tag"))
+            wiki_tags = self._wiki_source_tags(item)
+            if len(wiki_tags) > 1:
+                conflicts.append(self._issue("conflict", "multiple-wiki-source-tags", file=source["file"], source_id=source["id"], key=item["key"], evidence={"tags": wiki_tags}, recommendation="人工确认唯一 source 后再维护 tag"))
                 continue
-            if tag not in tags:
-                items.append(self._issue("confirmed", "missing-wiki-tag", source=source, key=item["key"], recommendation="使用 tag 补充反向标签"))
+            if wiki_tags and tag not in wiki_tags:
+                conflicts.append(self._issue("conflict", "wiki-source-tag-mismatch", file=source["file"], source_id=source["id"], key=item["key"], evidence={"expected": tag, "actual": wiki_tags[0]}, recommendation="核对 source id 与 Zotero tag"))
+            elif not wiki_tags:
+                items.append(self._issue("confirmed", "missing-wiki-tag", file=source["file"], source_id=source["id"], key=item["key"], recommendation="如需反向链接，可使用 tag 补充"))
         for item in zotero:
             if item["key"] not in source_by_key:
-                items.append(self._issue("missing-source", "zotero-item-without-source", key=item["key"], title=item["title"], identifiers=item["identifiers"], recommendation="使用 backfill 预览并创建 source"))
-        for synthesis in syntheses:
-            for citation in synthesis["citations"]:
-                self._resolve_citation(citation, synthesis, source_by_file, source_by_identifier, by_key, {field: self._index(zotero, field) for field in ("doi", "arxiv", "pmid", "isbn")}, by_citekey, items, conflicts)
+                items.append(self._issue("missing-source", "zotero-item-without-source", key=item["key"], recommendation="使用 backfill 预览并创建 source"))
+                wiki_tags = self._wiki_source_tags(item)
+                if wiki_tags:
+                    conflicts.append(self._issue("conflict", "orphan-wiki-source-tag", key=item["key"], evidence={"tags": wiki_tags}, recommendation="核对反向 tag 或补建绑定 source"))
         issue_rows = [*items, *conflicts]
         consistent = not any(row["status"] in {"missing-source", "missing-zotero", "invalid", "conflict", "duplicate", "unresolved"} for row in issue_rows)
-        result = self._result("audit", scope, True, consistent=consistent, items=items, conflicts=conflicts, stats={"zotero_items": len(zotero), "sources": len(sources), "syntheses": len(syntheses), "citations": sum(len(x["citations"]) for x in syntheses), **snapshot})
+        result = self._result("audit", "subset" if subset else scope, True, consistent=consistent, items=items, conflicts=conflicts, stats={"zotero_items": len(zotero), "sources": len(sources), "sources_scanned": len(all_sources), "source_keys_found": sum(row["exists_in_zotero"] for row in bindings), "source_keys_unique_in_zotero": sum(row["unique_in_zotero"] for row in bindings), "source_bindings_unique": sum(row["status"] == "matched" for row in bindings), "coverage": "subset" if subset else "all", **snapshot})
+        result["bindings"] = bindings
         if report:
             result["report_path"] = self._write_report(report, result)
         return result
@@ -240,7 +296,7 @@ class InteroperabilityManager:
             return self._result("bind", "source", False, dry_run=dry_run, conflicts=[self._issue("conflict", "bind-metadata-conflict", source=source, key=item["key"], evidence=conflicts)])
         if not dry_run and not yes:
             return self._result("bind", "source", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "写入前必须使用 --yes"}])
-        changes = self._zotero_fields(item)
+        changes = self._zotero_fields(item, source)
         if not dry_run:
             self._backup()
             self._update_source(source["path"], changes)
@@ -263,7 +319,7 @@ class InteroperabilityManager:
             if not item:
                 rows.append({"file": source["file"], "success": False, "error": "invalid zotero item"})
                 continue
-            changes = self._zotero_fields(item)
+            changes = self._zotero_fields(item, source)
             if not dry_run:
                 self._update_source(source["path"], changes)
             rows.append({"file": source["file"], "success": True, "changes": changes})
@@ -301,7 +357,7 @@ class InteroperabilityManager:
             return self._result("publish", "source", False, dry_run=False, errors=[{"code": "zotero-create-no-key", "message": "Zotero 已响应但未返回 item key", "response": created}])
         item = self.m.zotero_item(key)
         try:
-            self._update_source(source["path"], self._zotero_fields(item))
+            self._update_source(source["path"], self._zotero_fields(item, source))
         except Exception as exc:
             return self._result("publish", "source", False, dry_run=False, errors=[{"code": "source-write-failed", "message": str(exc), "created_item_key": key}])
         return self._result("publish", "source", True, dry_run=False, items=[{"file": source["file"], "zotero_item_key": key}], stats={"backup_path": backup})
@@ -385,11 +441,6 @@ class InteroperabilityManager:
         text = Path(path).read_text(encoding="utf-8-sig")
         meta, body = frontmatter(text)
         changes = dict(changes)
-        if changes.get("sourceIds"):
-            existing = meta.get("sourceIds") or []
-            if isinstance(existing, str):
-                existing = [existing]
-            changes["sourceIds"] = list(dict.fromkeys([*existing, *changes["sourceIds"]]))
         meta.update({key: value for key, value in changes.items() if value not in (None, "", [])})
         meta["updatedAt"] = now()
         front = yaml.safe_dump(meta, allow_unicode=True, sort_keys=False, default_flow_style=False).strip()
@@ -398,12 +449,19 @@ class InteroperabilityManager:
         if verified.get("zotero_item_key") != meta.get("zotero_item_key"):
             raise RuntimeError("source frontmatter write verification failed")
 
-    def _zotero_fields(self, item):
+    def _zotero_fields(self, item, source=None):
         data = item.get("data", item)
         ids = item["identifiers"]
-        source_ids = [f"{kind}/{ids[kind]}" for kind in ("doi", "arxiv", "pmid", "isbn") if ids.get(kind)]
-        kind = {"journalArticle": "paper", "conferencePaper": "paper", "book": "book", "preprint": "preprint"}.get(data.get("itemType"), "paper")
-        return {"title": item["title"], "zotero_item_key": item["key"], "zotero_citekey": item.get("citekey"), "zotero_type": kind, "zotero_doi": ids.get("doi"), "sourceIds": source_ids}
+        item_type = data.get("itemType")
+        kind = self.m.kind(item_type)
+        existing = clean((source or {}).get("metadata", {}).get("zotero_type"))
+        compatible = {
+            "journalArticle": {"paper", "review", "meta-analysis"},
+            "report": {"report", "lecture-notes"},
+        }
+        if existing in compatible.get(item_type, set()):
+            kind = existing
+        return {"title": item["title"], "zotero_item_key": item["key"], "zotero_citekey": item.get("citekey"), "zotero_type": kind, "zotero_doi": ids.get("doi")}
 
     def _zotero_payload(self, source, external):
         ids = source["identifiers"] | external["identifiers"]
@@ -520,7 +578,11 @@ class InteroperabilityManager:
         if not path.is_absolute(): path = self.m.wiki_root / path
         path.parent.mkdir(parents=True, exist_ok=True)
         timestamp = now()
-        rows = ["---", "pageType: report", f"id: report.researcher-zotero-audit-{datetime.now().strftime('%Y%m%d')}", "title: Researcher Zotero 三方一致性审计", f'createdAt: "{timestamp}"', f'updatedAt: "{timestamp}"', "scope: zotero-sources-syntheses", "---", "", "# Researcher Zotero 三方一致性审计", "", f"快照：{result['snapshot_at']}", f"一致性：{'通过' if result['consistent'] else '存在问题'}", "", "## 统计", "", "```json", json.dumps(result["stats"], ensure_ascii=False, indent=2), "```", "", "## 问题与证据", "", "| 状态 | 问题 | 文件/Key | 证据 | 建议 |", "|---|---|---|---|---|"]
+        rows = ["---", "title: Researcher Zotero 与 source 绑定审计", "pageType: report", f"id: report.researcher-zotero-audit-{datetime.now().strftime('%Y%m%d')}", f'createdAt: "{timestamp}"', f'updatedAt: "{timestamp}"', "scope: zotero-sources-binding", "---", "", "# Researcher Zotero 与 source 绑定审计", "", f"快照：{result['snapshot_at']}", f"一致性：{'通过' if result['consistent'] else '存在问题'}", "", "## 统计", "", "```json", json.dumps(result["stats"], ensure_ascii=False, indent=2), "```", "", "## Source item key 核对", "", "| Source | Zotero item key | Zotero 匹配数 | Source 绑定数 | 状态 |", "|---|---|---:|---:|---|"]
+        for row in result.get("bindings", []):
+            source_file = row["file"].replace("|", "\\|")
+            rows.append(f"| {source_file} | {row['zotero_item_key']} | {row['zotero_match_count']} | {row['source_binding_count']} | {row['status']} |")
+        rows.extend(["", "## 问题与证据", "", "| 状态 | 问题 | 文件/Key | 证据 | 建议 |", "|---|---|---|---|---|"])
         for row in [*result["items"], *result["conflicts"]]:
             evidence = json.dumps(row.get("evidence") or row.get("identifiers") or {}, ensure_ascii=False).replace("|", "\\|")
             rows.append(f"| {row.get('status')} | {row.get('issue')} | {row.get('file') or row.get('key') or ''} | {evidence} | {row.get('recommendation', '')} |")
@@ -531,8 +593,9 @@ class InteroperabilityManager:
         else:
             rows.append("- 无。")
         demand_reports = sorted(self.m.reports_dir.glob("*researcher-zotero-sources-互通功能需求报告-2026-09-20.md"))
-        link = f"reports/{demand_reports[0].stem}" if demand_reports else "reports"
-        rows.extend(["", "## 限制", "", "- 本报告仅记录 API 快照时可见的数据；候选匹配不得直接触发写入。", "", "## 相关链接", "", f"- [[{link}]]"])
+        rows.extend(["", "## 限制", "", "- 本报告仅记录 API 快照时可见的绑定关系，不核验题录或正文。"])
+        if demand_reports:
+            rows.extend(["", "## 相关链接", "", f"- [[reports/{demand_reports[0].stem}]]"])
         path.write_text("\n".join(rows), encoding="utf-8")
         return self.m.rel(path)
 

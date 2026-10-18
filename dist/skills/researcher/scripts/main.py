@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from datetime import date, datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -16,6 +17,26 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
 if hasattr(sys.stderr, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
+class JsonArgumentParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:
+        result = {
+            "schema_version": "1.0",
+            "success": False,
+            "action": "parse",
+            "dry_run": False,
+            "snapshot_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "scope": "cli",
+            "consistent": None,
+            "stats": {},
+            "items": [],
+            "conflicts": [],
+            "errors": [{"code": "invalid-arguments", "message": message}],
+            "report_path": None,
+        }
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        self.exit(2)
 
 
 def cmd_search(args, cfg):
@@ -44,7 +65,7 @@ def cmd_manage(args, cfg):
     if args.manage_cmd == "validate":
         return m.validate(source_wiki=args.source_wiki)
     if args.manage_cmd == "lint":
-        return m.lint()
+        return m.lint(paths=args.path)
     if args.manage_cmd == "list":
         return {"success": True, "count": len(m.list()), "sources": m.list()}
     if args.manage_cmd == "get":
@@ -104,23 +125,23 @@ def cmd_manage(args, cfg):
         from scripts.summarize import Summarizer
         return Summarizer(cfg).summarize(args.item_key, abstract=args.abstract)
     if args.manage_cmd == "audit":
-        return interoperability.audit(args.scope, args.collection_key, args.report)
+        return interoperability.audit(args.scope, args.collection_key, args.report, paths=args.path, item_keys=args.item_key)
     if args.manage_cmd == "backfill":
-        return interoperability.backfill(args.scope, args.collection_key, args.from_report, args.dry_run, args.yes)
+        return interoperability.backfill(args.scope, args.collection_key, args.from_report, args.dry_run or not args.yes, args.yes)
     if args.manage_cmd == "publish":
-        return interoperability.publish(args.source_file, args.ris, args.bibtex, args.dry_run, args.yes)
+        return interoperability.publish(args.source_file, args.ris, args.bibtex, args.dry_run or not args.yes, args.yes)
     if args.manage_cmd == "bind":
-        return interoperability.bind(args.source_file, args.item_key, args.dry_run, args.yes)
+        return interoperability.bind(args.source_file, args.item_key, args.dry_run or not args.yes, args.yes)
     if args.manage_cmd == "refresh":
-        return interoperability.refresh(args.source_file, args.item_key, args.from_report, args.dry_run, args.yes)
+        return interoperability.refresh(args.source_file, args.item_key, args.from_report, args.dry_run or not args.yes, args.yes)
     if args.manage_cmd == "tag":
-        return interoperability.tag(args.from_report, args.dry_run, args.yes)
+        return interoperability.tag(args.from_report, args.dry_run or not args.yes, args.yes)
     return {"success": False, "error": f"unknown manage command: {args.manage_cmd}"}
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="researcher", description="researcher CLI")
-    sub = parser.add_subparsers(dest="module", required=True)
+    parser = JsonArgumentParser(prog="researcher", description="researcher CLI")
+    sub = parser.add_subparsers(dest="module", required=True, parser_class=JsonArgumentParser)
 
     p = sub.add_parser("search", help="文献检索")
     p.add_argument("--keyword", required=True)
@@ -134,10 +155,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(handler=cmd_search)
 
     p = sub.add_parser("manage", help="wiki 工作台")
-    sp = p.add_subparsers(dest="manage_cmd", required=True)
+    sp = p.add_subparsers(dest="manage_cmd", required=True, parser_class=JsonArgumentParser)
     sp_validate = sp.add_parser("validate")
     sp_validate.add_argument("--source-wiki")
-    sp.add_parser("lint")
+    sp_lint = sp.add_parser("lint")
+    sp_lint.add_argument("--path", action="append", help="wiki 相对目录或 Markdown 文件；可重复，默认全量")
     sp.add_parser("list")
     sp_get = sp.add_parser("get")
     sp_get.add_argument("--source-id", required=True)
@@ -180,10 +202,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp_summarize = sp.add_parser("summarize", help="读取 Zotero 条目并返回 DeepSeek 结构化摘要 JSON")
     sp_summarize.add_argument("--item-key", required=True, help="Zotero 顶层文献条目 key")
     sp_summarize.add_argument("--abstract", help="可选；覆盖 Zotero 中的 abstractNote")
-    sp_audit = sp.add_parser("audit", help="审计 Zotero、sources 与 syntheses 三方一致性")
+    sp_audit = sp.add_parser("audit", help="审计 Zotero 条目与 source 页的双向绑定")
     sp_audit.add_argument("--scope", default="all")
     sp_audit.add_argument("--collection-key")
     sp_audit.add_argument("--report")
+    sp_audit.add_argument("--path", action="append", help="sources/ 相对目录或文件；可重复")
+    sp_audit.add_argument("--item-key", action="append", help="Zotero 顶层 item key；可重复")
     sp_audit.add_argument("--json", action="store_true", help="兼容选项；manage 默认输出 JSON")
     sp_backfill = sp.add_parser("backfill", help="从 Zotero 批量补建缺失 source")
     sp_backfill.add_argument("--scope", default="all")
@@ -219,23 +243,33 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def json_default(value: object) -> str:
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    cfg = config(str(Path(__file__).parent / "config.json"))
     try:
+        cfg = config(str(Path(__file__).parent / "config.json"))
         result = args.handler(args, cfg)
     except Exception as exc:
         result = {"success": False, "error": str(exc)}
     if args.module == "manage":
         result = standard_manage_result(result, args)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif args.module == "search":
+        result = standard_search_result(result, args)
+    print(json.dumps(result, ensure_ascii=False, indent=2, default=json_default))
     return 1 if not result.get("success", True) or (getattr(args, "strict", False) and result.get("consistent") is False) else 0
 
 
 def standard_manage_result(result: dict, args) -> dict:
     """为所有 manage 命令提供稳定 JSON 信封，同时保留旧字段。"""
     raw = result if isinstance(result, dict) else {"success": False, "error": "invalid manager result"}
+    if raw.get("action") and raw["action"] != args.manage_cmd:
+        raw = raw | {"operation": raw["action"]}
     operational_error = raw.get("error")
     consistency = raw.get("consistent")
     if consistency is None and args.manage_cmd in {"lint", "validate"} and not operational_error:
@@ -247,14 +281,41 @@ def standard_manage_result(result: dict, args) -> dict:
     envelope = {
         "schema_version": "1.0",
         "success": bool(raw.get("success", True)),
-        "action": raw.get("action", args.manage_cmd),
-        "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False) or (args.manage_cmd in {"pull", "push"} and not getattr(args, "yes", False)))),
+        "action": args.manage_cmd,
+        "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False) or (args.manage_cmd in {"pull", "push", "backfill", "bind", "refresh", "publish", "tag"} and not getattr(args, "yes", False)))),
         "snapshot_at": raw.get("snapshot_at"),
         "scope": raw.get("scope", getattr(args, "scope", "wiki")),
         "consistent": consistency,
         "stats": raw.get("stats") or {},
         "items": items,
         "conflicts": raw.get("conflicts") or [],
+        "errors": errors,
+        "report_path": raw.get("report_path"),
+    }
+    return raw | envelope
+
+
+def standard_search_result(result: dict, args) -> dict:
+    """将文献检索结果装入与 manage 相同的 JSON 信封。"""
+    raw = result if isinstance(result, dict) else {"success": False, "error": "invalid search result"}
+    papers = raw.get("papers") or []
+    errors = list(raw.get("errors") or [])
+    if raw.get("error"):
+        errors.append({"code": "operation-failed", "message": raw["error"]})
+    envelope = {
+        "schema_version": "1.0",
+        "success": bool(raw.get("success", True)),
+        "action": "search",
+        "dry_run": bool(args.dry_run),
+        "snapshot_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "scope": "literature-search",
+        "consistent": None,
+        "stats": {
+            "papers_count": len(papers),
+            "deduplicated_count": raw.get("deduplicated_count", 0),
+        },
+        "items": papers,
+        "conflicts": [],
         "errors": errors,
         "report_path": raw.get("report_path"),
     }

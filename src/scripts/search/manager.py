@@ -79,7 +79,7 @@ class SearchManager:
             all_papers = []
             for s in sources:
                 papers = self.sources[s].search(**kwargs)
-                all_papers.extend(p.to_dict() for p in papers)
+                all_papers.extend(papers)
             unique, removed = self.deduplicate(all_papers)
             return {
                 "success": True,

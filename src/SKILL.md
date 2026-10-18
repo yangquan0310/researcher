@@ -1,6 +1,6 @@
 ---
 name: researcher
-description: 科研检索、阅读、写作与审计技能。用于文献搜索、Zotero 条目与笔记同步、wiki 来源页维护、综述/实证/元分析写作支撑、APA 7 与 Quarto 排版，以及知识库校验与归档。
+description: 科研检索、阅读、写作 SOP 与审计技能。用于文献搜索、Zotero 条目与来源页属性对齐、wiki 来源页维护、综述/实证/元分析写作流程指导、APA 7 与 Quarto 排版，以及知识库校验与归档。
 metadata:
   dependencies:
     environment:
@@ -93,19 +93,19 @@ metadata:
 ---
 # Researcher
 
-`researcher` 是科研工作台入口，用来支持文献检索、阅读、笔记同步、综述写作和审计检查。
+`researcher` 是科研工作台入口，用来支持文献检索、阅读、来源页属性对齐、写作流程指导和审计检查。所有 CLI 命令的执行结果使用标准 JSON 信封；帮助文本属于命令用法说明。
 
 ## 适用场景
 
 - 使用 Jina、Exa、Tavily 与 Semantic Scholar 发现、筛选和核验候选文献。
 - Zotero Web API 负责条目、子笔记、全文索引、标签和元数据同步。
-- 从 Zotero 创建一对一 `sources/` 页面，并在 Zotero note 与 wiki 来源页或多来源 `syntheses/` 之间同步。
-- 维护 wiki 的 `sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/` 与 `raw/` 结构，检查链接、YAML 和 Zotero 绑定。
+- 从 Zotero 创建一对一 `sources/` 页面，并对齐已绑定的 Zotero item 与来源页属性；多来源 `syntheses/` 由本地 source 链接组成。
+- 维护 wiki 的 `sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/` 与 `raw/` 结构，检查本地链接、YAML 及 Zotero 与 source 的绑定。
 - 坚果云通过 HTTPS WebDAV 传递普通附件，并保存 Zotero 存储型附件的 `.zip/.prop` 包；下载必须指定并落入 `raw/`。
 - 使用 Obsidian CLI 读取、编辑、追加笔记内容，维护属性、标签、任务和反向链接。
 - 通过 gbrain 的 MCP 或 CLI 入口生成 embedding，执行精确/关键词检索、混合 RAG 查询及链接/时间线提取。
 - 通过 Office CLI 的 MCP 或 CLI 入口读取、检查和编辑 Word、Excel、PowerPoint 文件。
-- 为综述、实证研究、元分析、APA 7、Quarto、数据可得性和终稿审计提供可追溯的来源与知识库支撑。
+- 为综述、实证研究、元分析、APA 7、Quarto、数据可得性和终稿审计提供 SOP、模板与核查标准；写作部分不提供正文生成命令。
 
 ## 工作原则
 
@@ -141,6 +141,12 @@ python skills/scripts/main.py manage summarize --item-key RM4V9XK8
 
 外部检索结果是候选来源，写入结论前仍需核对原始文献、DOI 与 Zotero 元数据。
 
+顶层 `search` 与 `manage` 命令均输出标准 JSON 信封，公共字段包括 `schema_version`、`success`、`action`、`dry_run`、`snapshot_at`、`scope`、`consistent`、`stats`、`items`、`conflicts`、`errors` 和 `report_path`。参数错误也返回 JSON 信封；`--help` 保留人类可读用法文本。检索结果还保留 `papers`、`primary_engine` 等兼容字段；检索器诊断信息写入 stderr，stdout 只输出 JSON。
+
+### 写作 SOP
+
+`references/` 中的综述、实验、观察研究、元分析、APA 7、PRISMA 与终稿核查指南，以及 `assets/` 中的结构模板，是写作流程和人工核查依据。`researcher` CLI 不生成论文、综述或其他正文；内容撰写由使用者在核验来源后按 SOP 完成。
+
 ### 单篇摘要 JSON
 
 `manage summarize --item-key <key>` 先读取 Zotero 顶层条目的题录、`abstractNote` 与 PDF 附件元数据，再由 DeepSeek 仅根据摘要生成 JSON。返回中的 `yaml`、`bibliography`、`one_sentence_summary` 与 `key_points` 分别对应 source 页的 YAML 头、`## 题录`、`## 一句话总结` 与 `## 关键内容`；同时保留原始 `abstract` 以便核验。此命令只读，不创建或覆盖 `sources/*.md`。
@@ -149,7 +155,7 @@ python skills/scripts/main.py manage summarize --item-key RM4V9XK8
 
 ### manager 与 Zotero 同步
 
-`manager` 负责 wiki 结构检查、source 管理、Zotero item 属性对齐与 WebDAV 附件传递：
+`manager` 负责 wiki 结构检查、source 管理、Zotero item 属性对齐与 WebDAV 附件传递。各命令的输入、输出字段和检查边界见 [`references/manage-tool-reference.md`](references/manage-tool-reference.md)：
 
 ```powershell
 python skills/scripts/main.py manage stats
@@ -162,14 +168,14 @@ python skills/scripts/main.py manage search --keyword memory
 python skills/scripts/main.py manage add --item-key TSGZHJMK --dry-run
 python skills/scripts/main.py manage pull --source-file sources/example.md
 python skills/scripts/main.py manage pull --source-file sources/example.md --yes
-python skills/scripts/main.py manage push --item-key ABCD1234
-python skills/scripts/main.py manage push --item-key ABCD1234 --yes
+python skills/scripts/main.py manage push --item-key TSGZHJMK
+python skills/scripts/main.py manage push --item-key TSGZHJMK --yes
 python skills/scripts/main.py manage upload --file-path <pdf-path>
 python skills/scripts/main.py manage upload --file-path <pdf-path> --remote-path raw/<filename>.pdf
 python skills/scripts/main.py manage upload --file-path <pdf-path> --attachment-key ABCD1234 --yes
 python skills/scripts/main.py manage download --remote-url <webdav-url> --target-path raw/<filename>.pdf
 python skills/scripts/main.py manage download --attachment-key ABCD1234 --target-path raw/<filename>.pdf
-python skills/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
+python skills/scripts/main.py manage audit --scope all
 python skills/scripts/main.py manage backfill --scope all --dry-run
 python skills/scripts/main.py manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
 python skills/scripts/main.py manage refresh --source-file sources/example.md --dry-run
@@ -177,9 +183,9 @@ python skills/scripts/main.py manage publish --source-file sources/example.md --
 python skills/scripts/main.py manage tag --dry-run
 ```
 
-`manage pull` 从 Zotero 顶层 item 拉取已映射属性到唯一绑定的 source YAML；`manage push` 从该 YAML 更新对应 Zotero item 字段。两者默认只预览，`--yes` 才写入；不传输笔记正文、Zotero 子笔记或附件。完整字段和边界见开发仓库的 `docs/manule.md`。
+`manage pull` 从 Zotero 顶层 item 拉取属性到唯一绑定的 source YAML；`manage push` 从该 source YAML 更新 Zotero item 的对应字段。两者默认只预览，`--yes` 才写入；不传输笔记正文、Zotero 子笔记或附件。空字段及不支持的字段不会被静默覆盖。
 
-`audit` 只读核对 Zotero、`sources/` 与 `syntheses/` 的三方绑定；`zotero_refs` 会反查已绑定 source，避免把有效引用误报为缺失。Zotero 不可访问时返回 `blocked`，不得视为一致。所有 `manage` 命令均返回标准 JSON 信封；`success` 只表示命令执行状态，`consistent` 表示一致性。`lint` 与 `validate` 的问题记录在 `consistent`，仅 `--strict` 会因一致性问题返回非零退出码。`backfill`、`bind`、`refresh`、`publish` 和 `tag` 默认不写入，必须先 `--dry-run` 预览，再用 `--yes` 确认；`backfill`、`bind`、`refresh` 和 `publish` 的实际 source 写入会先验证 wiki ZIP 备份。
+`audit` 只读核对 Zotero 条目与 `sources/` 的双向绑定；`syntheses/` 是本地 source 的整合，其 wikilink 由 `lint` 检查。Zotero 不可访问时返回 `blocked`，不得视为一致。所有 `manage` 命令均返回标准 JSON 信封；`success` 只表示命令执行状态，`consistent` 表示一致性。`lint` 与 `validate` 的问题记录在 `consistent`，仅 `--strict` 会因一致性问题返回非零退出码。`backfill`、`bind`、`refresh`、`publish` 和 `tag` 默认不写入，必须先 `--dry-run` 预览，再用 `--yes` 确认；`backfill`、`bind`、`refresh` 和 `publish` 的实际 source 写入会先验证 wiki ZIP 备份。
 
 ### Obsidian 笔记操作
 

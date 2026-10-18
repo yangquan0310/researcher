@@ -17,6 +17,7 @@ from html import escape
 from html.parser import HTMLParser
 from datetime import datetime
 from pathlib import Path
+import yaml
 
 from scripts.utils import config, frontmatter, WIKI_ROOT
 
@@ -74,11 +75,27 @@ class WikiSourceManager:
 
     def pages(self) -> list[Path]:
         pages: list[Path] = []
-        for dirname in ["sources", "syntheses", "concepts", "entities", "reports"]:
+        for dirname in self.required_dirs:
             root = self.wiki_root / dirname
             if root.exists():
                 pages.extend(sorted(root.rglob("*.md")))
         return pages
+
+    def select_pages(self, paths: list[str] | None = None, allowed_dirs: set[str] | None = None) -> list[Path]:
+        """按 wiki 相对路径选择文件或目录，拒绝越界与空匹配。"""
+        pages = [p for p in self.pages() if not allowed_dirs or self.rel(p).split("/", 1)[0] in allowed_dirs]
+        if not paths:
+            return pages
+        selected: set[Path] = set()
+        for raw in paths:
+            value = raw.replace("\\", "/").rstrip("/")
+            if not value or value.startswith("/") or ":" in value or any(part in {"", ".", ".."} for part in value.split("/")):
+                raise ValueError(f"invalid wiki path: {raw}")
+            matches = [p for p in pages if self.rel(p) == value or self.rel(p).startswith(value + "/")]
+            if not matches:
+                raise ValueError(f"wiki path has no matching Markdown page: {raw}")
+            selected.update(matches)
+        return sorted(selected)
 
     def rel(self, path: Path) -> str:
         return path.relative_to(self.wiki_root).as_posix()
@@ -591,16 +608,16 @@ class WikiSourceManager:
             "source_file_missing": source_missing,
         }
 
-    def lint(self) -> dict:
-        """检查 YAML、页面标识、链接、命名与交叉引用规范。"""
+    def lint(self, paths: list[str] | None = None) -> dict:
+        """只检查 YAML 字段及链接语法，不核验目标或正文事实。"""
+        try:
+            selected = self.select_pages(paths)
+        except ValueError as exc:
+            return {"success": False, "consistent": None, "errors": [{"code": "invalid-path", "message": str(exc)}]}
         issues: list[dict] = []
-        page_ids: dict[str, list[str]] = {}
-        page_paths = {self.rel(path).removesuffix(".md") for path in self.pages()}
-        for path in self.pages():
+        wiki_names = {path.stem for path in [*self.pages(), *self.wiki_root.glob("*.md")]}
+        for path in selected:
             rel = self.rel(path)
-            if path.name == "index.md":
-                issues.append({"file": rel, "issue": "forbidden-index-file", "line": 1})
-                continue
             text = path.read_text(encoding="utf-8-sig", errors="ignore")
             if not text.startswith("---"):
                 issues.append({"file": rel, "issue": "missing-frontmatter", "line": 1})
@@ -610,69 +627,156 @@ class WikiSourceManager:
                 issues.append({"file": rel, "issue": "unclosed-frontmatter", "line": 1})
                 continue
             front = text[3:end]
-            for i, line in enumerate(front.splitlines(), start=2):
-                if re.match(r"^\s*(#|>|-|[A-Za-z0-9_-]+:|$)", line):
-                    continue
-                issues.append({"file": rel, "issue": "suspicious-frontmatter-line", "line": i})
-            metadata, body = frontmatter(text)
+            try:
+                metadata = yaml.safe_load(front)
+                if not isinstance(metadata, dict):
+                    raise ValueError("frontmatter must be a YAML mapping")
+            except (yaml.YAMLError, ValueError) as exc:
+                issues.append({"file": rel, "issue": "invalid-frontmatter-yaml", "line": 1, "message": str(exc)})
+                continue
+            _, body = frontmatter(text)
             self.lint_schema(rel, metadata, issues)
-            self.lint_cross_references(rel, metadata, body, issues)
-            page_id = clean(metadata.get("id"))
-            if page_id:
-                page_ids.setdefault(page_id, []).append(rel)
-            searchable_body = self._strip_code(body)
-            for match in re.finditer(r"!?\[\[([^\]|#]+)", searchable_body):
-                target = match.group(1).strip().replace("\\", "/")
-                if not target:
-                    continue
-                if target.startswith("/"):
-                    target = target.lstrip("/")
-                elif "/" not in target:
-                    target = f"{Path(rel).parent.as_posix()}/{target}".lstrip("./")
-                target_path = self.wiki_root / target
-                exists = target_path.is_file() if Path(target).suffix else target.removesuffix(".md") in page_paths
-                if not exists:
-                    line = text[:text.find(body) + match.start()].count("\n") + 1
-                    issues.append({"file": rel, "issue": "broken-wikilink", "line": line, "target": target})
-        for page_id, files in sorted(page_ids.items()):
-            if len(files) > 1:
-                for rel in files:
-                    issues.append({"file": rel, "issue": "duplicate-id", "id": page_id, "files": files})
+            body_offset = text.find(body, end + 4) if body else len(text)
+            self.lint_links(rel, body, text[:body_offset].count("\n"), wiki_names, issues)
         counts: dict[str, int] = {}
         for issue in issues:
             counts[issue["issue"]] = counts.get(issue["issue"], 0) + 1
-        return {"success": True, "consistent": not issues, "issue_count": len(issues), "issue_counts": counts, "issues": issues}
+        return {"success": True, "consistent": not issues, "scope": paths or ["all"], "pages_scanned": len(selected), "issue_count": len(issues), "issue_counts": counts, "issues": issues}
 
     def lint_schema(self, rel: str, metadata: dict, issues: list[dict]) -> None:
-        """按当前 wiki 约定检查各页面类型的最小 frontmatter。"""
+        """只检查 AGENTS.md 必要字段的存在与字段值格式。"""
+        expected = {"raw": "raw", "sources": "source", "syntheses": "synthesis", "concepts": "concept", "entities": "entity", "reports": "report"}[rel.split("/", 1)[0]]
         page_type = clean(metadata.get("pageType"))
-        for key in ("pageType", "id", "title"):
+        common = ("title", "pageType", "id", "createdAt", "updatedAt")
+        for key in common:
             if not clean(metadata.get(key)):
                 issues.append({"file": rel, "issue": "missing-required-field", "field": key})
-        if page_type == "source" and not clean(metadata.get("zotero_item_key")):
-            issues.append({"file": rel, "issue": "source-missing-zotero-binding", "field": "zotero_item_key"})
-        if page_type == "report":
-            for key in ("createdAt", "updatedAt", "scope"):
-                if not clean(metadata.get(key)):
-                    issues.append({"file": rel, "issue": "missing-required-field", "field": key})
+        for key in ("title", "pageType", "id"):
+            if metadata.get(key) is not None and not isinstance(metadata[key], str):
+                issues.append({"file": rel, "issue": "invalid-field-type", "field": key})
+        if page_type and page_type not in {"raw", "source", "synthesis", "concept", "entity", "report"}:
+            issues.append({"file": rel, "issue": "invalid-field-value", "field": "pageType", "value": page_type})
+        page_id = clean(metadata.get("id"))
+        if page_id and isinstance(metadata.get("id"), str) and (not page_type or not page_id.startswith(page_type + ".") or not page_id[len(page_type) + 1:].strip() or re.search(r"\s", page_id)):
+            issues.append({"file": rel, "issue": "invalid-page-id", "id": page_id})
+        for key in ("createdAt", "updatedAt"):
+            value = metadata.get(key)
+            if value is not None:
+                stamp = value.isoformat() if isinstance(value, datetime) else str(value)
+                valid = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+08:00", stamp))
+                try:
+                    datetime.fromisoformat(stamp)
+                except ValueError:
+                    valid = False
+                if not valid:
+                    issues.append({"file": rel, "issue": "invalid-timestamp", "field": key})
+        required = {"raw": ("rawType", "path"), "entity": ("entityType",), "report": ("scope",)}.get(expected, ())
+        for key in required:
+            if not clean(metadata.get(key)):
+                issues.append({"file": rel, "issue": "missing-required-field", "field": key})
+        if expected == "source":
+            # 未声明 Zotero 信息的页面可能是技术 source，不能仅凭正文猜测其性质。
+            if clean(metadata.get("zotero_item_key")) or clean(metadata.get("zotero_type")):
+                for key in ("zotero_item_key", "zotero_type"):
+                    if not clean(metadata.get(key)):
+                        issues.append({"file": rel, "issue": "missing-required-field", "field": key})
+        enums = {"rawType": {"article", "paper", "book", "note", "asset"}, "entityType": {"person", "organization", "project", "tool", "dataset", "place", "other"}, "zotero_type": {"paper", "review", "meta-analysis", "preprint", "lecture-notes", "report", "book-chapter", "book", "thesis"}}
+        for key, allowed in enums.items():
+            if key in metadata and clean(metadata[key]) and clean(metadata[key]) not in allowed:
+                issues.append({"file": rel, "issue": "invalid-field-value", "field": key, "value": str(metadata[key])})
 
-    def lint_cross_references(self, rel: str, metadata: dict, body: str, issues: list[dict]) -> None:
-        """禁止历史交叉引用标题，并要求相关链接区块处于正文末尾。"""
-        legacy = re.compile(r"^##\s+(Related|Related Pages|Referenced By|关联|关联页面|关联概念|关联实体|影响到的页面|可用于的综合方向|已核验来源页|已验证来源页)\s*$", re.M | re.I)
-        for match in legacy.finditer(body):
-            issues.append({"file": rel, "issue": "legacy-related-heading", "line": body[:match.start()].count("\n") + 1})
-        headings = list(re.finditer(r"^##\s+相关链接\s*$", body, re.M))
-        if len(headings) > 1:
-            issues.append({"file": rel, "issue": "duplicate-related-section"})
-        page_type = clean(metadata.get("pageType"))
-        if page_type != "source" and headings and body[headings[-1].end():].strip() and re.search(r"^##\s+", body[headings[-1].end():], re.M):
-            issues.append({"file": rel, "issue": "related-section-not-final"})
+    def lint_links(self, rel: str, body: str, line_offset: int, wiki_names: set[str], issues: list[dict]) -> None:
+        """检查链接记法和目标是否存在，不核验目标的语义或内容。"""
+        searchable = self._mask_code(body)
+
+        def flag(issue: str, offset: int) -> None:
+            issues.append({"file": rel, "issue": issue, "line": line_offset + searchable.count("\n", 0, offset) + 1})
+
+        cursor = 0
+        while match := re.search(r"\\?\[\[", searchable[cursor:]):
+            start = cursor + match.start()
+            opener_end = cursor + match.end()
+            escaped = searchable[start] == "\\"
+            if escaped:
+                flag("escaped-wikilink", start)
+            close = searchable.find("]]", opener_end)
+            newline = searchable.find("\n", opener_end)
+            if close < 0 or (newline >= 0 and newline < close):
+                flag("malformed-wikilink", start)
+                cursor = opener_end
+                continue
+            target = searchable[opener_end:close].split("|", 1)[0].strip()
+            if not target or "[[" in target:
+                flag("malformed-wikilink", start)
+            elif not escaped and not self._link_target_exists(rel, target, wiki_names, wikilink=True):
+                flag("broken-wikilink", start)
+            cursor = close + 2
+
+        for match in re.finditer(r"(?<!\\)!?\[(?:\\.|[^\]\\\n])*\]\(", searchable):
+            start = match.start()
+            depth = 1
+            pos = match.end()
+            while pos < len(searchable) and depth:
+                if searchable[pos] == "\\":
+                    pos += 2
+                    continue
+                if searchable[pos] == "(":
+                    depth += 1
+                elif searchable[pos] == ")":
+                    depth -= 1
+                pos += 1
+            destination = searchable[match.end():pos - 1].strip() if not depth else ""
+            if not destination:
+                flag("malformed-markdown-link", start)
+            elif not self._link_target_exists(rel, destination, wiki_names, wikilink=False):
+                flag("broken-markdown-link", start)
+
+    def _link_target_exists(self, rel: str, target: str, wiki_names: set[str], *, wikilink: bool) -> bool:
+        if not wikilink:
+            if target.startswith("<") and ">" in target:
+                target = target[1:target.index(">")]
+            else:
+                target = re.split(r"(?<!\\)\s+", target, maxsplit=1)[0]
+        target = urllib.parse.unquote(re.sub(r"\\([ ()])", r"\1", target).replace("\\", "/"))
+        if not target or target.startswith("#") or target.startswith("//") or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", target):
+            return True
+        target = target.split("#", 1)[0].split("?", 1)[0]
+        if not target:
+            return True
+        if wikilink and "/" not in target and Path(target).stem in wiki_names:
+            return True
+        root = self.wiki_root.resolve()
+        candidates = [root / target.lstrip("/")]
+        if not wikilink and not target.startswith("/"):
+            candidates.insert(0, root / Path(rel).parent / target)
+        for candidate in candidates:
+            candidate = candidate.resolve()
+            if not candidate.is_relative_to(root):
+                continue
+            if candidate.is_file() or (not candidate.suffix and candidate.with_suffix(".md").is_file()):
+                return True
+        return False
 
     @staticmethod
-    def _strip_code(text: str) -> str:
-        """移除代码示例，避免把演示性 wikilink 当成真实引用。"""
-        text = re.sub(r"(?ms)^```.*?^```", "", text)
-        return re.sub(r"`[^`\n]*`", "", text)
+    def _mask_code(text: str) -> str:
+        """遮盖代码但保留字符和换行位置，用于报告准确行号。"""
+        def mask(value: str) -> str:
+            return "".join("\n" if char == "\n" else " " for char in value)
+
+        lines: list[str] = []
+        fence: tuple[str, int] | None = None
+        for line in text.splitlines(keepends=True):
+            marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+            if fence:
+                lines.append(mask(line))
+                if re.match(r"^ {0,3}" + re.escape(fence[0]) + "{" + str(fence[1]) + r",}\s*$", line):
+                    fence = None
+            elif marker:
+                fence = (marker.group(1)[0], len(marker.group(1)))
+                lines.append(mask(line))
+            else:
+                lines.append(re.sub(r"(?<!\\)`[^`\n]*`", lambda m: mask(m.group()), line))
+        return "".join(lines)
 
     def query(
         self,
@@ -996,9 +1100,10 @@ class WikiSourceManager:
             "journalArticle": "paper",
             "preprint": "preprint",
             "book": "book",
-            "bookSection": "book",
+            "bookSection": "book-chapter",
             "conferencePaper": "paper",
-            "thesis": "paper",
+            "thesis": "thesis",
+            "report": "report",
         }
         return mapping.get(item_type or "", "paper")
 
@@ -1079,10 +1184,6 @@ class WikiSourceManager:
             lines.append(f"zotero_doi: {doi}")
         if raw_path:
             lines.append(f"raw_path: {raw_path}")
-        if doi:
-            lines.extend(["sourceIds:", f"  - doi/{doi}"])
-        else:
-            lines.append("sourceIds: []")
         lines.append("aliases:")
         lines.extend(f"  - {quote(alias)}" for alias in dict.fromkeys(alias_titles or [paper_title]))
         lines.extend(["---", "", f"# {page_title}", ""])
@@ -1178,16 +1279,6 @@ class WikiSourceManager:
             lines.append(f"zotero_parent_type: {self.kind(parent.get('itemType'))}")
         if parent_key:
             lines.extend(["zotero_refs:", f"  - key: {parent_key}", "    role: primary"])
-        source_ids = []
-        if doi:
-            source_ids.append(f"doi/{doi}")
-        if arxiv:
-            source_ids.append(f"arxiv/{arxiv}")
-        if source_ids:
-            lines.append("sourceIds:")
-            lines.extend(f"  - {sid}" for sid in source_ids)
-        else:
-            lines.append("sourceIds: []")
         lines.extend(["sources:", f"  - {source_path}", "---", "", f"# {title}", ""])
         lines.append(self.html_to_markdown(data.get("note", "")).strip())
         lines.append("")

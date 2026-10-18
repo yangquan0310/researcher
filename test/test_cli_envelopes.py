@@ -1,0 +1,149 @@
+import contextlib
+import io
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
+
+from scripts.main import main, standard_manage_result
+from scripts.search.base import Paper
+from scripts.search.cnki import CnkiSearcher
+from scripts.search.manager import SearchManager
+
+
+class CliEnvelopeTests(unittest.TestCase):
+    def test_search_success_uses_manage_envelope_fields(self):
+        paper = Paper(title="Test paper", doi="10.1234/test")
+
+        class FakeManager:
+            def __init__(self, cfg):
+                pass
+
+            def search(self, **kwargs):
+                return {"success": True, "primary_engine": "fake", "papers": [paper.to_dict()]}
+
+        stdout = io.StringIO()
+        with patch("scripts.main.config", return_value={}), patch("scripts.search.SearchManager", FakeManager):
+            with contextlib.redirect_stdout(stdout):
+                exit_code = main(["search", "--keyword", "test", "--dry-run"])
+
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(payload["action"], "search")
+        self.assertEqual(payload["items"], payload["papers"])
+        self.assertEqual(payload["stats"]["papers_count"], 1)
+        self.assertEqual(payload["scope"], "literature-search")
+        self.assertTrue(payload["dry_run"])
+        self.assertIsNotNone(payload["snapshot_at"])
+        self.assertEqual(payload["errors"], [])
+
+    def test_search_failure_is_one_json_envelope(self):
+        stdout = io.StringIO()
+        with patch("scripts.main.config", side_effect=RuntimeError("config unavailable")):
+            with contextlib.redirect_stdout(stdout):
+                exit_code = main(["search", "--keyword", "test", "--dry-run"])
+
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(exit_code, 1)
+        self.assertFalse(payload["success"])
+        self.assertEqual(payload["errors"][0]["code"], "operation-failed")
+        self.assertEqual(payload["items"], [])
+
+    def test_invalid_arguments_use_json_envelope(self):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            with self.assertRaises(SystemExit) as exc:
+                main(["search"])
+
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(exc.exception.code, 2)
+        self.assertEqual(payload["action"], "parse")
+        self.assertFalse(payload["success"])
+        self.assertEqual(payload["errors"][0]["code"], "invalid-arguments")
+
+    def test_manage_write_commands_default_to_preview(self):
+        commands = {
+            "backfill": (["manage", "backfill"], "backfill", ("all", None, None, True, False)),
+            "bind": (["manage", "bind", "--source-file", "sources/example.md", "--item-key", "ABCDEFGH"], "bind", ("sources/example.md", "ABCDEFGH", True, False)),
+            "refresh": (["manage", "refresh"], "refresh", (None, None, None, True, False)),
+            "publish": (["manage", "publish", "--source-file", "sources/example.md"], "publish", ("sources/example.md", None, None, True, False)),
+            "tag": (["manage", "tag"], "tag", (None, True, False)),
+        }
+        for name, (argv, method, arguments) in commands.items():
+            with self.subTest(command=name):
+                stdout = io.StringIO()
+                with patch("scripts.main.config", return_value={}):
+                    with patch("scripts.manage.WikiSourceManager"):
+                        with patch("scripts.manage.interoperability.InteroperabilityManager") as cls:
+                            getattr(cls.return_value, method).return_value = {"success": True, "dry_run": True}
+                            with contextlib.redirect_stdout(stdout):
+                                exit_code = main(argv)
+                            getattr(cls.return_value, method).assert_called_once_with(*arguments)
+                self.assertEqual(exit_code, 0)
+                self.assertTrue(json.loads(stdout.getvalue())["dry_run"])
+
+    def test_manage_action_keeps_subcommand_name(self):
+        result = standard_manage_result({"success": True, "action": "create"}, SimpleNamespace(manage_cmd="push"))
+        self.assertEqual(result["action"], "push")
+        self.assertEqual(result["operation"], "create")
+
+    def test_manage_push_defaults_to_preview(self):
+        stdout = io.StringIO()
+        with patch("scripts.main.config", return_value={}):
+            with patch("scripts.manage.WikiSourceManager") as cls:
+                cls.return_value.push.return_value = {"success": True, "dry_run": True, "items": [{"changes": {}}]}
+                with patch("scripts.manage.interoperability.InteroperabilityManager"):
+                    with contextlib.redirect_stdout(stdout):
+                        exit_code = main(["manage", "push", "--source-file", "sources/example.md"])
+                cls.return_value.push.assert_called_once_with(source_file="sources/example.md", item_key=None, yes=False, dry_run=True)
+
+        self.assertEqual(exit_code, 0)
+        self.assertTrue(json.loads(stdout.getvalue())["dry_run"])
+
+    def test_manage_pull_defaults_to_preview(self):
+        stdout = io.StringIO()
+        with patch("scripts.main.config", return_value={}):
+            with patch("scripts.manage.WikiSourceManager") as cls:
+                cls.return_value.pull.return_value = {"success": True, "dry_run": True, "items": [{"changes": {}}]}
+                with patch("scripts.manage.interoperability.InteroperabilityManager"):
+                    with contextlib.redirect_stdout(stdout):
+                        exit_code = main(["manage", "pull", "--item-key", "ABCDEFGH"])
+                cls.return_value.pull.assert_called_once_with(source_file=None, item_key="ABCDEFGH", yes=False, dry_run=True)
+        self.assertEqual(exit_code, 0)
+        self.assertTrue(json.loads(stdout.getvalue())["dry_run"])
+
+    def test_cnki_guidance_does_not_pollute_stdout(self):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            papers = CnkiSearcher({}).search(keyword="记忆")
+
+        self.assertEqual(papers, [])
+        self.assertEqual(stdout.getvalue(), "")
+        self.assertIn("浏览器", stderr.getvalue())
+
+    def test_multi_source_search_deduplicates_paper_objects(self):
+        class FakeSearcher:
+            def __init__(self, paper):
+                self.paper = paper
+
+            def search(self, **kwargs):
+                return [self.paper]
+
+        manager = SearchManager.__new__(SearchManager)
+        paper = Paper(title="Test paper", doi="10.1234/test")
+        manager.sources = {"first": FakeSearcher(paper), "second": FakeSearcher(paper)}
+
+        result = manager.search(keyword="test", sources=["first", "second"], write_report=False)
+
+        self.assertEqual(len(result["papers"]), 1)
+        self.assertEqual(result["deduplicated_count"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

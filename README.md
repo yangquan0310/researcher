@@ -5,7 +5,7 @@
 ## 能力边界
 
 - 外部检索：通过 Jina、Exa、Tavily MCP 发现网页与研究线索，并用 Semantic Scholar 检索和核验论文与引用元数据。
-- 本地知识库管理：通过 Zotero Web API 读取和同步条目、笔记、全文索引与标签；维护 `wiki/` 下的来源、综合笔记、概念、实体、报告和原始附件。
+- 本地知识库管理：通过 Zotero Web API 读取条目、笔记与全文索引，并对齐已绑定 source 的条目属性；维护 `wiki/` 下的来源、综合笔记、概念、实体、报告和原始附件。
 - 附件传递：坚果云通过 HTTPS WebDAV 传递普通文件，并保存 Zotero 存储型附件的 `.zip/.prop` 包；下载统一保存至 `wiki/raw/`。
 - 笔记内容操作：使用 Obsidian CLI 读取、创建、编辑 Markdown 笔记及其属性、标签、任务和链接。
 - RAG：通过 gbrain 的 MCP 或 CLI 入口生成 embedding，执行关键词检索、混合 RAG 查询与结构信息提取。
@@ -109,7 +109,7 @@ python src/scripts/main.py manage tag --dry-run
 
 `manage summarize` 只读 Zotero 条目并返回 JSON，不会创建或改写 source 页面。JSON 的 `yaml`、`bibliography`、`one_sentence_summary`、`key_points` 分别对应 source 页面 YAML 头、题录、一句话总结与关键内容；`abstract` 保留为可核验原文。默认使用 Zotero 的 `abstractNote`，可用 `--abstract` 显式覆盖。
 
-`manage audit` 读取 Zotero、`sources/` 和 `syntheses/`，报告缺失绑定、重复绑定、强标识符冲突、元数据漂移与反向 tag 缺失；`zotero_refs` 会按已绑定 source 回链，避免把有效引用误报为缺失。所有 `manage` 命令使用统一 JSON：`success` 表示命令是否成功执行，`consistent` 表示知识库是否一致；`lint` 与 `validate` 会保留 `success: true` 以便日常巡检，只有 `--strict` 会因一致性问题返回非零。`backfill`、`bind`、`refresh`、`publish` 与 `tag` 均需先预览，再以 `--yes` 明确确认写入；`bind`、`refresh`、`publish` 和 `backfill` 的实际 source 写入均先验证 wiki ZIP 备份。
+`manage audit` 只读检查 Zotero item 与 `sources/` 的绑定，不审计综合页正文或题录事实；`manage lint` 检查必要 YAML 字段及链接格式与断链，可用 `--path` 检查子集。顶层 `search` 与所有 `manage` 命令返回统一 JSON：`success` 表示执行状态，`consistent` 表示一致性；只有 `--strict` 会因一致性问题返回非零。`backfill`、`bind`、`refresh`、`publish` 与 `tag` 均需先预览，再以 `--yes` 确认写入；相关 source 写入按命令要求先验证 wiki ZIP 备份。
 
 ### Obsidian 笔记操作
 

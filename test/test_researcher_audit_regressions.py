@@ -11,7 +11,7 @@ from urllib.error import HTTPError
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(ROOT / "src")))
 
 from scripts.manage.manager import WikiSourceManager
 from scripts.manage.interoperability import InteroperabilityManager, normalize_doi, normalize_isbn
@@ -37,7 +37,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             (root / name).mkdir(exist_ok=True)
         return WikiSourceManager({"wiki_root": str(root)})
 
-    def test_lint_reports_duplicate_id_and_broken_link(self):
+    def test_lint_reports_broken_link_without_content_audit(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             manager = self.manager(root)
@@ -47,7 +47,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             result = manager.lint()
 
             issues = {issue["issue"] for issue in result["issues"]}
-            self.assertIn("duplicate-id", issues)
+            self.assertNotIn("duplicate-id", issues)
             self.assertIn("broken-wikilink", issues)
 
     def test_lint_accepts_existing_raw_attachment(self):
@@ -72,7 +72,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
             self.assertFalse(any(issue["issue"] == "broken-wikilink" for issue in issues))
 
-    def test_lint_reports_source_schema_and_legacy_related_heading(self):
+    def test_lint_checks_required_fields_not_source_content(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             manager = self.manager(root)
@@ -80,8 +80,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
             issues = {issue["issue"] for issue in manager.lint()["issues"]}
 
-            self.assertIn("source-missing-zotero-binding", issues)
-            self.assertIn("legacy-related-heading", issues)
+            self.assertIn("missing-required-field", issues)
+            self.assertNotIn("source-missing-zotero-binding", issues)
+            self.assertNotIn("legacy-related-heading", issues)
 
     def test_validate_allows_preserved_root_items(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -581,7 +582,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertEqual(pmid["pmid"], "12345678")
         self.assertEqual(isbn["isbn"], "0306406152")
 
-    def test_source_update_preserves_existing_source_ids(self):
+    def test_source_update_replaces_supplied_source_ids(self):
         from scripts.utils import frontmatter
 
         with tempfile.TemporaryDirectory() as temp:
@@ -597,7 +598,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             InteroperabilityManager(manager)._update_source(page, {"zotero_item_key": "NEW00001", "sourceIds": ["doi/10.1000/test", "pmid/12345678"]})
             metadata, _ = frontmatter(page.read_text(encoding="utf-8"))
 
-            self.assertEqual(metadata["sourceIds"], ["arxiv/2401.12345", "pmid/12345678", "doi/10.1000/test"])
+            self.assertEqual(metadata["sourceIds"], ["doi/10.1000/test", "pmid/12345678"])
 
     def test_public_cli_places_summarize_under_manage(self):
         parser = cli.build_parser()
@@ -627,7 +628,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 "publicationTitle": "心理学报",
                 "itemType": "journalArticle",
                 "url": "https://example.org/article",
-                "creators": [{"firstName": "小明", "lastName": "张"}],
+                "creators": [{"creatorType": "author", "firstName": "小明", "lastName": "张"}],
             },
         }
         manager.pdf.return_value = {"key": "PDF12345", "title": "全文 PDF"}
@@ -642,10 +643,10 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertEqual(result["item_key"], "ABCD1234")
         self.assertEqual(result["abstract_source"], "zotero_abstract")
         self.assertEqual(result["abstract"], "该研究检验网络使用与自传体记忆之间的关系。")
-        self.assertEqual(result["input_priority"], ["argument_abstract", "zotero_abstract"])
+        self.assertEqual(result["input_priority"], ["argument_abstract", "zotero_abstract", "bound_source_pdf_abstract"])
         self.assertEqual(result["yaml"]["pageType"], "source")
         self.assertEqual(result["yaml"]["zotero_item_key"], "ABCD1234")
-        self.assertEqual(result["yaml"]["sourceIds"], ["doi/10.1000/demo", "isbn/9787300000000"])
+        self.assertNotIn("sourceIds", result["yaml"])
         self.assertEqual(result["bibliography"]["title"], "记忆研究示例")
         self.assertEqual(result["bibliography"]["authors"], ["张, 小明"])
         self.assertEqual(result["bibliography"]["doi"], "10.1000/demo")

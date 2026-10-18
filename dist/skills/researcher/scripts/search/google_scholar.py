@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 import time
 from typing import List
 
@@ -54,14 +55,14 @@ class GoogleScholarSearcher(BaseSearcher):
             )
             html = resp.text
         except Exception as e:
-            print(f"[google_scholar] 请求失败，降级到 SemSch: {e}")
+            print(f"[google_scholar] 请求失败，降级到 SemSch: {e}", file=sys.stderr)
             return self._fallback.search(**kwargs)
 
         time.sleep(self.request_interval)
         papers = self._parse_html(html)
         if not papers:
             # 降级
-            print(f"[google_scholar] 0 结果，降级到 SemSch")
+            print("[google_scholar] 0 结果，降级到 SemSch", file=sys.stderr)
             return self._fallback.search(**kwargs)
         return papers[:limit]
 

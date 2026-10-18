@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import sys
 import time
 import urllib.parse
 import urllib.request
@@ -58,7 +59,7 @@ class ArxivSearcher(BaseSearcher):
             resp = urllib.request.urlopen(url, timeout=30)
             xml = resp.read()
         except Exception as e:
-            print(f"[arxiv] 请求失败: {e}")
+            print(f"[arxiv] 请求失败: {e}", file=sys.stderr)
             return []
 
         time.sleep(self.request_interval)
@@ -66,7 +67,7 @@ class ArxivSearcher(BaseSearcher):
         try:
             root = ET.fromstring(xml)
         except ET.ParseError as e:
-            print(f"[arxiv] XML 解析失败: {e}")
+            print(f"[arxiv] XML 解析失败: {e}", file=sys.stderr)
             return []
         for entry in root.findall("atom:entry", self.NS):
             title = entry.findtext("atom:title", "", self.NS).strip()

@@ -12,7 +12,7 @@
 
 其中 `manage summarize` 负责读取单个 Zotero 条目并生成结构化摘要；`manage` 还负责 wiki、Zotero 和 WebDAV 相关操作。
 
-所有 `manage` 命令均返回标准 JSON，包含 `schema_version`、`success`、`action`、`dry_run`、`snapshot_at`、`scope`、`consistent`、`stats`、`items`、`conflicts`、`errors` 与 `report_path`。`success` 仅表示命令是否执行完成；一致性问题通过 `consistent`、`conflicts` 与 `errors` 表示。只有 `--strict` 会因 `consistent: false` 返回非零退出码。
+顶层 `search` 与所有 `manage` 命令均返回标准 JSON，包含 `schema_version`、`success`、`action`、`dry_run`、`snapshot_at`、`scope`、`consistent`、`stats`、`items`、`conflicts`、`errors` 与 `report_path`。参数错误也返回 JSON；`--help` 保持人类可读。`success` 仅表示命令是否执行完成；只有 `--strict` 会因 `consistent: false` 返回非零退出码。
 
 ## 配置与备份
 
@@ -81,7 +81,7 @@ python src/scripts/main.py manage summarize --item-key RM4V9XK8 [--abstract "已
 
 | JSON 字段 | source 页面位置 | 说明 |
 |---|---|---|
-| `yaml` | YAML 头 | 包含 `pageType`、`id`、`title`、时间戳、Zotero 绑定、类型、`sourceIds` 和 `aliases`。 |
+| `yaml` | YAML 头 | 包含 `pageType`、`id`、`title`、时间戳、Zotero 绑定和类型；不生成已废弃的 `sourceIds`。 |
 | `bibliography` | `## 题录` | 标题、作者、年份、出处、卷期页、强标识符、URL 与 Zotero 信息。 |
 | `one_sentence_summary` | `## 一句话总结` | DeepSeek 根据摘要生成的 1-2 句核心结论。 |
 | `key_points` | `## 关键内容` | DeepSeek 根据摘要生成的 3-7 条关键发现、方法或结论。 |
@@ -129,16 +129,17 @@ python src/scripts/main.py manage validate --source-wiki <wiki-path>
 
 ## `manage lint`
 
-执行 wiki 内容检查。
+检查必要 YAML 字段及其格式、wikilink 和本地 Markdown 链接的语法与断链。不判断目标目录、正文事实、字段顺序或综合论断是否正确。
 
 ### 参数
 
-无额外参数。
+可重复指定 `--path <wiki 相对目录或 Markdown 文件>` 检查子集；不指定时检查全部核心目录。
 
 ### 示例
 
 ```powershell
 python src/scripts/main.py manage lint
+python src/scripts/main.py manage lint --path sources/example.md
 ```
 
 ## `manage list`
@@ -341,14 +342,15 @@ python src/scripts/main.py manage download --attachment-key ABCD1234 --target-pa
 
 ## `manage audit`
 
-只读审计 Zotero 顶层书目、`sources/` 和 `syntheses/`。默认通过 Zotero Web API 遍历全部顶层条目，排除附件、笔记、批注和删除项；API 不可用时返回阻塞错误，绝不据此给出一致结论。
+只读审计 Zotero 顶层书目与 `sources/` 的唯一绑定、失效 key、重复绑定及现有反向 tag 冲突；不核查题录内容或 `syntheses/`。默认通过 Zotero Web API 分页遍历顶层条目，排除附件、笔记、批注和删除项；API 不可用时返回阻塞错误，绝不据此给出一致结论。
 
 ```powershell
 python src/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
 python src/scripts/main.py manage audit --collection-key ABCD1234 --strict
+python src/scripts/main.py manage audit --path sources/example.md --item-key ABCD1234
 ```
 
-支持 `--scope`、`--collection-key`、`--report`、`--json` 与 `--strict`。审计报告会单独记录操作错误，Zotero 不可访问不视为一致。
+支持 `--scope`、`--collection-key`、可重复的 `--path` 与 `--item-key`、`--report`、`--json`、`--strict`。子集检查的 `stats.coverage` 为 `subset`，不能据此推断全库一致。审计报告会单独记录操作错误，Zotero 不可访问不视为一致。
 
 ## `manage backfill`、`bind`、`refresh`、`publish` 与 `tag`
 
