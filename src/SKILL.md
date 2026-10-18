@@ -149,7 +149,7 @@ python skills/scripts/main.py manage summarize --item-key RM4V9XK8
 
 ### 单篇摘要 JSON
 
-`manage summarize --item-key <key>` 先读取 Zotero 顶层条目的题录、`abstractNote` 与 PDF 附件元数据，再由 DeepSeek 仅根据摘要生成 JSON。返回中的 `yaml`、`bibliography`、`one_sentence_summary` 与 `key_points` 分别对应 source 页的 YAML 头、`## 题录`、`## 一句话总结` 与 `## 关键内容`；同时保留原始 `abstract` 以便核验。此命令只读，不创建或覆盖 `sources/*.md`。
+`manage summarize --item-key <key>` 先读取 Zotero 顶层条目的题录、`abstractNote` 与 PDF 附件元数据；若 Zotero 摘要缺失，则从唯一绑定 source 的 `raw_path` PDF 首页尝试提取以 `Abstract` 或 `摘要` 标注的摘要，再由 DeepSeek 仅根据摘要生成 JSON。返回中的 `yaml`、`bibliography`、`one_sentence_summary` 与 `key_points` 分别对应 source 页的 YAML 头、`## 题录`、`## 一句话总结` 与 `## 关键内容`；同时保留原始 `abstract` 以便核验。此命令只读，不创建或覆盖 `sources/*.md`。
 
 如需以已核验文本覆盖 Zotero 摘要，可显式提供 `--abstract`；缺少两者之一时命令会返回结构化错误，不会编造摘要内容。
 
