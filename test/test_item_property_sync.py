@@ -71,6 +71,42 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertEqual(result["items"][0]["changes"]["DOI"]["after"], "10.1234/old")
         self.manager.zotero_web_put.assert_not_called()
 
+    def test_push_previews_explicit_field_clear(self):
+        self.item["data"]["volume"] = "5"
+        result = self.manager.push(source_file="sources/example.md", clear_fields=["zotero_volume"])
+        self.assertTrue(result["success"])
+        self.assertTrue(result["dry_run"])
+        self.assertEqual(result["items"][0]["clear_fields"], ["zotero_volume"])
+        self.assertEqual(result["items"][0]["changes"]["volume"], {"before": "5", "after": None, "source_field": "zotero_volume"})
+        self.manager.zotero_web_put.assert_not_called()
+
+    def test_push_clears_explicit_field_and_verifies_readback(self):
+        self.item["data"]["volume"] = "5"
+        self.item["data"]["title"] = "Old title"
+        self.item["data"]["DOI"] = "10.1234/old"
+        updated = {**self.item, "version": 4, "data": {**self.item["data"], "version": 4, "volume": ""}}
+        self.manager.zotero_web_get.side_effect = [self.item, updated]
+        result = self.manager.push(source_file="sources/example.md", clear_fields=["zotero_volume"], yes=True, dry_run=False)
+        self.assertTrue(result["success"])
+        self.assertTrue(result["stats"]["written"])
+        args, kwargs = self.manager.zotero_web_put.call_args
+        self.assertNotIn("volume", args[1])
+        self.assertEqual(args[1]["title"], "Old title")
+        self.assertEqual(kwargs["version"], 3)
+
+    def test_push_rejects_clearing_nonempty_source_field(self):
+        self.source.write_text(self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_volume: '5'\nzotero_doi:"), encoding="utf-8")
+        result = self.manager.push(source_file="sources/example.md", clear_fields=["zotero_volume"])
+        self.assertFalse(result["success"])
+        self.assertEqual(result["errors"][0]["code"], "clear-field-not-empty-in-source")
+        self.manager.zotero_web_get.assert_not_called()
+
+    def test_push_rejects_unmapped_clear_field(self):
+        result = self.manager.push(source_file="sources/example.md", clear_fields=["zotero_item_key"])
+        self.assertFalse(result["success"])
+        self.assertEqual(result["errors"][0]["code"], "unsupported-clear-field")
+        self.manager.zotero_web_get.assert_not_called()
+
     def test_push_uses_version_and_verifies_readback(self):
         updated = {**self.item, "version": 4, "data": {**self.item["data"], "title": "Old title", "DOI": "10.1234/old", "version": 4}}
         self.manager.zotero_web_get.side_effect = [self.item, updated]
