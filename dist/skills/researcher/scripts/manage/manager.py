@@ -567,10 +567,10 @@ class WikiSourceManager:
         from scripts.manage.property_sync import ItemPropertySync
         return ItemPropertySync(self).pull(source_file=source_file, item_key=item_key, dry_run=dry_run, yes=yes)
 
-    def push(self, source_file: str | None = None, item_key: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
+    def push(self, source_file: str | None = None, item_key: str | None = None, dry_run: bool = True, yes: bool = False, clear_fields: list[str] | None = None) -> dict:
         """从单篇 source 推送已映射属性到 Zotero 顶层 item。"""
         from scripts.manage.property_sync import ItemPropertySync
-        return ItemPropertySync(self).push(source_file=source_file, item_key=item_key, dry_run=dry_run, yes=yes)
+        return ItemPropertySync(self).push(source_file=source_file, item_key=item_key, dry_run=dry_run, yes=yes, clear_fields=clear_fields)
 
     def validate(self, source_wiki: str | None = None) -> dict:
         """Validate six-directory Codex wiki structure and forbidden root items."""
@@ -1062,6 +1062,25 @@ class WikiSourceManager:
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
             raise RuntimeError(f"Zotero Web API PUT failed: HTTP {exc.code}: {body}") from exc
+
+    def zotero_web_patch(self, path: str, payload: object, version: object | None = None) -> dict:
+        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        extra = {}
+        if version:
+            extra["If-Unmodified-Since-Version"] = str(version)
+        req = urllib.request.Request(
+            self.zotero_web_base() + path,
+            data=data,
+            method="PATCH",
+            headers=self.zotero_web_headers(extra),
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as response:
+                raw = response.read().decode("utf-8", errors="replace")
+                return json.loads(raw) if raw.strip() else {}
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Zotero Web API PATCH failed: HTTP {exc.code}: {body}") from exc
 
     def zotero_web_raw(self, path: str) -> str:
         req = urllib.request.Request(self.zotero_web_base() + path, headers=self.zotero_web_headers())

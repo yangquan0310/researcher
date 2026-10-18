@@ -106,6 +106,7 @@ def cmd_manage(args, cfg):
             item_key=args.item_key,
             yes=args.yes,
             dry_run=args.dry_run or not args.yes,
+            clear_fields=args.clear_field,
         )
     if args.manage_cmd == "upload":
         from scripts.manage.attachments import AttachmentManager
@@ -186,6 +187,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_push = sp.add_parser("push", help="从已绑定 source 更新 Zotero 顶层 item 属性")
     sp_push.add_argument("--source-file", help="sources/ 中已有的页面")
     sp_push.add_argument("--item-key", help="已唯一绑定的 Zotero item key")
+    sp_push.add_argument("--clear-field", action="append", default=[], help="显式清除映射字段；填写 source YAML 字段名，可重复指定")
     sp_push.add_argument("--yes", action="store_true")
     sp_push.add_argument("--dry-run", action="store_true")
     sp_upload = sp.add_parser("upload", help="上传 PDF 等 WebDAV 附件")

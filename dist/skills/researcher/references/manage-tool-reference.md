@@ -47,21 +47,23 @@
 
 ## 来源与 Zotero 操作
 
+除下列映射字段外，source YAML 的 `zotero_publication_title` 与 Zotero 的 `publicationTitle` 双向对齐，用于期刊名或其他出版载体名称；它与文章题名 `title` 是不同字段。
+
 | 命令 | 输入 | 主要输出和写入边界 |
 |---|---|---|
-| `manage summarize` | `--item-key <key>`，可选 `--abstract <已核验摘要>` | 返回 Zotero 元数据、摘要、候选 YAML、题录、一句话总结与关键内容的 JSON；只读，不直接改 source |
+| `manage summarize` | `--item-key <key>`，可选 `--abstract <已核验摘要>` | 优先使用显式摘要或 Zotero 摘要；两者缺失时尝试从唯一绑定 source 的 `raw_path` PDF 首页提取英文或中文摘要，返回元数据、摘要、候选 YAML、题录、一句话总结与关键内容 JSON；只读，不直接改 source |
 | `manage add` | `--item-key <key>`，可选 `--slug`、`--title`、`--note-title`、`--no-fulltext`、`--overwrite`、`--dry-run` | 返回拟创建或已创建 source 的路径/状态；不带 `--dry-run` 可写入 source |
 | `manage pull` | `--source-file sources/<文件>.md` 或 `--item-key <key>`，可选 `--dry-run`、`--yes` | 从唯一绑定的 Zotero 顶层 item 拉取属性到 source YAML；默认预览，`--yes` 才写入；不修改正文、子笔记或附件 |
-| `manage push` | `--source-file sources/<文件>.md` 或 `--item-key <key>`，可选 `--dry-run`、`--yes` | 将 source YAML 中明确映射的非空属性更新到对应 Zotero item；默认预览，`--yes` 才按版本写入并回读；不推送正文、子笔记或附件 |
+| `manage push` | `--source-file sources/<文件>.md` 或 `--item-key <key>`，可选重复 `--clear-field <source YAML 字段>`、`--dry-run`、`--yes` | 将 source YAML 中明确映射的非空属性更新到对应 Zotero item；指定 `--clear-field` 可请求清除映射属性，但 source 对应字段必须为空；默认预览，`--yes` 才以带版本条件的局部更新写入并回读；不推送正文、子笔记或附件 |
 | `manage backfill` | 可选 `--scope`、`--collection-key`、`--from-report`、`--dry-run`、`--yes` | 从 audit 的缺 source 项预览或补建 source；返回 `items` 与 `stats.planned` |
 | `manage bind` | `--source-file <路径>`、`--item-key <key>`、可选 `--dry-run`、`--yes` | 比对身份后预览或写入绑定；返回 `items[].changes` 或 `conflicts` |
 | `manage refresh` | 可选 `--source-file`、`--item-key` 或 `--from-report`、`--dry-run`、`--yes`；三种目标都不指定时处理全部 source | 从 Zotero 刷新 source 的允许字段；返回逐页 `items[].changes` 与失败信息 |
 | `manage publish` | `--source-file <路径>`，`--ris <文件>` 或 `--bibtex <文件>`，可选 `--dry-run`、`--yes` | 核验强标识符和重复条目后预览或新建 Zotero item；返回候选 payload、冲突或新 item key |
 | `manage tag` | 可选 `--from-report`、`--dry-run`、`--yes` | 对 audit 发现的缺失反向 tag 预览或补写；返回 item key 与 tag |
 
-`pull/push` 的属性映射为：`title` ↔ `title`，`zotero_doi` ↔ `DOI`，`zotero_issn` ↔ `ISSN`，`zotero_isbn` ↔ `ISBN`，`zotero_url` ↔ `url`，`zotero_volume` ↔ `volume`，`zotero_issue` ↔ `issue`，`zotero_pages` ↔ `pages`，`zotero_publisher` ↔ `publisher`，`zotero_place` ↔ `place`，`zotero_edition` ↔ `edition`，`zotero_series` ↔ `series`，`zotero_num_pages` ↔ `numPages`。`pull` 还对齐 `zotero_item_key`、`zotero_type` 和 Zotero 可提供的 `zotero_citekey`；`push` 不改 item key、类型、citekey、作者、年份、标签或附件。空值不自动清除另一端已有属性，缺失绑定或重复绑定必须先处理。Zotero 多值 `ISSN` 中已包含 source 的 `zotero_issn` 时视为对齐，不用单个编号覆盖其他编号；多值冲突则阻止 `push` 写入。
+`pull/push` 的属性映射为：`title` ↔ `title`，`zotero_doi` ↔ `DOI`，`zotero_issn` ↔ `ISSN`，`zotero_isbn` ↔ `ISBN`，`zotero_url` ↔ `url`，`zotero_volume` ↔ `volume`，`zotero_issue` ↔ `issue`，`zotero_pages` ↔ `pages`，`zotero_publisher` ↔ `publisher`，`zotero_place` ↔ `place`，`zotero_edition` ↔ `edition`，`zotero_series` ↔ `series`，`zotero_num_pages` ↔ `numPages`。`pull` 还对齐 `zotero_item_key`、`zotero_type` 和 Zotero 可提供的 `zotero_citekey`；`push` 不改 item key、类型、citekey、作者、年份、标签或附件。空值默认不清除另一端已有属性；如需清除，只能对映射字段显式重复指定 `--clear-field <source YAML 字段>`，并且 source 中对应属性必须为空。清除请求会在预览中显示，只有 `--yes` 才执行；`push` 使用带版本条件的局部 `PATCH`，普通字段只发送变更值，显式清除字段发送空字符串，随后回读验证，不重传未修改属性。缺失绑定、重复绑定、字段不支持或 source 字段非空均阻止写入。Zotero 多值 `ISSN` 中已包含 source 的 `zotero_issn` 时视为对齐，不用单个编号覆盖其他编号；多值冲突则阻止 `push` 写入。
 
-`pull`、`push`、`backfill`、`bind`、`refresh`、`publish`、`tag` 的默认行为是预览，实际写入要求 `--yes`；`add` 默认可写入，需主动加 `--dry-run` 预览。执行实际 source 写入前，部分互通命令还会做 wiki 备份；备份路径可能出现在 `stats` 中。
+`pull`、`push`、`backfill`、`bind`、`refresh`、`publish`、`tag` 的默认行为是预览，实际写入要求 `--yes`；`add` 默认可写入，需主动加 `--dry-run` 预览。互通写入默认按 `backup.enabled: true` 创建并校验 wiki ZIP 备份；显式设为 `false` 时跳过备份，结果中的 `stats.backup_path` 为 `null`。启用时备份路径可能出现在 `stats` 中。
 
 ## 附件命令
 

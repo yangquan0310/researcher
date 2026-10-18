@@ -601,6 +601,8 @@ class InteroperabilityManager:
 
     def _backup(self):
         backup_cfg = self.m.cfg.get("backup", {})
+        if backup_cfg.get("enabled", True) is False:
+            return None
         configured_path = backup_cfg.get("path") or self.m.cfg.get("backup_path") or "reports/researcher-wiki-backup-latest.zip"
         path = Path(configured_path).expanduser()
         if not path.is_absolute():

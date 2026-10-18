@@ -16,6 +16,7 @@
         "forbidden_root_items": []
     },
     "backup": {
+        "enabled": true,
         "path": "reports/researcher-wiki-backup-latest.zip",
         "exclude": ["raw/assets"]
     },
