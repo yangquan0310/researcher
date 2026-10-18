@@ -194,14 +194,14 @@ class ItemPropertySync:
         version = item.get("version") or data.get("version")
         if version is None:
             return self._error("push", "missing-zotero-version", "Zotero item 缺少版本号，禁止覆盖写入")
-        payload = dict(data)
+        payload = {}
         for field, change in changes.items():
             if field in clear_item_fields:
-                payload.pop(field, None)
+                payload[field] = ""
             else:
                 payload[field] = change["after"]
         try:
-            self.m.zotero_web_put(f"/items/{urllib.parse.quote(row['zotero_item_key'])}", payload, version=version)
+            self.m.zotero_web_patch(f"/items/{urllib.parse.quote(row['zotero_item_key'])}", payload, version=version)
             updated = self.m.zotero_web_get(f"/items/{urllib.parse.quote(row['zotero_item_key'])}")
         except RuntimeError as exc:
             return self._error("push", "zotero-write-or-readback-failed", str(exc))
