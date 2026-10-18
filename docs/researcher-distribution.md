@@ -22,6 +22,7 @@
 - 顶层 `search` 与所有 `manage` 命令返回统一 JSON；`success` 表示执行状态，`consistent` 表示结构或绑定一致性，只有 `--strict` 会因一致性问题返回非零。
 - Zotero 全库读取、条目、笔记、全文索引和写入统一使用 Web API；不可访问时返回 `blocked`。
 - 写入类命令先用 `--dry-run` 预览，再用 `--yes` 确认；不覆盖 source 的人工正文。
+- wiki ZIP 备份可由 `backup.enabled` 控制；默认为启用，以保留既有安全行为。用户明确使用其他同步/备份机制时，可在本地 `scripts/config.json` 设为 `false`；发布同步必须保留用户现有配置文件。
 - 坚果云附件通过 HTTPS WebDAV 传递；已有 Zotero 存储型附件按 `.zip/.prop` 包处理。
 
 ## 发布范围

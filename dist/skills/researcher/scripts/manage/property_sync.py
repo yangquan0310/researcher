@@ -14,6 +14,7 @@ from scripts.utils import frontmatter
 
 SOURCE_TO_ITEM = {
     "title": "title",
+    "zotero_publication_title": "publicationTitle",
     "zotero_doi": "DOI",
     "zotero_issn": "ISSN",
     "zotero_isbn": "ISBN",
@@ -136,11 +137,18 @@ class ItemPropertySync:
             self._write_source_fields(path, {field: change["after"] for field, change in changes.items()})
         return {"success": True, "action": "pull", "dry_run": dry_run or not yes, "consistent": not conflicts, "items": [preview], "conflicts": conflicts, "stats": {"fields_changed": len(changes), "written": bool(changes and yes and not dry_run)}}
 
-    def push(self, source_file: str | None = None, item_key: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
+    def push(self, source_file: str | None = None, item_key: str | None = None, dry_run: bool = True, yes: bool = False, clear_fields: list[str] | None = None) -> dict:
         resolved = self._source("push", source_file, item_key)
         if isinstance(resolved, dict):
             return resolved
         _, row, meta, _ = resolved
+        clear_fields = list(dict.fromkeys(clear_fields or []))
+        invalid = [field for field in clear_fields if field not in SOURCE_TO_ITEM]
+        if invalid:
+            return self._error("push", "unsupported-clear-field", f"只能清除映射字段：{', '.join(invalid)}")
+        populated = [field for field in clear_fields if clean(meta.get(field))]
+        if populated:
+            return self._error("push", "clear-field-not-empty-in-source", f"source 对应字段必须为空才能显式清除：{', '.join(populated)}")
         fetched = self._item("push", row["zotero_item_key"])
         if isinstance(fetched, dict):
             return fetched
@@ -148,7 +156,14 @@ class ItemPropertySync:
         changes = {}
         unsupported = []
         conflicts = []
+        clear_item_fields = {SOURCE_TO_ITEM[field] for field in clear_fields}
         for source_field, item_field in SOURCE_TO_ITEM.items():
+            if source_field in clear_fields:
+                if item_field not in data:
+                    unsupported.append({"source_field": source_field, "zotero_field": item_field})
+                elif clean(data.get(item_field)):
+                    changes[item_field] = {"before": data.get(item_field), "after": None, "source_field": source_field}
+                continue
             value = clean(meta.get(source_field))
             if not value:
                 continue
@@ -170,7 +185,7 @@ class ItemPropertySync:
                     continue
             if clean(data.get(item_field)) != value:
                 changes[item_field] = {"before": data.get(item_field), "after": value, "source_field": source_field}
-        preview = {"file": row["file"], "zotero_item_key": row["zotero_item_key"], "changes": changes, "unsupported_fields": unsupported}
+        preview = {"file": row["file"], "zotero_item_key": row["zotero_item_key"], "changes": changes, "clear_fields": clear_fields, "unsupported_fields": unsupported}
         if conflicts:
             return {"success": False, "action": "push", "dry_run": True, "consistent": False, "items": [preview], "conflicts": conflicts, "errors": [{"code": "multivalue-issn-conflict", "message": "需先裁定 Zotero 的多值 ISSN 与 source 属性"}]}
         if unsupported:
@@ -180,16 +195,19 @@ class ItemPropertySync:
         version = item.get("version") or data.get("version")
         if version is None:
             return self._error("push", "missing-zotero-version", "Zotero item 缺少版本号，禁止覆盖写入")
-        payload = dict(data)
+        payload = {}
         for field, change in changes.items():
-            payload[field] = change["after"]
+            if field in clear_item_fields:
+                payload[field] = ""
+            else:
+                payload[field] = change["after"]
         try:
-            self.m.zotero_web_put(f"/items/{urllib.parse.quote(row['zotero_item_key'])}", payload, version=version)
+            self.m.zotero_web_patch(f"/items/{urllib.parse.quote(row['zotero_item_key'])}", payload, version=version)
             updated = self.m.zotero_web_get(f"/items/{urllib.parse.quote(row['zotero_item_key'])}")
         except RuntimeError as exc:
             return self._error("push", "zotero-write-or-readback-failed", str(exc))
         updated_data = updated.get("data", updated) if isinstance(updated, dict) else {}
-        mismatches = [field for field, change in changes.items() if clean(updated_data.get(field)) != change["after"]]
+        mismatches = [field for field, change in changes.items() if clean(updated_data.get(field)) != clean(change["after"])]
         if mismatches:
             return {"success": False, "action": "push", "dry_run": False, "items": [preview], "errors": [{"code": "zotero-readback-mismatch", "fields": mismatches, "message": "写入后回读字段不一致；请人工核查"}]}
         return {"success": True, "action": "push", "dry_run": False, "items": [preview], "stats": {"fields_changed": len(changes), "written": True}}

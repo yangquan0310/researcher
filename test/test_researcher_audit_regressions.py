@@ -352,6 +352,30 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertEqual(payload["creators"][1]["lastName"], "王")
             self.assertEqual(payload["creators"][1]["firstName"], "小明")
 
+    def test_backup_can_be_disabled_without_creating_zip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            backup_path = root / "reports" / "researcher-wiki-backup-latest.zip"
+            manager.cfg["backup"] = {"enabled": False, "path": str(backup_path)}
+
+            result = InteroperabilityManager(manager)._backup()
+
+            self.assertIsNone(result)
+            self.assertFalse(backup_path.exists())
+
+    def test_backup_remains_enabled_by_default(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = self.manager(root)
+            backup_path = root / "reports" / "wiki.zip"
+            manager.cfg["backup"] = {"path": "reports/wiki.zip"}
+
+            result = InteroperabilityManager(manager)._backup()
+
+            self.assertEqual(result, str(backup_path))
+            self.assertTrue(backup_path.is_file())
+
     def test_audit_resolves_zotero_refs_to_bound_source(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
