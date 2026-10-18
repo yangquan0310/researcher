@@ -118,6 +118,155 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertEqual(result["abstract"], "Evidence-backed memory.")
         self.assertEqual(result["abstract_evidence_path"], "raw/papers/test.pdf")
 
+    def test_summarize_uses_chinese_ocr_when_bound_pdf_has_no_extractable_abstract(self):
+        sources_dir = Path(self.temp_dir.name) / "sources"
+        raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
+        sources_dir.mkdir()
+        raw_dir.mkdir(parents=True)
+        (raw_dir / "scan.pdf").write_bytes(b"test fixture")
+        (sources_dir / "scan.md").write_text(
+            "---\ntitle: 测试论文\npageType: source\nid: source.test\n"
+            "zotero_item_key: ABCDEFGH\nzotero_type: paper\n"
+            "raw_path: raw/papers/scan.pdf\n---\n",
+            encoding="utf-8",
+        )
+        summarizer = Summarizer(self.cfg)
+        item = {
+            "key": "ABCDEFGH",
+            "data": {
+                "title": "测试论文",
+                "itemType": "journalArticle",
+                "abstractNote": "",
+                "creators": [],
+            },
+            "identifiers": {"doi": "10.1234/example"},
+        }
+        plain_extraction = {
+            "success": True,
+            "page_count": 3,
+            "page_texts": ["", "", ""],
+            "layout_page_texts": ["", "", ""],
+            "image_ocr": [],
+        }
+        ocr_extraction = {
+            "success": True,
+            "page_count": 3,
+            "page_texts": ["", "", ""],
+            "image_ocr": [
+                {
+                    "page": 1,
+                    "text": "摘要\n本文基于实验检验时间知觉中的注意调节过程，并报告相关脑电结果。\n"
+                    "结果表明，注意分配影响时间判断。\n关键词\n时间知觉；注意",
+                }
+            ],
+        }
+        generated = {"one_sentence_summary": "测试总结。", "key_points": ["关键点"]}
+        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
+                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+                patch.object(
+                    Summarizer,
+                    "_extract_pdf",
+                    side_effect=[plain_extraction, ocr_extraction],
+                ) as extract_pdf, \
+                patch.object(summarizer, "_call_deepseek", return_value=generated):
+            result = summarizer.summarize("ABCDEFGH")
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["abstract_source"], "source_pdf_abstract")
+        self.assertEqual(result["abstract"], "本文基于实验检验时间知觉中的注意调节过程，并报告相关脑电结果。 结果表明，注意分配影响时间判断。")
+        self.assertEqual(result["abstract_evidence_path"], "raw/papers/scan.pdf")
+        self.assertEqual(extract_pdf.call_count, 2)
+        self.assertEqual(extract_pdf.call_args_list[1].kwargs, {"ocr": True, "max_pages": 3})
+
+    def test_pdf_ocr_uses_available_languages_and_honors_page_limit(self):
+        from types import SimpleNamespace
+
+        from pypdf import PdfWriter
+
+        pdf_path = Path(self.temp_dir.name) / "image-only.pdf"
+        writer = PdfWriter()
+        for _ in range(4):
+            writer.add_blank_page(width=72, height=72)
+        with pdf_path.open("wb") as stream:
+            writer.write(stream)
+
+        class FakeImage:
+            def save(self, path):
+                Path(path).write_bytes(b"image")
+
+        class FakeBitmap:
+            def to_pil(self):
+                return FakeImage()
+
+        class FakePage:
+            def render(self, scale):
+                return FakeBitmap()
+
+        class FakePdfiumDocument(list):
+            def __init__(self, _path):
+                super().__init__([FakePage() for _ in range(4)])
+
+        responses = [
+            SimpleNamespace(
+                returncode=0,
+                stdout="List of available languages in tessdata directory:\neng\nchi_sim\n",
+                stderr="",
+            ),
+            SimpleNamespace(returncode=0, stdout="摘要页一", stderr=""),
+            SimpleNamespace(returncode=0, stdout="摘要页二", stderr=""),
+        ]
+        with patch.dict(
+            sys.modules,
+            {"pypdfium2": SimpleNamespace(PdfDocument=FakePdfiumDocument)},
+        ), patch("subprocess.run", side_effect=responses) as run:
+            result = Summarizer(self.cfg)._extract_pdf(str(pdf_path), ocr=True, max_pages=2)
+
+        self.assertEqual(result["page_count"], 2)
+        self.assertEqual([page["page"] for page in result["image_ocr"]], [1, 2])
+        self.assertEqual(run.call_count, 3)
+        for call in run.call_args_list[1:]:
+            self.assertEqual(call.args[0][-2:], ["-l", "chi_sim+eng"])
+            self.assertFalse(Path(call.args[0][1]).parent.exists())
+
+    def test_bound_pdf_abstract_reports_ocr_runtime_failure(self):
+        from types import SimpleNamespace
+
+        sources_dir = Path(self.temp_dir.name) / "sources"
+        raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
+        sources_dir.mkdir()
+        raw_dir.mkdir(parents=True)
+        (raw_dir / "scan.pdf").write_bytes(b"test fixture")
+        (sources_dir / "scan.md").write_text(
+            "---\ntitle: 测试论文\npageType: source\nid: source.test\n"
+            "zotero_item_key: ABCDEFGH\nzotero_type: paper\n"
+            "raw_path: raw/papers/scan.pdf\n---\n",
+            encoding="utf-8",
+        )
+        manager = SimpleNamespace(
+            list=lambda: [{"zotero_item_key": "ABCDEFGH", "file": "scan.md"}],
+            sources_dir=sources_dir,
+            wiki_root=Path(self.temp_dir.name),
+        )
+        plain_extraction = {
+            "success": True,
+            "page_texts": [""],
+            "layout_page_texts": [""],
+        }
+        ocr_failure = {
+            "success": True,
+            "image_ocr": [],
+            "image_ocr_error": "Tesseract 未安装 chi_sim 或 eng 语言数据",
+        }
+        with patch.object(
+            Summarizer,
+            "_extract_pdf",
+            side_effect=[plain_extraction, ocr_failure],
+        ):
+            result = Summarizer(self.cfg)._bound_source_pdf_abstract(manager, "ABCDEFGH")
+
+        self.assertIsNone(result["abstract"])
+        self.assertEqual(result["error"], ocr_failure["image_ocr_error"])
+
     def test_summarize_uses_unlabelled_layout_abstract_from_bound_source_pdf(self):
         sources_dir = Path(self.temp_dir.name) / "sources"
         raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
