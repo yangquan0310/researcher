@@ -47,6 +47,8 @@
 
 ## 来源与 Zotero 操作
 
+除下列映射字段外，source YAML 的 `zotero_publication_title` 与 Zotero 的 `publicationTitle` 双向对齐，用于期刊名或其他出版载体名称；它与文章题名 `title` 是不同字段。
+
 | 命令 | 输入 | 主要输出和写入边界 |
 |---|---|---|
 | `manage summarize` | `--item-key <key>`，可选 `--abstract <已核验摘要>` | 优先使用显式摘要或 Zotero 摘要；两者缺失时尝试从唯一绑定 source 的 `raw_path` PDF 首页提取英文或中文摘要，返回元数据、摘要、候选 YAML、题录、一句话总结与关键内容 JSON；只读，不直接改 source |
