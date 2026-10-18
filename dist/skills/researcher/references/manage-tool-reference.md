@@ -59,7 +59,7 @@
 | `manage publish` | `--source-file <路径>`，`--ris <文件>` 或 `--bibtex <文件>`，可选 `--dry-run`、`--yes` | 核验强标识符和重复条目后预览或新建 Zotero item；返回候选 payload、冲突或新 item key |
 | `manage tag` | 可选 `--from-report`、`--dry-run`、`--yes` | 对 audit 发现的缺失反向 tag 预览或补写；返回 item key 与 tag |
 
-`pull/push` 的属性映射为：`title` ↔ `title`，`zotero_doi` ↔ `DOI`，`zotero_issn` ↔ `ISSN`，`zotero_isbn` ↔ `ISBN`，`zotero_url` ↔ `url`，`zotero_volume` ↔ `volume`，`zotero_issue` ↔ `issue`，`zotero_pages` ↔ `pages`，`zotero_publisher` ↔ `publisher`，`zotero_place` ↔ `place`，`zotero_edition` ↔ `edition`，`zotero_series` ↔ `series`，`zotero_num_pages` ↔ `numPages`。`pull` 还对齐 `zotero_item_key`、`zotero_type` 和 Zotero 可提供的 `zotero_citekey`；`push` 不改 item key、类型、citekey、作者、年份、标签或附件。空值不自动清除另一端已有属性，缺失绑定或重复绑定必须先处理。
+`pull/push` 的属性映射为：`title` ↔ `title`，`zotero_doi` ↔ `DOI`，`zotero_issn` ↔ `ISSN`，`zotero_isbn` ↔ `ISBN`，`zotero_url` ↔ `url`，`zotero_volume` ↔ `volume`，`zotero_issue` ↔ `issue`，`zotero_pages` ↔ `pages`，`zotero_publisher` ↔ `publisher`，`zotero_place` ↔ `place`，`zotero_edition` ↔ `edition`，`zotero_series` ↔ `series`，`zotero_num_pages` ↔ `numPages`。`pull` 还对齐 `zotero_item_key`、`zotero_type` 和 Zotero 可提供的 `zotero_citekey`；`push` 不改 item key、类型、citekey、作者、年份、标签或附件。空值不自动清除另一端已有属性，缺失绑定或重复绑定必须先处理。Zotero 多值 `ISSN` 中已包含 source 的 `zotero_issn` 时视为对齐，不用单个编号覆盖其他编号；多值冲突则阻止 `push` 写入。
 
 `pull`、`push`、`backfill`、`bind`、`refresh`、`publish`、`tag` 的默认行为是预览，实际写入要求 `--yes`；`add` 默认可写入，需主动加 `--dry-run` 预览。执行实际 source 写入前，部分互通命令还会做 wiki 备份；备份路径可能出现在 `stats` 中。
 
