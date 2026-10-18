@@ -100,7 +100,7 @@ class CliEnvelopeTests(unittest.TestCase):
                 with patch("scripts.manage.interoperability.InteroperabilityManager"):
                     with contextlib.redirect_stdout(stdout):
                         exit_code = main(["manage", "push", "--source-file", "sources/example.md"])
-                cls.return_value.push.assert_called_once_with(source_file="sources/example.md", item_key=None, yes=False, dry_run=True)
+                cls.return_value.push.assert_called_once_with(source_file="sources/example.md", item_key=None, yes=False, dry_run=True, clear_fields=[])
 
         self.assertEqual(exit_code, 0)
         self.assertTrue(json.loads(stdout.getvalue())["dry_run"])
@@ -114,6 +114,25 @@ class CliEnvelopeTests(unittest.TestCase):
                     with contextlib.redirect_stdout(stdout):
                         exit_code = main(["manage", "pull", "--item-key", "ABCDEFGH"])
                 cls.return_value.pull.assert_called_once_with(source_file=None, item_key="ABCDEFGH", yes=False, dry_run=True)
+        self.assertEqual(exit_code, 0)
+        self.assertTrue(json.loads(stdout.getvalue())["dry_run"])
+
+    def test_manage_push_passes_explicit_clear_fields(self):
+        stdout = io.StringIO()
+        with patch("scripts.main.config", return_value={}):
+            with patch("scripts.manage.WikiSourceManager") as cls:
+                cls.return_value.push.return_value = {"success": True, "dry_run": True, "items": [{"changes": {}}]}
+                with patch("scripts.manage.interoperability.InteroperabilityManager"):
+                    with contextlib.redirect_stdout(stdout):
+                        exit_code = main([
+                            "manage", "push", "--source-file", "sources/example.md",
+                            "--clear-field", "zotero_volume", "--clear-field", "zotero_issue",
+                        ])
+                cls.return_value.push.assert_called_once_with(
+                    source_file="sources/example.md", item_key=None, yes=False, dry_run=True,
+                    clear_fields=["zotero_volume", "zotero_issue"],
+                )
+
         self.assertEqual(exit_code, 0)
         self.assertTrue(json.loads(stdout.getvalue())["dry_run"])
 
