@@ -60,7 +60,7 @@ python src/scripts/main.py search --keyword "认知负荷" --sources cnki,semant
 
 ## `manage summarize`
 
-只读单篇来源摘要入口。输入 Zotero 顶层条目的 item key，读取题录、`abstractNote` 和 PDF 附件元数据，再使用 DeepSeek 仅根据摘要生成结构化 JSON；不会创建或改写 source 页面。
+只读单篇来源摘要入口。输入 Zotero 顶层条目的 item key，读取题录、`abstractNote` 和 PDF 附件元数据；两处均无摘要时，尝试从唯一绑定 source 的 `raw_path` PDF 提取摘要，并在文本提取失败时 OCR 前三页。再使用 DeepSeek 仅根据已取得的摘要生成结构化 JSON；不会创建或改写 source 页面。
 
 ### 用法
 
@@ -87,6 +87,8 @@ python src/scripts/main.py manage summarize --item-key RM4V9XK8 [--abstract "已
 | `key_points` | `## 关键内容` | DeepSeek 根据摘要生成的 3-7 条关键发现、方法或结论。 |
 
 另外返回 `abstract`（原始可核验摘要）、`zotero_attachment`、`abstract_source` 与 `deepseek`。若 Zotero 不可用、条目不存在、摘要缺失或 DeepSeek 调用失败，仍返回已取得的字段，并通过 `success: false`、`error` 与 `errors` 说明原因。
+
+扫描版 PDF 的 OCR 需要 `pypdfium2`、Tesseract 与对应语言训练数据（支持 `chi_sim`、`eng`）；OCR 仅作为补充提取，不能保证识别正确。缺少依赖、语言数据或摘要边界无法识别时，命令返回结构化失败，不会根据题录猜写摘要；调用者应回到原文核验或显式传入已核验的 `--abstract`。
 
 ### 示例
 
