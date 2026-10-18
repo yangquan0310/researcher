@@ -355,12 +355,15 @@ class Summarizer:
 
     @staticmethod
     def _abstract_section(text: str) -> str | None:
-        start = re.search(r"(?im)^\s*abstract\s*:?\s*$", text)
+        start = re.search(r"(?im)^\s*(?:abstract|[\[［【(（]?\s*摘要\s*[\]］】)）]?)\s*:?\s*$", text)
         if not start:
             return None
         body = text[start.end():]
         end = re.search(
-            r"(?im)^\s*(?:keywords?|key\s+words?)\b\s*:?.*$|^\s*(?:\d+(?:\.\d+)?\s+)?introduction\b.*$",
+            r"(?im)^\s*(?:keywords?|key\s+words?)\b\s*:?.*$|"
+            r"^\s*[\[［【(（]?\s*关键词\s*[\]］】)）]?\s*:?.*$|"
+            r"^\s*(?:\d+(?:\.\d+)?\s+)?introduction\b.*$|"
+            r"^\s*[一二三四五六七八九十]+[、.．]\s*引言.*$",
             body,
         )
         if not end:

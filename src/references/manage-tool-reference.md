@@ -49,7 +49,7 @@
 
 | 命令 | 输入 | 主要输出和写入边界 |
 |---|---|---|
-| `manage summarize` | `--item-key <key>`，可选 `--abstract <已核验摘要>` | 返回 Zotero 元数据、摘要、候选 YAML、题录、一句话总结与关键内容的 JSON；只读，不直接改 source |
+| `manage summarize` | `--item-key <key>`，可选 `--abstract <已核验摘要>` | 优先使用显式摘要或 Zotero 摘要；两者缺失时尝试从唯一绑定 source 的 `raw_path` PDF 首页提取英文或中文摘要，返回元数据、摘要、候选 YAML、题录、一句话总结与关键内容 JSON；只读，不直接改 source |
 | `manage add` | `--item-key <key>`，可选 `--slug`、`--title`、`--note-title`、`--no-fulltext`、`--overwrite`、`--dry-run` | 返回拟创建或已创建 source 的路径/状态；不带 `--dry-run` 可写入 source |
 | `manage pull` | `--source-file sources/<文件>.md` 或 `--item-key <key>`，可选 `--dry-run`、`--yes` | 从唯一绑定的 Zotero 顶层 item 拉取属性到 source YAML；默认预览，`--yes` 才写入；不修改正文、子笔记或附件 |
 | `manage push` | `--source-file sources/<文件>.md` 或 `--item-key <key>`，可选重复 `--clear-field <source YAML 字段>`、`--dry-run`、`--yes` | 将 source YAML 中明确映射的非空属性更新到对应 Zotero item；指定 `--clear-field` 可请求清除映射属性，但 source 对应字段必须为空；默认预览，`--yes` 才以带版本条件的局部更新写入并回读；不推送正文、子笔记或附件 |
