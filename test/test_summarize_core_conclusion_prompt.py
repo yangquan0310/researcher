@@ -30,7 +30,7 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
 
             with patch("scripts.summarize.summarizer.urllib.request.urlopen", return_value=response) as call:
                 result = summarizer._call_deepseek(
-                    "We compared four methods. Results suggest that technology lowers barriers and reshapes spiritual engagement."
+                    "We compared four methods. Results suggest that technology lowers barriers and reshapes spiritual engagement. In the social evaluation literature, assertiveness is a facet of agency."
                 )
 
         self.assertIn("降低诵读门槛", result["one_sentence_summary"])
@@ -40,6 +40,8 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         self.assertIn("最重要的结论或发现", system_prompt)
         self.assertIn("不能只复述研究主题、目的或比较设计", system_prompt)
         self.assertIn("摘要未提供结果时，不得推断或补造", system_prompt)
+        self.assertIn("assertiveness 应译为“主张性”", system_prompt)
+        self.assertIn("不得译为“自信”", system_prompt)
 
 
 if __name__ == "__main__":
