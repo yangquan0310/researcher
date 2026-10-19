@@ -23,6 +23,7 @@ class AttachmentManager:
         self.cfg = cfg or config()
         self.webdav = self.cfg.get("webdav", {})
         self.zotero = self.cfg.get("zotero", {})
+        self.wiki_root = Path(self.cfg.get("wiki_root") or WIKI_ROOT).expanduser()
 
     def _secret(self, value_key: str, environment_key: str) -> str:
         value = str(self.webdav.get(value_key) or "")
@@ -196,9 +197,9 @@ class AttachmentManager:
         if not dest.is_absolute():
             if not dest.parts or dest.parts[0] != "raw":
                 return None
-            dest = WIKI_ROOT / dest
+            dest = self.wiki_root / dest
         try:
-            dest.resolve().relative_to((WIKI_ROOT / "raw").resolve())
+            dest.resolve().relative_to((self.wiki_root / "raw").resolve())
         except ValueError:
             return None
         return dest
@@ -268,7 +269,12 @@ class AttachmentManager:
                 zip_path, prop_path = self._attachment_paths(attachment["key"])
                 archive, prop = self._webdav_get(zip_path), self._webdav_get(prop_path)
                 if archive is None or prop is None:
-                    return {"success": False, "error": "Zotero WebDAV attachment package missing", "attachment_key": attachment["key"]}
+                    return {
+                        "success": False,
+                        "error": "Zotero WebDAV attachment package missing",
+                        "attachment_key": attachment["key"],
+                        "hint": "该命令仅读取 Zotero WebDAV，不访问 Zotero Desktop 或本机 storage。请检查 WebDAV 附件包同步；此错误不代表 Zotero 条目或本机附件不存在。",
+                    }
                 filename, content = self._unpack(archive, prop, attachment["data"].get("filename"), attachment["data"].get("md5"))
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(content)

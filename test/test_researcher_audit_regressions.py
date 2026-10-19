@@ -204,6 +204,17 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertIn("## 关键内容", content)
             self.assertIn("## 待确认", content)
             self.assertIn("## 相关链接", content)
+            self.assertLess(content.index("title:"), content.index("pageType:"))
+            headings = [
+                content.index(heading)
+                for heading in ("## 题录", "## 一句话总结", "## 关键内容", "## 待确认", "## 相关链接")
+            ]
+            self.assertEqual(headings, sorted(headings))
+            self.assertNotIn("\n# 测试来源", content)
+            self.assertNotIn("Zotero item key：", content.split("## 一句话总结", 1)[0])
+            self.assertNotIn("Zotero citekey：", content.split("## 一句话总结", 1)[0])
+            self.assertNotIn("Zotero attachment key：", content.split("## 一句话总结", 1)[0])
+            self.assertNotIn("- 暂无；确认关联页面后再补充 wikilink。", content)
             self.assertFalse(any(issue["issue"] == "related-section-not-final" for issue in issues))
 
     def test_frontmatter_supports_nested_yaml_lists(self):
@@ -351,6 +362,107 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertEqual(payload["creators"][0]["lastName"], "Smith")
             self.assertEqual(payload["creators"][1]["lastName"], "王")
             self.assertEqual(payload["creators"][1]["firstName"], "小明")
+
+    def test_publish_parses_ris_page_range_and_separates_issn_from_isbn(self):
+        with tempfile.TemporaryDirectory() as temp:
+            exchange = Path(temp) / "metadata.ris"
+            exchange.write_text(
+                "TY  - JOUR\nTI  - Example Study\nAU  - Smith, Jane\nPY  - 2026\n"
+                "SP  - 1547\nEP  - 1562\nSN  - 0898-929X\nSN  - 1530-8898\n"
+                "DO  - 10.1000/example\nER  - \n",
+                encoding="utf-8",
+            )
+            tool = InteroperabilityManager(self.manager(Path(temp)))
+            external = tool._parse_exchange(str(exchange), None)
+            source = {
+                "title": "Example Study",
+                "metadata": {"zotero_issn": "0898-929X; 1530-8898"},
+                "identifiers": {"doi": "10.1000/example", "isbn": ""},
+            }
+            payload = tool._zotero_payload(source, external)
+
+            self.assertEqual(external["pages"], "1547-1562")
+            self.assertEqual(payload["pages"], "1547-1562")
+            self.assertEqual(payload["ISSN"], "0898-929X; 1530-8898")
+            self.assertEqual(payload["ISBN"], "")
+            self.assertEqual(tool._exchange_conflicts(source, external), [])
+
+    def test_publish_classifies_ris_isbn_without_treating_it_as_issn(self):
+        with tempfile.TemporaryDirectory() as temp:
+            exchange = Path(temp) / "book.ris"
+            exchange.write_text(
+                "TY  - BOOK\nTI  - Example Book\nAU  - Smith, Jane\nPY  - 2008\n"
+                "PB  - Example Press\nCY  - Beijing\nET  - 2\nSN  - 9780306406157\nER  - \n",
+                encoding="utf-8",
+            )
+            tool = InteroperabilityManager(self.manager(Path(temp)))
+            external = tool._parse_exchange(str(exchange), None)
+            payload = tool._zotero_payload(
+                {"title": "Example Book", "identifiers": {"isbn": "9780306406157"}},
+                external,
+            )
+
+            self.assertEqual(external["identifiers"]["isbn"], "9780306406157")
+            self.assertEqual(external["issn"], "")
+            self.assertEqual(external["itemType"], "book")
+            self.assertEqual(payload["itemType"], "book")
+            self.assertEqual(payload["publisher"], "Example Press")
+            self.assertEqual(payload["place"], "Beijing")
+            self.assertEqual(payload["edition"], "2")
+
+    def test_publish_preserves_bibtex_book_translator_as_translator(self):
+        with tempfile.TemporaryDirectory() as temp:
+            exchange = Path(temp) / "book.bib"
+            exchange.write_text(
+                "@book{zimbardo2008, title={津巴多普通心理学}, "
+                "author={Zimbardo, Philip G. and Johnson, Robert L. and Weber, Ann L.}, "
+                "translator={Wang, Jiayi}, year={2008}, "
+                "publisher={中国人民大学出版社}, address={北京}, edition={1}, "
+                "isbn={978-7-300-09352-9}}",
+                encoding="utf-8",
+            )
+            tool = InteroperabilityManager(self.manager(Path(temp)))
+            external = tool._parse_exchange(None, str(exchange))
+            payload = tool._zotero_payload(
+                {"title": "津巴多普通心理学", "identifiers": {"isbn": "9787300093529"}},
+                external,
+            )
+
+            self.assertEqual(payload["itemType"], "book")
+            self.assertEqual(payload["publisher"], "中国人民大学出版社")
+            self.assertEqual(payload["place"], "北京")
+            self.assertEqual(payload["edition"], "1")
+            self.assertEqual(
+                [creator["creatorType"] for creator in payload["creators"]],
+                ["author", "author", "author", "translator"],
+            )
+            self.assertEqual(payload["creators"][-1]["lastName"], "Wang")
+            self.assertEqual(payload["creators"][-1]["firstName"], "Jiayi")
+
+    def test_publish_duplicate_check_uses_exact_identifier_search(self):
+        with tempfile.TemporaryDirectory() as temp:
+            manager = self.manager(Path(temp))
+            match = {
+                "key": "DUPL1234",
+                "data": {"key": "DUPL1234", "itemType": "journalArticle", "DOI": "10.1000/example", "title": "Example"},
+            }
+            manager.zotero_web_get = lambda path: [match]
+
+            duplicate = InteroperabilityManager(manager)._find_duplicate_item({"doi": "10.1000/example"})
+
+            self.assertEqual(duplicate["key"], "DUPL1234")
+
+    def test_publish_duplicate_check_fails_on_repeated_search_page(self):
+        with tempfile.TemporaryDirectory() as temp:
+            manager = self.manager(Path(temp))
+            rows = [
+                {"key": f"KEY{i:05d}", "data": {"key": f"KEY{i:05d}", "itemType": "journalArticle", "DOI": "10.2000/other"}}
+                for i in range(100)
+            ]
+            manager.zotero_web_get = lambda path: rows
+
+            with self.assertRaisesRegex(RuntimeError, "分页重复"):
+                InteroperabilityManager(manager)._find_duplicate_item({"doi": "10.1000/example"})
 
     def test_backup_can_be_disabled_without_creating_zip(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -515,11 +627,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             home = Path(temp)
             (home / ".codex").mkdir()
             (home / ".codex" / ".env").write_text("JIANGUOYUN_USER=private-user\n", encoding="utf-8")
-            config_path = home / "config.json"
-            config_path.write_text('{"webdav":{"username_env":"${JIANGUOYUN_USER}"}}', encoding="utf-8")
 
             with patch("scripts.utils.Path.home", return_value=home):
-                loaded = utils.config(str(config_path))
+                loaded = utils.config()
 
             self.assertEqual(loaded["webdav"]["username"], "private-user")
 
@@ -573,6 +683,25 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
         with patch("scripts.manage.attachments.urllib.request.urlopen", side_effect=missing_parent):
             self.assertIsNone(manager._webdav_get("zotero/ATTACH01.prop"))
+
+    def test_missing_zotero_webdav_package_explains_local_storage_is_not_checked(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "raw").mkdir()
+            manager = AttachmentManager({"webdav": {"url": "https://dav.example/"}})
+            attachment = {"key": "ATTACH01", "data": {"filename": "paper.pdf"}}
+
+            with (
+                patch("scripts.manage.attachments.WIKI_ROOT", root),
+                patch.object(manager, "_zotero_attachment", return_value=attachment),
+                patch.object(manager, "_webdav_get", return_value=None),
+            ):
+                result = manager.download(None, "raw/paper.pdf", attachment_key="ATTACH01")
+
+            self.assertFalse(result["success"])
+            self.assertEqual(result["error"], "Zotero WebDAV attachment package missing")
+            self.assertIn("不访问 Zotero Desktop 或本机 storage", result["hint"])
+            self.assertFalse((root / "raw" / "paper.pdf").exists())
 
     def test_attachment_upload_restores_original_package_after_partial_failure(self):
         class PartialFailureAttachmentManager(AttachmentManager):
@@ -682,7 +811,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertEqual(result["item_key"], "ABCD1234")
         self.assertEqual(result["abstract_source"], "zotero_abstract")
         self.assertEqual(result["abstract"], "该研究检验网络使用与自传体记忆之间的关系。")
-        self.assertEqual(result["input_priority"], ["argument_abstract", "zotero_abstract", "bound_source_pdf_abstract"])
+        self.assertEqual(result["input_priority"], ["argument_abstract", "zotero_abstract", "bound_source_pdf_or_text_abstract"])
         self.assertEqual(result["yaml"]["pageType"], "source")
         self.assertEqual(result["yaml"]["zotero_item_key"], "ABCD1234")
         self.assertNotIn("sourceIds", result["yaml"])
