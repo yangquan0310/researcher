@@ -567,10 +567,10 @@ class WikiSourceManager:
         from scripts.manage.property_sync import ItemPropertySync
         return ItemPropertySync(self).pull(source_file=source_file, item_key=item_key, dry_run=dry_run, yes=yes)
 
-    def push(self, source_file: str | None = None, item_key: str | None = None, dry_run: bool = True, yes: bool = False, clear_fields: list[str] | None = None) -> dict:
+    def push(self, source_file: str | None = None, item_key: str | None = None, dry_run: bool = True, yes: bool = False, clear_fields: list[str] | None = None, replace_issn: bool = False) -> dict:
         """从单篇 source 推送已映射属性到 Zotero 顶层 item。"""
         from scripts.manage.property_sync import ItemPropertySync
-        return ItemPropertySync(self).push(source_file=source_file, item_key=item_key, dry_run=dry_run, yes=yes, clear_fields=clear_fields)
+        return ItemPropertySync(self).push(source_file=source_file, item_key=item_key, dry_run=dry_run, yes=yes, clear_fields=clear_fields, replace_issn=replace_issn)
 
     def validate(self, source_wiki: str | None = None) -> dict:
         """Validate six-directory Codex wiki structure and forbidden root items."""
@@ -1030,6 +1030,18 @@ class WikiSourceManager:
             body = exc.read().decode("utf-8", errors="replace")
             raise RuntimeError(f"Zotero Web API GET failed: HTTP {exc.code}: {body}") from exc
 
+    def zotero_web_get_root(self, path: str):
+        """读取 Zotero API 根级 schema 端点（如 itemTypeFields）。"""
+        if not path.startswith("/") or path.startswith("//"):
+            raise RuntimeError("Zotero Web API 根级路径必须以单个斜杠开头")
+        req = urllib.request.Request(self.zotero_web_api_url + path, headers=self.zotero_web_headers())
+        try:
+            with urllib.request.urlopen(req, timeout=20) as response:
+                return json.loads(response.read().decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Zotero Web API GET failed: HTTP {exc.code}: {body}") from exc
+
     def zotero_web_post(self, path: str, payload: object) -> dict:
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         req = urllib.request.Request(
@@ -1189,9 +1201,9 @@ class WikiSourceManager:
         now = datetime.now().astimezone().isoformat(timespec="seconds")
         lines = [
             "---",
+            f"title: {quote(page_title)}",
             "pageType: source",
             f"id: {source_id}",
-            f"title: {quote(page_title)}",
             f'createdAt: "{now}"',
             f'updatedAt: "{now}"',
             f"zotero_item_key: {item_key}",
@@ -1207,7 +1219,7 @@ class WikiSourceManager:
             lines.append(f"raw_path: {raw_path}")
         lines.append("aliases:")
         lines.extend(f"  - {quote(alias)}" for alias in dict.fromkeys(alias_titles or [paper_title]))
-        lines.extend(["---", "", f"# {page_title}", ""])
+        lines.extend(["---", ""])
         lines.extend([
             "## 题录",
             "",
@@ -1216,32 +1228,29 @@ class WikiSourceManager:
             f"- 年份：{year or '待补'}",
         ])
         if publication:
-            citation_bits = [publication]
-            if volume:
-                citation_bits.append(str(volume))
+            lines.append(f"- 出处：{publication}")
+        if volume or issue or pages:
+            volume_issue = str(volume or "")
             if issue:
-                citation_bits.append(f"({issue})")
-            if pages:
-                citation_bits.append(str(pages))
-            lines.append(f"- 出处：{' '.join(citation_bits)}")
+                volume_issue = f"{volume_issue}({issue})" if volume_issue else f"({issue})"
+            details = f"{volume_issue}, {pages}" if volume_issue and pages else volume_issue or str(pages or "")
+            lines.append(f"- 卷期与页码/文章号：{details}")
         if doi:
-            lines.append(f"- DOI：{doi}")
-        if url:
-            lines.append(f"- URL：{url}")
-        lines.append(f"- Zotero item key：`{item_key}`")
-        if citekey:
-            lines.append(f"- Zotero citekey：`{citekey}`")
-        if attachment:
-            lines.append(f"- Zotero attachment key：`{attachment['key']}`")
-        if raw_path:
-            lines.append(f"- Zotero 全文索引：[[{raw_path.removesuffix('.txt')}]]")
-        lines.extend(["", "## 一句话总结", "", "这是一页由 `researcher manage add` 从 Zotero 条目首建的 source 笔记；关键论断仍需精读原文后补强。", "", "## 关键内容", ""])
-        lines.append((abstract or "Zotero 条目暂无摘要；后续需要精读 PDF 后补充。").strip())
+            lines.append(f"- DOI/ISSN 等识别码：DOI {doi}")
         lines.extend([
             "",
-            "## 相关链接",
+            "## 一句话总结",
             "",
-            "- 暂无；确认关联页面后再补充 wikilink。",
+            "尚未根据可核验摘要或原文完成总结；请在核验来源后补写。",
+            "",
+            "## 关键内容",
+            "",
+        ])
+        if abstract:
+            lines.append(f"- Zotero 摘要：{abstract.strip()}")
+        else:
+            lines.append("- Zotero 条目暂无摘要；需核验原文后补充关键内容。")
+        lines.extend([
             "",
             "## 待确认",
             "",
@@ -1250,7 +1259,15 @@ class WikiSourceManager:
             "- [ ] 主要发现与统计证据",
             "- [ ] 局限与可迁移边界",
             "- [ ] 与本 wiki 既有概念、综合页的链接",
+            "",
+            "## 相关链接",
         ])
+        if raw_path:
+            lines.extend(["", f"- [Zotero 全文索引](../{raw_path})"])
+        if doi:
+            lines.extend(["", f"- [DOI](https://doi.org/{doi})"])
+        elif url:
+            lines.extend(["", f"- [来源记录]({url})"])
         return "\n".join(lines) + "\n"
 
     def find_synthesis_by_note(self, note_key: str) -> Path | None:

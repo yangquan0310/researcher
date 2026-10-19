@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import urllib.parse
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -63,6 +64,21 @@ def normalize_isbn(value: object) -> str:
         total = sum(int(char) * (1 if i % 2 == 0 else 3) for i, char in enumerate(text))
         return text if total % 10 == 0 else ""
     return ""
+
+
+def normalize_issn(value: object) -> str:
+    text = re.sub(r"[^0-9Xx]", "", clean(value)).upper()
+    if len(text) != 8:
+        return ""
+    total = sum((8 - i) * int(char) for i, char in enumerate(text[:7]))
+    check = (11 - total % 11) % 11
+    expected = "X" if check == 10 else str(check)
+    return f"{text[:4]}-{text[4:7]}{text[7]}" if text[7] == expected else ""
+
+
+def normalize_issns(value: object) -> list[str]:
+    parts = re.split(r"[;,|]", clean(value))
+    return sorted({issn for part in parts if (issn := normalize_issn(part))})
 
 
 def normalize_title(value: object) -> str:
@@ -169,16 +185,30 @@ class InteroperabilityManager:
         selected_keys = {normalize_key(key) for key in item_keys or []}
         if any(not KEY_RE.fullmatch(key) for key in selected_keys):
             return self._result("audit", "subset", False, errors=[{"code": "invalid-item-key", "message": "item key must contain 8 letters or digits"}])
-        try:
-            zotero, snapshot = self.m.zotero_inventory(collection_key=collection_key)
-        except RuntimeError as exc:
-            return self._result("audit", scope, False, errors=[{"code": "blocked", "message": str(exc)}], stats={"zotero_access": "blocked"})
         all_sources = self.binding_sources()
         if subset:
             sources = [source for source in all_sources if source["file"] in selected_files or source["zotero_item_key"] in selected_keys]
-            active_keys = selected_keys | {source["zotero_item_key"] for source in sources if source["zotero_item_key"]}
-            zotero = [item for item in zotero if item["key"] in active_keys]
+            active_keys = selected_keys | {source["zotero_item_key"] for source in sources if source["zotero_item_key"] and KEY_RE.fullmatch(source["zotero_item_key"])}
+            zotero = []
+            try:
+                for key in sorted(active_keys):
+                    item = self.m.zotero_item(key, strict=True)
+                    if item and (not collection_key or collection_key in (item.get("data") or {}).get("collections", [])):
+                        zotero.append(item)
+            except Exception as exc:
+                return self._result("audit", "subset", False, errors=[{"code": "blocked", "message": str(exc)}], stats={"zotero_access": "blocked", "coverage": "subset"})
+            snapshot = {
+                "zotero_access": "web" if active_keys else "not-requested",
+                "zotero_lookup": "item-key",
+                "zotero_requested": len(active_keys),
+                "zotero_resolved": len(zotero),
+                "collection_key": collection_key,
+            }
         else:
+            try:
+                zotero, snapshot = self.m.zotero_inventory(collection_key=collection_key)
+            except RuntimeError as exc:
+                return self._result("audit", scope, False, errors=[{"code": "blocked", "message": str(exc)}], stats={"zotero_access": "blocked"})
             by_key = {item["key"]: item for item in zotero}
             sources = [source for source in all_sources if source["zotero_item_key"] in by_key] if collection_key else all_sources
         zotero_by_key: dict[str, list[dict]] = {}
@@ -334,6 +364,8 @@ class InteroperabilityManager:
         if not (ris or bibtex):
             return self._result("publish", "source", False, dry_run=dry_run, errors=[{"code": "verified-metadata-required", "message": "publish 需要经核验的 RIS 或 BibTeX；正文候选标识符不能创建 Zotero 条目"}])
         external = self._parse_exchange(ris, bibtex)
+        if not external.get("itemType"):
+            return self._result("publish", "source", False, dry_run=dry_run, errors=[{"code": "unsupported-item-type", "message": "无法识别 RIS/BibTeX 文献类型，已阻止创建 Zotero 条目"}])
         exchange_conflicts = self._exchange_conflicts(source, external)
         if exchange_conflicts:
             return self._result("publish", "source", False, dry_run=dry_run, conflicts=[self._issue("conflict", "source-exchange-metadata-conflict", source=source, evidence=exchange_conflicts, recommendation="更换与 source 一致的 RIS/BibTeX，或先修正 source 元数据")])
@@ -341,8 +373,10 @@ class InteroperabilityManager:
         strong = next((ids[k] for k in ("doi", "arxiv", "pmid", "isbn") if ids.get(k)), "")
         if not strong:
             return self._result("publish", "source", False, dry_run=dry_run, errors=[{"code": "strong-identifier-required", "message": "需要 DOI、arXiv、PMID、ISBN 或正式 RIS/BibTeX"}])
-        existing, _ = self.m.zotero_inventory()
-        duplicate = next((item for item in existing if any(item["identifiers"].get(k) and item["identifiers"].get(k) == ids.get(k) for k in ("doi", "arxiv", "pmid", "isbn"))), None)
+        try:
+            duplicate = self._find_duplicate_item(ids)
+        except Exception as exc:
+            return self._result("publish", "source", False, dry_run=dry_run, errors=[{"code": "duplicate-check-failed", "message": f"Zotero 强标识符重复检查失败，已阻止创建：{exc}"}])
         if duplicate:
             return self._result("publish", "source", False, dry_run=dry_run, conflicts=[self._issue("duplicate", "zotero-identifier-exists", source=source, key=duplicate["key"], recommendation="使用 bind 绑定既有条目")])
         payload = self._zotero_payload(source, external)
@@ -361,6 +395,34 @@ class InteroperabilityManager:
         except Exception as exc:
             return self._result("publish", "source", False, dry_run=False, errors=[{"code": "source-write-failed", "message": str(exc), "created_item_key": key}])
         return self._result("publish", "source", True, dry_run=False, items=[{"file": source["file"], "zotero_item_key": key}], stats={"backup_path": backup})
+
+    def _find_duplicate_item(self, ids: dict) -> dict | None:
+        """按强标识符查询 Zotero；搜索或分页异常时由调用方阻止创建。"""
+        for field in ("doi", "arxiv", "pmid", "isbn"):
+            identifier = clean(ids.get(field))
+            if not identifier:
+                continue
+            start = 0
+            seen_pages: set[tuple[str, ...]] = set()
+            while True:
+                query = urllib.parse.urlencode({"q": identifier, "qmode": "everything", "limit": 100, "start": start})
+                rows = self.m.zotero_web_get(f"/items?{query}")
+                if not isinstance(rows, list):
+                    raise RuntimeError(f"Zotero 对 {field} 查询返回了非列表数据")
+                keys = tuple(clean(row.get("key")) for row in rows if isinstance(row, dict))
+                if keys and keys in seen_pages:
+                    raise RuntimeError(f"Zotero 对 {field} 查询分页重复，无法确认无重复项")
+                seen_pages.add(keys)
+                for row in rows:
+                    if not isinstance(row, dict) or not self.m._top_level(row):
+                        continue
+                    record = self.m._zotero_record(row)
+                    if record["identifiers"].get(field) == identifier:
+                        return record
+                if len(rows) < 100:
+                    break
+                start += len(rows)
+        return None
 
     def tag(self, from_report: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
         audit = self.audit()
@@ -458,6 +520,7 @@ class InteroperabilityManager:
         compatible = {
             "journalArticle": {"paper", "review", "meta-analysis"},
             "report": {"report", "lecture-notes"},
+            "manuscript": {"paper", "review", "meta-analysis", "preprint", "lecture-notes", "report", "thesis"},
         }
         if existing in compatible.get(item_type, set()):
             kind = existing
@@ -473,9 +536,11 @@ class InteroperabilityManager:
             "date": external.get("year") or source.get("year") or "",
             "creators": external.get("creators") or [],
         }
-        for key in ("publicationTitle", "volume", "issue", "pages", "abstractNote", "url"):
+        for key in ("publicationTitle", "volume", "issue", "pages", "abstractNote", "url", "publisher", "place", "edition", "series"):
             if external.get(key):
                 payload[key] = external[key]
+        if external.get("issn"):
+            payload["ISSN"] = external["issn"]
         return payload
 
     def _parse_exchange(self, ris, bibtex):
@@ -490,6 +555,30 @@ class InteroperabilityManager:
                     return found[0]
             return ""
 
+        ris_type = one(r"^TY\s*-\s*(.+)$").upper()
+        bibtex_type = one(r"@\s*([a-zA-Z]+)\s*[\{\(]").lower()
+        item_types = {
+            "BOOK": "book",
+            "JOUR": "journalArticle",
+            "CHAP": "bookSection",
+            "CONF": "conferencePaper",
+            "THES": "thesis",
+            "RPRT": "report",
+            "MGZN": "magazineArticle",
+            "NEWS": "newspaperArticle",
+        }
+        bibtex_item_types = {
+            "article": "journalArticle",
+            "book": "book",
+            "inbook": "bookSection",
+            "incollection": "bookSection",
+            "inproceedings": "conferencePaper",
+            "conference": "conferencePaper",
+            "phdthesis": "thesis",
+            "mastersthesis": "thesis",
+            "techreport": "report",
+        }
+        item_type = item_types.get(ris_type) or bibtex_item_types.get(bibtex_type)
         raw_authors = values(r"^(?:AU|A1)\s*-\s*(.+)$") or values(r"author\s*=\s*[\{\"](.+?)[\}\"]")
         creators = []
         for chunk in raw_authors:
@@ -502,20 +591,47 @@ class InteroperabilityManager:
                     creators.append({"creatorType": "author", "firstName": first.strip(), "lastName": last.strip()})
                 else:
                     creators.append({"creatorType": "author", "name": name})
+        raw_translators = values(r"translator\s*=\s*[\{\"](.+?)[\}\"]")
+        for chunk in raw_translators:
+            for name in re.split(r"\s+and\s+|;\s*", chunk):
+                name = name.strip()
+                if not name:
+                    continue
+                if "," in name:
+                    last, _, first = name.partition(",")
+                    creators.append({"creatorType": "translator", "firstName": first.strip(), "lastName": last.strip()})
+                else:
+                    creators.append({"creatorType": "translator", "name": name})
+        standard_numbers = values(r"^SN\s*-\s*(.+)$")
+        explicit_issns = values(r"^ISN\s*-\s*(.+)$") + values(r"issn\s*=\s*[\{\"](.+?)[\}\"]")
+        explicit_isbns = values(r"^ISBN\s*-\s*(.+)$") + values(r"isbn\s*=\s*[\{\"](.+?)[\}\"]")
+        issns = sorted({issn for value in [*standard_numbers, *explicit_issns] if (issn := normalize_issn(value))})
+        isbns = [isbn for value in [*standard_numbers, *explicit_isbns] if (isbn := normalize_isbn(value))]
+        start_page = one(r"^SP\s*-\s*(.+)$")
+        end_page = one(r"^EP\s*-\s*(.+)$")
+        bibtex_pages = one(r"pages\s*=\s*[\{\"](.+?)[\}\"]")
+        pages = bibtex_pages or start_page
+        if start_page and end_page and not re.search(r"[-–—]", start_page):
+            pages = f"{start_page}-{end_page}"
         return {
             "title": one(r"^(?:TI|T1)\s*-\s*(.+)$", r"title\s*=\s*[\{\"](.+?)[\}\"]"),
             "year": one(r"^PY\s*-\s*(\d{4})", r"year\s*=\s*[\{\"](\d{4})"),
-            "itemType": "journalArticle",
+            "itemType": item_type,
             "creators": creators,
             "publicationTitle": one(r"^(?:T2|JO|JF)\s*-\s*(.+)$", r"journal\s*=\s*[\{\"](.+?)[\}\"]"),
             "volume": one(r"^VL\s*-\s*(.+)$", r"volume\s*=\s*[\{\"](.+?)[\}\"]"),
             "issue": one(r"^IS\s*-\s*(.+)$", r"number\s*=\s*[\{\"](.+?)[\}\"]"),
-            "pages": one(r"^SP\s*-\s*(.+)$", r"pages\s*=\s*[\{\"](.+?)[\}\"]"),
+            "pages": pages,
             "abstractNote": one(r"^AB\s*-\s*(.+)$", r"abstract\s*=\s*[\{\"](.+?)[\}\"]"),
             "url": one(r"^UR\s*-\s*(.+)$", r"url\s*=\s*[\{\"](.+?)[\}\"]"),
+            "publisher": one(r"^PB\s*-\s*(.+)$", r"publisher\s*=\s*[\{\"](.+?)[\}\"]"),
+            "place": one(r"^CY\s*-\s*(.+)$", r"address\s*=\s*[\{\"](.+?)[\}\"]"),
+            "edition": one(r"^ET\s*-\s*(.+)$", r"edition\s*=\s*[\{\"](.+?)[\}\"]"),
+            "series": one(r"^T3\s*-\s*(.+)$", r"series\s*=\s*[\{\"](.+?)[\}\"]"),
+            "issn": "; ".join(issns),
             "identifiers": {
                 "doi": normalize_doi(one(r"^(?:DO)\s*-\s*(.+)$", r"doi\s*=\s*[\{\"](.+?)[\}\"]")),
-                "isbn": normalize_isbn(one(r"^(?:SN)\s*-\s*(.+)$", r"isbn\s*=\s*[\{\"](.+?)[\}\"]")),
+                "isbn": isbns[0] if isbns else "",
                 "arxiv": normalize_arxiv(one(r"^(?:AR)\s*-\s*(.+)$", r"eprint\s*=\s*[\{\"](.+?)[\}\"]")),
                 "pmid": normalize_pmid(one(r"^(?:PMID)\s*-\s*(.+)$", r"pmid\s*=\s*[\{\"](.+?)[\}\"]")),
                 "citekey": "",
@@ -527,6 +643,10 @@ class InteroperabilityManager:
         for field in ("doi", "arxiv", "pmid", "isbn"):
             left, right = source["identifiers"].get(field), external["identifiers"].get(field)
             if left and right and left != right: issues.append({"field": field, "source": left, "exchange": right})
+        source_issns = normalize_issns(source["metadata"].get("zotero_issn"))
+        exchange_issns = normalize_issns(external.get("issn"))
+        if source_issns and exchange_issns and source_issns != exchange_issns:
+            issues.append({"field": "issn", "source": source_issns, "exchange": exchange_issns})
         aliases = {normalize_title(value) for value in source["metadata"].get("aliases") or []}
         if source["title"] and external["title"] and normalize_title(source["title"]) != normalize_title(external["title"]) and normalize_title(external["title"]) not in aliases:
             issues.append({"field": "title", "source": source["title"], "exchange": external["title"]})

@@ -19,34 +19,34 @@ metadata:
       - name: SEMANTIC_SCHOLAR_API_KEY
         required: true
         used_by: "scripts/main.py search --source semantic_scholar"
-        value_from: "scripts/config.json: semantic_scholar.api_key"
+        value_from: 环境变量或技能根目录 .env
       - name: ZOTERO_USER_ID
         required: true
         used_by: "scripts/main.py manage push --yes"
-        value_from: "scripts/config.json: zotero.library_id"
+        value_from: 环境变量或技能根目录 .env
       - name: ZOTERO_API_KEY
         required: true
         used_by: Zotero Web API 的条目、笔记、全文索引与标签同步
-        value_from: "scripts/config.json: zotero.api_key"
+        value_from: 环境变量或技能根目录 .env
       - name: JIANGUOYUN_USER
         required: true
         used_by: 坚果云 WebDAV 普通文件与 Zotero 附件包传输
-        value_from: "scripts/config.json: webdav.username"
+        value_from: 环境变量或技能根目录 .env
       - name: JIANGUOYUN_PASSWORD
         required: true
         used_by: 坚果云 WebDAV 普通文件与 Zotero 附件包传输
-        value_from: "scripts/config.json: webdav.password"
+        value_from: 环境变量或技能根目录 .env
       - name: RESEARCHER_ENV
         required: false
-        used_by: 指定本地凭据文件；未指定时依次读取技能目录 .env 与 ~/.codex/.env
+        used_by: 指定本地配置文件；未指定时依次读取技能根目录 .env 与 ~/.codex/.env
         value_from: 环境变量
     local_paths:
       - name: wiki_root
         path: "${WIKI_ROOT}（未配置时默认 ~/.agents/wiki）"
         used_by: wiki 管理、校验、同步与写入
       - name: researcher_config
-        path: scripts/config.json
-        used_by: 搜索、管理与本地配置读取
+        path: .env
+        used_by: 搜索、管理与本地配置读取；字段参考 .env.example
     local_applications:
       - name: Obsidian
         command: obsidian
@@ -149,11 +149,25 @@ python skills/scripts/main.py manage summarize --item-key RM4V9XK8
 
 ### 单篇摘要 JSON
 
-`manage summarize --item-key <key>` 先读取 Zotero 顶层条目的题录、`abstractNote` 与 PDF 附件元数据；若 Zotero 摘要缺失，则从唯一绑定 source 的 `raw_path` PDF 前三页尝试提取以 `Abstract` 或 `摘要` 标注的摘要。文本提取未得到摘要时，可选用 Tesseract OCR；扫描版识别需要 `pypdfium2`、Tesseract 及对应语言训练数据（`chi_sim` 和/或 `eng`）。再由 DeepSeek 仅根据已取得的摘要生成 JSON。返回中的 `yaml`、`bibliography`、`one_sentence_summary` 与 `key_points` 分别对应 source 页的 YAML 头、`## 题录`、`## 一句话总结` 与 `## 关键内容`；同时保留原始 `abstract` 以便核验。此命令只读，不创建或覆盖 `sources/*.md`。
+`manage summarize --item-key <key>` 返回结构化 JSON，包含 `yaml`、`bibliography`、`abstract`、`one_sentence_summary` 与 `key_points`。对 Zotero `thesis`，`university` 映射为 `bibliography.venue`，`thesisType` 映射为 `bibliography.thesis_type`。
+
+Zotero `abstractNote` 末尾若有省略号，会被标记为疑似截断并优先从唯一绑定 source 的 PDF 提取；找不到完整摘要时返回结构化错误，不将截断文本交给模型。JSON 保留原始 `zotero_abstract` 与 `zotero_abstract_truncated`，供人工核验。
+
+从 source 绑定 PDF 提取摘要时，会比较 `pypdf` 与 `pdfplumber` 的文本候选；`pdfplumber` 使用较小的水平容差以避免相邻英文单词粘连，再优先采用词界更完整的候选交由模型生成 JSON。词界质量检查仍需以原文抽查确认。
+
+`manage summarize --item-key <key>` 先读取 Zotero 顶层条目的题录、`abstractNote` 与 PDF 附件元数据；若 Zotero 摘要缺失，则从唯一绑定 source 的 `raw_path` PDF 前 12 页或全文 TXT 中尝试提取摘要。PDF 解析支持独立或与正文同行的 `Abstract`/`摘要` 标签、摘要末尾的 `Key points`/`Keywords`/`关键词`/`关键字` 分隔线（中文关键词标记即使与摘要正文位于同一物理行也会截断摘要），也支持独立的竖线分隔关键词行；可有多级编号的 `Introduction/Method/Results/Discussion` 等结构化摘要标签，以及无标签摘要。全文 TXT 仅在能识别摘要边界时提取，不把开头段落直接当作摘要。中文摘要标签支持“摘要”“摘 要”等空白变体；同一行标签与摘要正文之间可用一个或多个空格或冒号分隔。无标签摘要既可根据版面边界识别，也可在 PDF 纯文本首页或 TXT 中按题名之后至关键词行或首个正文一级章节标题之间的文本识别；两种方式均要求候选满足摘要长度、句数和内容线索校验。定位题名时会尝试 source YAML 的 `title`、`aliases` 与来源记录标题，避免显示标题遮蔽原文题名。PDF 版面解析还支持题名跨行、夹空行以及摘要后正文首字母拆行，并清理学位论文摘要中的独立页眉与罗马数字页码；摘要末尾的出版方版权行（如 Elsevier 的 `All rights reserved`）也作为终止边界，避免将版权说明和后续正文并入摘要。PDF 文本层提取失败或未识别出摘要时，才可选用 Tesseract OCR；扫描版识别需要 `pypdfium2`、Tesseract 及对应语言训练数据（`chi_sim` 和/或 `eng`），缺少 Tesseract 时返回明确的依赖提示。再由 DeepSeek 仅根据已取得的摘要生成 JSON；总结和关键内容要求使用中文，允许保留必要的专名、缩写与标识符。输出检测到普通英文行文时会进行一次只修正语言、不增删事实的重试；仍不符合语言要求则返回结构化错误。`one_sentence_summary` 应突出摘要中最重要的结论或发现：实证研究优先概括主要结果及其含义，不应只重述研究主题、目的或比较设计；理论或方法论文则概括其核心主张或贡献。摘要未提供结果时，不得推断或补造。返回中的 `yaml`、`bibliography`、`one_sentence_summary` 与 `key_points` 分别对应 source 页的 YAML 头、`## 题录`、`## 一句话总结` 与 `## 关键内容`；YAML 候选按 wiki 公共字段顺序输出。若 item key 唯一绑定既有 source，候选保留该页的稳定 `id`、`createdAt`、别名、有效 `raw_path` 及其他扩展属性（弃用的 `sourceIds` 除外）；若没有唯一绑定，则生成新 source 候选，不猜选重复绑定中的某一页。同时保留原始 `abstract` 以便核验。此命令只读，不创建或覆盖 `sources/*.md`。
+
+新建 source 的 `zotero_type` 是候选分类：唯一绑定的既有 source 若含与 Zotero 原生类型兼容的类别，则优先保留；对 `journalArticle`，只有题名或摘要明确出现元分析标记时才推断为 `meta-analysis`，题名明确标为综述或摘要明确写明系统/范围/叙述性综述时才推断为 `review`，其余回退为 `paper`。Zotero `manuscript` 是宽泛原生类型，已有 source 中经核实的 `thesis`、`preprint`、`report` 等细分类型应在 `pull`、`refresh` 和 `summarize` 中保留；新建或未分类条目返回的候选类型仍须依据题名页或出版记录核验。该规则不替代出版方文类或原文核验。
 
 如需以已核验文本覆盖 Zotero 摘要，可显式提供 `--abstract`；缺少两者之一时命令会返回结构化错误，不会编造摘要内容。
 
+一句话总结应突出摘要中的核心结论或发现；实证研究优先总结主要结果及其含义，而不是只复述主题、目的或设计。理论或方法论文概括核心主张或贡献；摘要未给出的结果不得推断。
+
 ### manager 与 Zotero 同步
+
+source YAML 可显式声明 `zotero_abstract`，与 Zotero `abstractNote` 双向对齐；只写入从原文核验过的完整摘要，`push` 先预览并在 `--yes` 后执行回读验证。
+
+需要同步 Zotero 日期时，可在 source YAML 显式声明 `zotero_date`；它与 Zotero `date` 字段双向对齐，原样传递日期字符串，不推断年份。更改前须依据题名页或正式出版记录核验，并先预览 push。
 
 `manager` 负责 wiki 结构检查、source 管理、Zotero item 属性对齐与 WebDAV 附件传递。各命令的输入、输出字段和检查边界见 [`references/manage-tool-reference.md`](references/manage-tool-reference.md)：
 
@@ -183,9 +197,9 @@ python skills/scripts/main.py manage publish --source-file sources/example.md --
 python skills/scripts/main.py manage tag --dry-run
 ```
 
-`manage pull` 从 Zotero 顶层 item 拉取属性到唯一绑定的 source YAML；`manage push` 从该 source YAML 更新 Zotero item 的对应字段。两者默认只预览，`--yes` 才写入；不传输笔记正文、Zotero 子笔记或附件。push 使用带版本条件的局部更新，只发送变更字段；空字段默认跳过，确需清除 Zotero 映射属性时，必须显式指定 `manage push --clear-field <source YAML 字段>`，且 source 对应字段为空，先检查预览再加 `--yes`。
+`manage pull` 从 Zotero 顶层 item 拉取属性到唯一绑定的 source YAML；`manage push` 从该 source YAML 更新 Zotero item 的对应字段。两者默认只预览，`--yes` 才写入；不传输笔记正文、Zotero 子笔记或附件。映射包含可选的 `zotero_pmid` ↔ Zotero `PMID`，其值须为纯数字；需要明确对齐作者、编者、译者等角色时，可在 source 中显式声明 `zotero_creators`，按 Zotero creator 对象格式保留 `creatorType` 与姓名字段。需要对齐原生类型或会议论文元数据时，可在 source 中显式声明 `zotero_item_type`、`zotero_proceedings_title`、`zotero_conference_name` 和 `zotero_event_place`；`zotero_type` 仍仅表示 source 内容分类。新增的可选字段只对已声明它们的 source 执行 pull。push 对原生类型变更先校验目标类型字段兼容性，对 creators 按当前 Zotero item 类型校验角色；随后使用带版本条件的局部更新，只发送变更字段并回读。空字段默认跳过，确需清除 Zotero 映射属性时，必须显式指定 `manage push --clear-field <source YAML 字段>`，且 source 对应字段为空，先检查预览再加 `--yes`。Zotero 多值 ISSN 默认冲突阻断；只有核实 source 保存完整权威 ISSN 列表后，才可用 `--replace-issn` 显式替换整组值，并先预览再与 `--yes` 一起执行。
 
-`audit` 只读核对 Zotero 条目与 `sources/` 的双向绑定；`syntheses/` 是本地 source 的整合，其 wikilink 由 `lint` 检查。Zotero 不可访问时返回 `blocked`，不得视为一致。所有 `manage` 命令均返回标准 JSON 信封；`success` 只表示命令执行状态，`consistent` 表示一致性。`lint` 与 `validate` 的问题记录在 `consistent`，仅 `--strict` 会因一致性问题返回非零退出码。`backfill`、`bind`、`refresh`、`publish` 和 `tag` 默认不写入，必须先 `--dry-run` 预览，再用 `--yes` 确认；实际写入是否创建 wiki ZIP 备份由 `scripts/config.json` 中的 `backup.enabled` 控制，默认启用，设为 `false` 时跳过。
+`audit` 只读核对 Zotero 条目与 `sources/` 的双向绑定；`syntheses/` 是本地 source 的整合，其 wikilink 由 `lint` 检查。Zotero 不可访问时返回 `blocked`，不得视为一致。所有 `manage` 命令均返回标准 JSON 信封；`success` 只表示命令执行状态，`consistent` 表示一致性。`lint` 与 `validate` 的问题记录在 `consistent`，仅 `--strict` 会因一致性问题返回非零退出码。`backfill`、`bind`、`refresh`、`publish` 和 `tag` 默认不写入，必须先 `--dry-run` 预览，再用 `--yes` 确认；实际写入是否创建 wiki ZIP 备份由 `BACKUP_ENABLED` 控制，默认启用，设为 `false` 时跳过。
 
 ### Obsidian 笔记操作
 

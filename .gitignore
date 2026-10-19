@@ -3,5 +3,6 @@
 scripts/config.json
 .env
 .env.local
+/dist/*.zip
 /test/*.json
 /test/*-report-*.md

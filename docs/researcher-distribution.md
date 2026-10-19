@@ -9,9 +9,9 @@
 ## 发布原则
 
 - `src/` 保持为事实源。
-- `dist/skills/researcher/` 只保留安装所需的 `SKILL.md`、`references/`、`assets/` 与 `scripts/`，不包含缓存字节码或平台专属内容。
+- `dist/skills/researcher/` 只保留安装所需的 `SKILL.md`、`.env.example`、`references/`、`assets/` 与 `scripts/`，不包含缓存字节码或平台专属内容。
 - 建议本地安装副本为 `~/.agents/skills/researcher/`，与 `dist/skills/researcher/` 同步。
-- 同步本地副本时必须保留既有 `scripts/config.json`；密钥只由环境变量、本地 `.env` 或 MCP 配置提供。可用 `RESEARCHER_ENV` 显式指定凭据文件。
+- 发布包保留 `.env.example`；同步本地副本时必须保留既有 `.env`，不得把真实凭据写入发布目录。可用 `RESEARCHER_ENV` 显式指定配置文件。
 - 公开文档不写真实密钥和机器绑定绝对路径。
 - `wiki_root` 是统一根配置名，不使用平台专属前缀。
 
@@ -19,10 +19,16 @@
 
 发布包保留 `manage audit`、`backfill`、`publish`、`bind`、`refresh` 与 `tag`，用于 Zotero 顶层书目与 wiki `sources/` 的绑定审计及受控修复。`syntheses/` 的本地来源链接由 `lint` 检查。`manage pull/push` 仅对齐已唯一绑定的顶层 Zotero item 与 source 的 YAML 属性，不再作为 Zotero 子笔记正文同步入口。
 
+日期是可选的显式映射：source YAML 只有声明 `zotero_date` 时，`pull/push` 才与 Zotero `date` 对齐；值按原字符串传递，不推断年份。修正前必须核验题名页或正式出版记录。
+
+摘要同样为显式映射：source YAML 只有声明 `zotero_abstract` 时，`pull/push` 才与 Zotero `abstractNote` 对齐，且仅同步已核验的完整摘要。`manage summarize` 会把末尾省略号标记为疑似截断，优先回退到唯一绑定 PDF；无完整摘要时返回结构化错误，不基于截断文本生成结果。
+
+学位论文的 `zotero_university` 与 `zotero_thesis_type` 也是显式映射，分别对应 Zotero `university`、`thesisType`；summarize JSON 将学校和学位类型分别置于 `bibliography.venue` 与 `bibliography.thesis_type`。
+
 - 顶层 `search` 与所有 `manage` 命令返回统一 JSON；`success` 表示执行状态，`consistent` 表示结构或绑定一致性，只有 `--strict` 会因一致性问题返回非零。
 - Zotero 全库读取、条目、笔记、全文索引和写入统一使用 Web API；不可访问时返回 `blocked`。
 - 写入类命令先用 `--dry-run` 预览，再用 `--yes` 确认；不覆盖 source 的人工正文。
-- wiki ZIP 备份可由 `backup.enabled` 控制；默认为启用，以保留既有安全行为。用户明确使用其他同步/备份机制时，可在本地 `scripts/config.json` 设为 `false`；发布同步必须保留用户现有配置文件。
+- wiki ZIP 备份可由 `BACKUP_ENABLED` 控制；默认启用。用户明确使用其他同步/备份机制时，可在本地 `.env` 设为 `false`；发布同步必须保留用户现有配置文件。
 - 坚果云附件通过 HTTPS WebDAV 传递；已有 Zotero 存储型附件按 `.zip/.prop` 包处理。
 
 ## 发布范围
@@ -60,6 +66,12 @@
 - Zotero 传递规则
 - `SKILL.md` 的外部服务与 MCP 依赖声明
 - gbrain 与 Office CLI 的 MCP、CLI 可用入口声明
+
+## Beta 打包检查
+
+将 `dist/skills/researcher/` 作为压缩包内唯一的 `researcher/` 目录。压缩包仅包含技能安装文件，必须排除 `.env`、旧 `config.json`、`__pycache__/`、`*.pyc`、测试缓存及本机凭据。打包后检查压缩包文件清单和关键文件哈希，并从压缩包解压验证 `scripts/main.py manage --help` 可运行。压缩包是发布产物，不提交到源码分支。
+
+安装到 `~/.agents/skills/researcher/` 时，仅同步发布文件；保留目标目录已有的 `.env`。安装后比较发布包与本地安装文件的哈希，并运行只读命令验证配置与 wiki 路径。
 
 ## 维护顺序
 

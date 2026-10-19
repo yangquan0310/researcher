@@ -16,9 +16,9 @@
 
 ## 配置与备份
 
-`scripts/config.json` 默认从技能脚本目录加载，与当前工作目录无关。真实凭据不写入配置文件：可用 `RESEARCHER_ENV` 指向本地 `.env`，未设置时依次尝试技能目录 `.env` 与 `~/.codex/.env`。环境变量已经存在时不会被本地文件覆盖。
+技能根目录的 `.env` 保存本地配置，字段与默认值参见 `.env.example`。`RESEARCHER_ENV` 可指定其他文件；未指定时依次尝试技能根目录 `.env` 与既有 `~/.codex/.env`。进程环境变量优先，未设置的非敏感参数使用代码默认值。
 
-写入前的 ZIP 备份由 `backup.enabled` 控制，默认为 `true`；设为 `false` 时，`bind`、`refresh`、`backfill`、`publish` 等互通写入不创建 ZIP 备份，返回结果中的 `backup_path` 为 `null`。启用备份时，`backup.path` 指定路径（相对路径以 wiki 根目录为基准），`backup.exclude` 可排除大型目录，默认排除 `raw/assets`。备份文件必须通过压缩包内容校验后才会用于后续写入。
+写入前的 ZIP 备份由 `BACKUP_ENABLED` 控制，默认为 `true`；设为 `false` 时，`bind`、`refresh`、`backfill`、`publish` 等互通写入不创建 ZIP 备份，返回结果中的 `backup_path` 为 `null`。启用备份时，`BACKUP_PATH` 指定路径（相对路径以 wiki 根目录为基准），`BACKUP_EXCLUDE` 使用逗号分隔待排除目录，默认排除 `raw/assets`。备份文件必须通过压缩包内容校验后才会用于后续写入。
 
 ## `search`
 
@@ -60,7 +60,9 @@ python src/scripts/main.py search --keyword "认知负荷" --sources cnki,semant
 
 ## `manage summarize`
 
-只读单篇来源摘要入口。输入 Zotero 顶层条目的 item key，读取题录、`abstractNote` 和 PDF 附件元数据；两处均无摘要时，尝试从唯一绑定 source 的 `raw_path` PDF 提取摘要，并在文本提取失败时 OCR 前三页。再使用 DeepSeek 仅根据已取得的摘要生成结构化 JSON；不会创建或改写 source 页面。
+从 source 绑定 PDF 提取摘要时，会比较 `pypdf` 与 `pdfplumber` 的文本候选；若英文词界粘连，优先采用词界更完整的候选。
+
+只读单篇来源摘要入口。输入 Zotero 顶层条目的 item key，读取题录、`abstractNote` 和 PDF 附件元数据；两处均无摘要时，尝试从唯一绑定 source 的 `raw_path` PDF 前 12 页或全文 TXT 提取摘要，以覆盖封面页较多的学位论文及已有全文文本；支持独立或与正文同行的 `Abstract`/`摘要` 标签、摘要末尾的 `Key points`/`Keywords`/`关键词`/`关键字` 分隔线、独立竖线分隔关键词行、可有多级编号的 `Introduction/Method/Results/Discussion` 等结构化摘要标签，以及无标签摘要。TXT 仅在发现摘要标题或通过题名至关键词行/正文标题的区块校验时接受，不将任意开头段落当作摘要。无标签摘要可依据清晰版面边界识别，也可在 PDF 纯文本首页或 TXT 中按题名之后至关键词行或首个正文一级章节标题之间的文本识别；候选须通过长度、句数和内容线索校验。清理学位论文摘要中的独立页眉与罗马数字页码；PDF 文本层提取失败或未识别摘要时才 OCR。再使用 DeepSeek 仅根据已取得的摘要生成结构化 JSON；不会创建或改写 source 页面。若 item key 唯一绑定既有 source，返回的 YAML 候选保留该页稳定 `id`、`createdAt`、别名、有效 `raw_path` 和其他扩展字段（弃用的 `sourceIds` 除外）；未唯一绑定时不得从重复页面中任意选择。
 
 ### 用法
 
@@ -83,12 +85,14 @@ python src/scripts/main.py manage summarize --item-key RM4V9XK8 [--abstract "已
 |---|---|---|
 | `yaml` | YAML 头 | 包含 `pageType`、`id`、`title`、时间戳、Zotero 绑定和类型；不生成已废弃的 `sourceIds`。 |
 | `bibliography` | `## 题录` | 标题、作者、年份、出处、卷期页、强标识符、URL 与 Zotero 信息。 |
-| `one_sentence_summary` | `## 一句话总结` | DeepSeek 根据摘要生成的 1-2 句核心结论。 |
+| `one_sentence_summary` | `## 一句话总结` | DeepSeek 根据摘要生成的 1–2 句核心结论；摘要含有发现时优先写主要结果及其含义，不应只复述研究主题或设计。 |
 | `key_points` | `## 关键内容` | DeepSeek 根据摘要生成的 3-7 条关键发现、方法或结论。 |
 
 另外返回 `abstract`（原始可核验摘要）、`zotero_attachment`、`abstract_source` 与 `deepseek`。若 Zotero 不可用、条目不存在、摘要缺失或 DeepSeek 调用失败，仍返回已取得的字段，并通过 `success: false`、`error` 与 `errors` 说明原因。
 
-扫描版 PDF 的 OCR 需要 `pypdfium2`、Tesseract 与对应语言训练数据（支持 `chi_sim`、`eng`）；OCR 仅作为补充提取，不能保证识别正确。缺少依赖、语言数据或摘要边界无法识别时，命令返回结构化失败，不会根据题录猜写摘要；调用者应回到原文核验或显式传入已核验的 `--abstract`。
+新建 source 的 `zotero_type` 是候选分类：唯一绑定的既有 source 若含兼容的已核实类别则优先保留；对 `journalArticle`，题名或摘要明确标为元分析时推断为 `meta-analysis`，题名明确标为综述或摘要明确标为系统、范围或叙述性综述时推断为 `review`，其余仍为 `paper`。该规则不替代出版方文类或原文核验。
+
+扫描版 PDF 的 OCR 需要 `pypdfium2`、Tesseract 与对应语言训练数据（支持 `chi_sim`、`eng`）；OCR 仅作为补充提取，不能保证识别正确。找不到 Tesseract 时，错误会明确提示缺少可执行文件，并建议安装依赖或显式传入已核验的 `--abstract`。其他依赖缺失、语言数据缺失或摘要边界无法识别时，命令也返回结构化失败，不会根据题录猜写摘要。
 
 ### 示例
 
@@ -227,6 +231,8 @@ python src/scripts/main.py manage search --keyword memory
 
 将 Zotero 项目导入为 wiki `source` 页面。
 
+新建页面的 YAML 按 `title`、`pageType`、`id`、`createdAt`、`updatedAt` 排列；正文区块按 `题录`、`一句话总结`、`关键内容`、`待确认`、`相关链接` 排列。Zotero item key、citekey 和附件 key 属于 YAML 元数据，不重复写入题录。`manage add` 只创建初始页面，不代表来源内容已核验；摘要或原文不足时应在 `待确认` 中保留明确任务，不能将初始文本视为完整 source summary。
+
 ### 参数
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
@@ -271,6 +277,8 @@ python src/scripts/main.py manage pull --item-key ABCD1234 --yes
 
 从唯一绑定的 `sources/` 页 YAML 更新 Zotero 顶层 item 的对应字段。默认只预览；指定 `--yes` 才以带版本条件的局部更新写入并回读。不会推送正文、子笔记、标签或附件。
 
+如需对齐日期，可在 source YAML 声明 `zotero_date`；它双向映射 Zotero `date`，按原字符串同步，不推断年份。先依据题名页或正式出版记录核验，再预览写入。
+
 ### 参数
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
@@ -278,10 +286,11 @@ python src/scripts/main.py manage pull --item-key ABCD1234 --yes
 | `--source-file` | 路径 | 条件必填 | 无 | `sources/` 下已有的页面；与 `--item-key` 至少提供一个。 |
 | `--item-key` | 字符串 | 条件必填 | 无 | 已唯一绑定的 Zotero 顶层 item key。 |
 | `--clear-field` | 字段名，可重复 | 否 | 无 | 显式清除 source YAML 对应字段为空的映射属性；先预览，再与 `--yes` 一起写入。 |
+| `--replace-issn` | 布尔开关 | 否 | 关闭 | 明确授权以 source 中完整 ISSN 列表替换 Zotero 多值 ISSN；须先核验列表并预览。 |
 | `--yes` | 布尔开关 | 否 | 关闭 | 确认写入操作。 |
 | `--dry-run` | 布尔开关 | 否 | 默认预览 | 强制只预览，不写入 Zotero。 |
 
-映射字段为 `title`、`zotero_publication_title`、`zotero_doi`、`zotero_issn`、`zotero_isbn`、`zotero_url`、`zotero_volume`、`zotero_issue`、`zotero_pages`、`zotero_publisher`、`zotero_place`、`zotero_edition`、`zotero_series`、`zotero_num_pages`。其中 `zotero_publication_title` 对齐 Zotero `publicationTitle`（期刊或出版载体名称），与文章题名 `title` 分开同步。`pull` 另对齐 `zotero_item_key`、`zotero_type` 与可用的 `zotero_citekey`；`push` 不改变 Zotero item key、条目类型、citekey、作者和年份。空值默认不清除另一端已有内容；如需清除某个映射属性，可用 `--clear-field <source YAML 字段>` 显式提出请求，source 中对应字段必须为空，且默认预览、只有 `--yes` 才写入。`push` 使用带版本条件的局部 `PATCH`，只发送变更字段，显式清除时发送空字符串，不会覆盖其他未修改属性。重复绑定、无效 DOI、不支持的字段或 source 对应字段非空会阻止写入。Zotero 的 `ISSN` 可能含纸本和在线两个编号：source 的 `zotero_issn` 若已是其中之一，视为已对齐，不覆盖另一编号；若与多值 Zotero `ISSN` 冲突，`push` 拒绝写入。
+映射字段为 `title`、`zotero_publication_title`、`zotero_doi`、`zotero_pmid`、`zotero_issn`、`zotero_isbn`、`zotero_url`、`zotero_volume`、`zotero_issue`、`zotero_pages`、`zotero_publisher`、`zotero_place`、`zotero_edition`、`zotero_series`、`zotero_num_pages`。其中 `zotero_publication_title` 按 Zotero 原生条目类型映射到容器题名：期刊文章为 `publicationTitle`、书籍章节为 `bookTitle`、会议论文为 `proceedingsTitle`；它与文章题名 `title` 分开同步。对确需原生类型与会议论文同步的 source，可显式添加 `zotero_item_type`、`zotero_proceedings_title`、`zotero_conference_name`、`zotero_event_place`；`zotero_type` 仍指 source 内容分类，二者不可混用。新增可选字段只对 source 已声明的字段执行 pull；类型变更先校验目标类型支持字段。`pull` 另对齐 `zotero_item_key`、`zotero_type` 与可用的 `zotero_citekey`；`push` 不改变 Zotero item key、citekey、作者和年份。空值默认不清除另一端已有内容；如需清除某个映射属性，可用 `--clear-field <source YAML 字段>` 显式提出请求，source 中对应字段必须为空，且默认预览、只有 `--yes` 才写入。`push` 使用带版本条件的局部 `PATCH`，只发送变更字段，显式清除时发送空字符串，不会覆盖其他未修改属性。重复绑定、无效 DOI、不支持的字段或 source 对应字段非空会阻止写入。Zotero 的 `ISSN` 可能含纸本和在线两个编号：source 的 `zotero_issn` 若已是其中之一，默认视为已对齐，不覆盖另一编号；多值冲突默认阻止写入。只有核实 source 含完整权威 ISSN 列表时，才可用 `--replace-issn` 明确替换整组值。
 
 ### 示例
 
@@ -337,6 +346,7 @@ python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --attac
 - `--target-path` 必须位于 wiki 的 `raw/` 目录，例如 `raw/paper.pdf`；会自动创建目标目录。
 - 普通文件模式不能访问 `zotero/` 附件包目录。
 - 附件 key 模式会先核对 Zotero Web API 中的附件元数据，再读取 `.zip/.prop` 文件包，验证归档结构、文件名和校验和后解包保存到 `wiki/raw/`。
+- 附件 key 模式只使用 WebDAV，不访问 Zotero Desktop 或本机 storage。若返回 WebDAV 包缺失，只能说明远端包不可用，不能据此判断 Zotero 条目或本机附件不存在；请检查附件包同步状态，或另行核验并归档可用的原文副本。
 
 ### 示例
 
@@ -370,7 +380,7 @@ python src/scripts/main.py manage publish --source-file sources/example.md --ris
 python src/scripts/main.py manage tag --from-report reports/researcher-zotero-audit.md --dry-run
 ```
 
-`publish` 必须提供正式 RIS 或 BibTeX，并且 source 或交换文件需具备 DOI、ISBN、arXiv、PMID 等强标识符；创建时会保留交换文件中的作者、期刊、卷期页、摘要与 URL。source 与交换文件的强标识符、标题或年份冲突时会拒绝创建。标题或作者年份近似匹配不会触发创建。`refresh` 只更新允许的 Zotero 元数据字段，保留 source 的人工正文。`backfill`、`bind`、`refresh` 与 `publish` 在实际写入 source 前按 `backup.enabled` 配置创建并验证 wiki ZIP 备份；设为 `false` 时跳过备份。
+`publish` 必须提供正式 RIS 或 BibTeX，并且 source 或交换文件需具备 DOI、ISBN、arXiv、PMID 等强标识符；创建时会保留交换文件中的作者、期刊、卷期页、摘要与 URL。source 与交换文件的强标识符、标题或年份冲突时会拒绝创建。标题或作者年份近似匹配不会触发创建。`refresh` 只更新允许的 Zotero 元数据字段，保留 source 的人工正文。`backfill`、`bind`、`refresh` 与 `publish` 在实际写入 source 前按 `BACKUP_ENABLED` 配置创建并验证 wiki ZIP 备份；设为 `false` 时跳过备份。
 
 ## 返回格式
 

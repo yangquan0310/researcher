@@ -23,22 +23,22 @@
 
 ## 安装
 
-开发时直接使用 `src/`。建议将 `dist/skills/researcher/` 整个目录安装到用户根目录的 `~/.agents/skills/researcher/`。若目标目录已有本地 `scripts/config.json`，必须保留该文件，不要用发布包覆盖它。不同宿主可共享同一安装包，并按自己的技能发现机制加载该目录。
+开发时直接使用 `src/`。建议将 `dist/skills/researcher/` 整个目录安装到用户根目录的 `~/.agents/skills/researcher/`。安装时保留目标目录已有的 `.env`，不要用示例文件覆盖。不同宿主可共享同一安装包，并按自己的技能发现机制加载该目录。
 
 ## 配置
 
-`scripts/config.json` 保存非敏感的服务地址、目录与运行参数；真实密钥只通过环境变量或 MCP 服务配置提供。可用 `RESEARCHER_ENV` 指定本地凭据文件；未指定时按技能目录 `.env`、`~/.codex/.env` 的顺序读取。公开仓库与提交记录中不得写入真实密钥、密码或个人绝对路径。
+在技能根目录创建未跟踪的 `.env`，字段参考 `.env.example`；已有进程环境变量优先。可用 `RESEARCHER_ENV` 指定其他 `.env` 路径；未指定时读取技能根目录 `.env`，并兼容现有 `~/.codex/.env` 凭据。未填写的非敏感运行参数使用代码默认值。公开仓库与提交记录中不得写入真实密钥、密码或个人绝对路径。
 
 ### 环境变量
 
 | 变量 | 用途 | 配置位置 |
 |---|---|---|
-| `WIKI_ROOT` | wiki 根目录；未配置时默认 `~/.agents/wiki` | 环境变量或 `scripts/config.json` |
+| `WIKI_ROOT` | wiki 根目录；未配置时默认 `~/.agents/wiki` | 环境变量或 `.env` |
 | `RESEARCHER_ENV` | 可选的本地凭据文件路径，优先级最高 | 环境变量 |
 | `JINA_API_KEY` | Jina MCP 的网页阅读、搜索和内容提取 | 环境变量或 MCP 服务配置 |
 | `EXA_API_KEY` | Exa MCP 的语义检索与研究型发现 | 环境变量或 MCP 服务配置 |
 | `TAVILY_API_KEY` | Tavily MCP 的联网检索 | 环境变量或 MCP 服务配置 |
-| `DEEPSEEK_API_KEY` | `summarize` 的摘要结构化处理 | `~/.codex/.env` |
+| `DEEPSEEK_API_KEY` | `summarize` 的摘要结构化处理 | 环境变量或 `.env` |
 | `SEMANTIC_SCHOLAR_API_KEY` | Semantic Scholar 学术元数据检索 | 环境变量 |
 | `ZOTERO_USER_ID` | Zotero Web API 的个人库 ID | 环境变量 |
 | `ZOTERO_API_KEY` | Zotero Web API 写入与同步 | 环境变量 |
@@ -59,7 +59,7 @@
 
 使用前检查当前宿主提供的 gbrain 与 Office CLI 入口；可通过已配置的 MCP 服务或可执行 CLI 调用，命令和服务配置以所在环境为准。gbrain 的安装与使用方法详见 [gbrain 官方仓库](https://github.com/garrytan/gbrain)。
 
-WebDAV 地址、服务商和路径规则由 `scripts/config.json` 的 `webdav` 区块管理。普通文件通过 `manage upload --remote-path` 指定位置；已有 Zotero 存储型附件以 `--attachment-key` 访问对应的 `zotero/<key>.zip` 与 `zotero/<key>.prop`。附件下载文件应保存到 wiki 的 `raw/` 目录。
+WebDAV 地址、服务商和路径规则可通过 `WEBDAV_URL`、`WEBDAV_PROVIDER`、`WEBDAV_ZOTERO_PATH` 设置；未设置时采用代码默认值。普通文件通过 `manage upload --remote-path` 指定位置；已有 Zotero 存储型附件以 `--attachment-key` 访问对应的 `zotero/<key>.zip` 与 `zotero/<key>.prop`。附件下载文件应保存到 wiki 的 `raw/` 目录。
 
 ## 知识库操作
 
@@ -106,8 +106,9 @@ python src/scripts/main.py manage tag --dry-run
 ```
 
 `manage pull/push` 默认只预览已唯一绑定的 Zotero 顶层 item 与 source YAML 之间的属性差异；加 `--yes` 才写入。不再传输 Zotero 子笔记或 wiki 正文。
+支持对齐可选的 source YAML `zotero_pmid` 与 Zotero `PMID` 字段；PMID 必须是经核实的纯数字。
 
-`manage summarize` 只读 Zotero 条目并返回 JSON，不会创建或改写 source 页面。JSON 的 `yaml`、`bibliography`、`one_sentence_summary`、`key_points` 分别对应 source 页面 YAML 头、题录、一句话总结与关键内容；`abstract` 保留为可核验原文。默认使用 Zotero 的 `abstractNote`，可用 `--abstract` 显式覆盖。
+`manage summarize` 只读 Zotero 条目并返回 JSON，不会创建或改写 source 页面。JSON 的 `yaml`、`bibliography`、`one_sentence_summary`、`key_points` 分别对应 source 页面 YAML 头、题录、一句话总结与关键内容；`abstract` 保留为可核验原文。默认使用 Zotero 的 `abstractNote`，可用 `--abstract` 显式覆盖。两者缺失时，会尝试从唯一绑定 source 的 `raw_path` PDF 前 12 页提取摘要，支持带 `Abstract`/`摘要` 标题、摘要末尾 `Key points`/`Keywords`/`关键词`/`关键字` 分隔线、多级编号的 `Introduction/Method/Results/Discussion` 等结构化摘要，以及能由标题和清晰版面边界识别的无标签摘要块；清理学位论文摘要中的独立页眉与罗马数字页码；只有文本层未能提取时才尝试 OCR。
 
 `manage audit` 只读检查 Zotero item 与 `sources/` 的绑定，不审计综合页正文或题录事实；全库审计分页读取 Zotero 顶层条目，`--path`/`--item-key` 子集审计只请求目标 item key，但仍扫描本地 sources 检查重复绑定。`manage lint` 检查必要 YAML 字段及链接格式与断链，可用 `--path` 检查子集。顶层 `search` 与所有 `manage` 命令返回统一 JSON：`success` 表示执行状态，`consistent` 表示一致性；只有 `--strict` 会因一致性问题返回非零。`backfill`、`bind`、`refresh`、`publish` 与 `tag` 均需先预览，再以 `--yes` 确认写入；相关 source 写入按命令要求先验证 wiki ZIP 备份。
 
