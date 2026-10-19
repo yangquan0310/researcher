@@ -16,6 +16,7 @@ SOURCE_TO_ITEM = {
     "title": "title",
     "zotero_publication_title": "publicationTitle",
     "zotero_doi": "DOI",
+    "zotero_pmid": "PMID",
     "zotero_issn": "ISSN",
     "zotero_isbn": "ISBN",
     "zotero_url": "url",
@@ -29,12 +30,39 @@ SOURCE_TO_ITEM = {
     "zotero_num_pages": "numPages",
 }
 
+OPTIONAL_SOURCE_TO_ITEM = {
+    "zotero_abstract": "abstractNote",
+    "zotero_date": "date",
+    "zotero_item_type": "itemType",
+    "zotero_proceedings_title": "proceedingsTitle",
+    "zotero_conference_name": "conferenceName",
+    "zotero_event_place": "eventPlace",
+    "zotero_university": "university",
+    "zotero_thesis_type": "thesisType",
+}
+
+ALL_SOURCE_TO_ITEM = {**SOURCE_TO_ITEM, **OPTIONAL_SOURCE_TO_ITEM}
+CREATORS_SOURCE_FIELD = "zotero_creators"
+CREATORS_ITEM_FIELD = "creators"
+ALL_SOURCE_TO_ITEM[CREATORS_SOURCE_FIELD] = CREATORS_ITEM_FIELD
+ITEM_TYPE_FIELD_MIGRATIONS = {"publicationTitle": ("proceedingsTitle", "zotero_proceedings_title")}
+PUBLICATION_FIELD_BY_ITEM_TYPE = {
+    "bookSection": "bookTitle",
+    "conferencePaper": "proceedingsTitle",
+}
+
 
 class ItemPropertySync:
     """只同步明确映射的属性，不处理 Zotero note、source 正文或附件。"""
 
     def __init__(self, manager):
         self.m = manager
+
+    @staticmethod
+    def _item_field(source_field: str, item_type: str) -> str:
+        if source_field == "zotero_publication_title":
+            return PUBLICATION_FIELD_BY_ITEM_TYPE.get(item_type, "publicationTitle")
+        return ALL_SOURCE_TO_ITEM[source_field]
 
     @staticmethod
     def _error(action: str, code: str, message: str) -> dict:
@@ -46,6 +74,41 @@ class ItemPropertySync:
         text = clean(value)
         values = re.findall(r"(?<!\d)\d{4}-?[\dXx]{4}(?!\d)", text)
         return {part.replace("-", "").upper() for part in values} or ({text.upper()} if text else set())
+
+    @staticmethod
+    def _same_value(left: object, right: object) -> bool:
+        if isinstance(left, (list, dict)) or isinstance(right, (list, dict)):
+            try:
+                return json.dumps(left, ensure_ascii=False, sort_keys=True) == json.dumps(right, ensure_ascii=False, sort_keys=True)
+            except (TypeError, ValueError):
+                return False
+        return clean(left) == clean(right)
+
+    @staticmethod
+    def _normalize_creators(value: object) -> list[dict] | dict:
+        if not isinstance(value, list):
+            return ItemPropertySync._error("push", "invalid-zotero-creators", "zotero_creators 必须是 Zotero creator 对象列表")
+        normalized = []
+        allowed = {"creatorType", "firstName", "lastName", "name", "fieldMode"}
+        for index, creator in enumerate(value):
+            if not isinstance(creator, dict) or set(creator) - allowed:
+                return ItemPropertySync._error("push", "invalid-zotero-creators", f"zotero_creators[{index}] 不是受支持的 creator 对象")
+            creator_type = clean(creator.get("creatorType"))
+            field_mode = creator.get("fieldMode", 0)
+            if not creator_type or field_mode not in (0, 1, None):
+                return ItemPropertySync._error("push", "invalid-zotero-creators", f"zotero_creators[{index}] 缺少有效 creatorType 或 fieldMode")
+            if field_mode == 1:
+                name = clean(creator.get("name"))
+                if not name:
+                    return ItemPropertySync._error("push", "invalid-zotero-creators", f"zotero_creators[{index}] 的单字段姓名必须提供 name")
+                normalized.append({"creatorType": creator_type, "name": name, "fieldMode": 1})
+            else:
+                first_name = clean(creator.get("firstName"))
+                last_name = clean(creator.get("lastName"))
+                if not (first_name or last_name):
+                    return ItemPropertySync._error("push", "invalid-zotero-creators", f"zotero_creators[{index}] 必须提供 firstName 或 lastName")
+                normalized.append({"creatorType": creator_type, "firstName": first_name, "lastName": last_name})
+        return normalized
 
     def _source(self, action: str, source_file: str | None, item_key: str | None):
         wanted = normalize_key(item_key)
@@ -96,6 +159,24 @@ class ItemPropertySync:
             return self._error(action, "invalid-zotero-item", "item key 未解析为同一顶层书目条目")
         return item, data
 
+    def _item_type_fields(self, action: str, item_type: str) -> set[str] | dict:
+        try:
+            rows = self.m.zotero_web_get_root(f"/itemTypeFields?itemType={urllib.parse.quote(item_type)}")
+        except RuntimeError as exc:
+            return self._error(action, "zotero-item-type-schema-failed", str(exc))
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) or not clean(row.get("field")) for row in rows):
+            return self._error(action, "invalid-zotero-item-type-schema", f"无法读取 Zotero itemType={item_type} 的字段定义")
+        return {clean(row["field"]) for row in rows}
+
+    def _item_type_creator_types(self, action: str, item_type: str) -> set[str] | dict:
+        try:
+            rows = self.m.zotero_web_get_root(f"/itemTypeCreatorTypes?itemType={urllib.parse.quote(item_type)}")
+        except RuntimeError as exc:
+            return self._error(action, "zotero-creator-schema-failed", str(exc))
+        if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) or not clean(row.get("creatorType")) for row in rows):
+            return self._error(action, "invalid-zotero-creator-schema", f"无法读取 Zotero itemType={item_type} 的 creatorType 定义")
+        return {clean(row["creatorType"]) for row in rows}
+
     def pull(self, source_file: str | None = None, item_key: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
         resolved = self._source("pull", source_file, item_key)
         if isinstance(resolved, dict):
@@ -108,28 +189,53 @@ class ItemPropertySync:
         proposed = {"zotero_item_key": row["zotero_item_key"]}
         kind = self.m.kind(data.get("itemType"))
         existing_kind = clean(meta.get("zotero_type"))
-        compatible = {"journalArticle": {"paper", "review", "meta-analysis"}, "report": {"report", "lecture-notes"}}
+        compatible = {
+            "journalArticle": {"paper", "review", "meta-analysis"},
+            "report": {"report", "lecture-notes"},
+            "manuscript": {"paper", "review", "meta-analysis", "preprint", "lecture-notes", "report", "thesis"},
+        }
         proposed["zotero_type"] = existing_kind if existing_kind in compatible.get(data.get("itemType"), set()) else kind
-        for source_field, item_field in SOURCE_TO_ITEM.items():
+        item_type = clean(data.get("itemType"))
+        for source_field in SOURCE_TO_ITEM:
+            item_field = self._item_field(source_field, item_type)
             value = clean(data.get(item_field))
             if value:
                 if source_field == "zotero_doi":
                     value = normalize_doi(value)
                     if not value:
                         return self._error("pull", "invalid-zotero-doi", "Zotero item 的 DOI 不是有效 DOI；未更新 source")
+                if source_field == "zotero_pmid" and not re.fullmatch(r"\d{4,10}", value):
+                    return self._error("pull", "invalid-zotero-pmid", "Zotero item 的 PMID 必须为 4-10 位纯数字；未更新 source")
                 if source_field == "zotero_issn":
                     existing = clean(meta.get(source_field))
                     if existing and self._issn_values(existing) <= self._issn_values(value):
                         value = existing
                 proposed[source_field] = value
+        for source_field, item_field in OPTIONAL_SOURCE_TO_ITEM.items():
+            if source_field not in meta:
+                continue
+            value = clean(data.get(item_field))
+            if value:
+                proposed[source_field] = value
+        if CREATORS_SOURCE_FIELD in meta:
+            value = data.get(CREATORS_ITEM_FIELD)
+            if value:
+                if not isinstance(value, list) or any(not isinstance(creator, dict) for creator in value):
+                    return self._error("pull", "invalid-zotero-creators", "Zotero creators 不是有效列表；未更新 source")
+                proposed[CREATORS_SOURCE_FIELD] = value
         citekey = clean(data.get("citationKey") or data.get("citekey"))
         if citekey:
             proposed["zotero_citekey"] = citekey
         conflicts = []
-        for source_field, item_field in SOURCE_TO_ITEM.items():
-            if clean(meta.get(source_field)) and not clean(data.get(item_field)):
+        fields_to_check = {
+            **{key: self._item_field(key, item_type) for key in SOURCE_TO_ITEM},
+            **{key: value for key, value in OPTIONAL_SOURCE_TO_ITEM.items() if key in meta},
+            **({CREATORS_SOURCE_FIELD: CREATORS_ITEM_FIELD} if CREATORS_SOURCE_FIELD in meta else {}),
+        }
+        for source_field, item_field in fields_to_check.items():
+            if meta.get(source_field) and not data.get(item_field):
                 conflicts.append({"field": source_field, "issue": "zotero-field-empty", "message": "Zotero 为空；未清除 source 已有值"})
-        changes = {field: {"before": meta.get(field), "after": value} for field, value in proposed.items() if clean(meta.get(field)) != value}
+        changes = {field: {"before": meta.get(field), "after": value} for field, value in proposed.items() if not self._same_value(meta.get(field), value)}
         preview = {"file": row["file"], "zotero_item_key": row["zotero_item_key"], "changes": changes}
         if conflicts and yes and not dry_run:
             return {"success": False, "action": "pull", "dry_run": True, "consistent": False, "items": [preview], "conflicts": conflicts, "errors": [{"code": "unresolved-empty-zotero-fields", "message": "先裁定 Zotero 空字段与 source 已有值的冲突"}]}
@@ -137,13 +243,13 @@ class ItemPropertySync:
             self._write_source_fields(path, {field: change["after"] for field, change in changes.items()})
         return {"success": True, "action": "pull", "dry_run": dry_run or not yes, "consistent": not conflicts, "items": [preview], "conflicts": conflicts, "stats": {"fields_changed": len(changes), "written": bool(changes and yes and not dry_run)}}
 
-    def push(self, source_file: str | None = None, item_key: str | None = None, dry_run: bool = True, yes: bool = False, clear_fields: list[str] | None = None) -> dict:
+    def push(self, source_file: str | None = None, item_key: str | None = None, dry_run: bool = True, yes: bool = False, clear_fields: list[str] | None = None, replace_issn: bool = False) -> dict:
         resolved = self._source("push", source_file, item_key)
         if isinstance(resolved, dict):
             return resolved
         _, row, meta, _ = resolved
         clear_fields = list(dict.fromkeys(clear_fields or []))
-        invalid = [field for field in clear_fields if field not in SOURCE_TO_ITEM]
+        invalid = [field for field in clear_fields if field not in ALL_SOURCE_TO_ITEM or field == "zotero_item_type"]
         if invalid:
             return self._error("push", "unsupported-clear-field", f"只能清除映射字段：{', '.join(invalid)}")
         populated = [field for field in clear_fields if clean(meta.get(field))]
@@ -156,18 +262,68 @@ class ItemPropertySync:
         changes = {}
         unsupported = []
         conflicts = []
-        clear_item_fields = {SOURCE_TO_ITEM[field] for field in clear_fields}
-        for source_field, item_field in SOURCE_TO_ITEM.items():
+        type_change = clean(meta.get("zotero_item_type"))
+        sync_item_type = type_change or clean(data.get("itemType"))
+        clear_item_fields = {self._item_field(field, sync_item_type) for field in clear_fields}
+        if type_change and type_change != clean(data.get("itemType")):
+            target_fields = self._item_type_fields("push", type_change)
+            if isinstance(target_fields, dict):
+                return target_fields
+            current_type = clean(data.get("itemType"))
+            current_fields = self._item_type_fields("push", current_type)
+            if isinstance(current_fields, dict):
+                return current_fields
+        else:
+            target_fields = set()
+            current_fields = set()
+
+        fields_to_sync = {
+            **{key: self._item_field(key, sync_item_type) for key in SOURCE_TO_ITEM},
+            **{key: value for key, value in OPTIONAL_SOURCE_TO_ITEM.items() if key in meta},
+            **({CREATORS_SOURCE_FIELD: CREATORS_ITEM_FIELD} if CREATORS_SOURCE_FIELD in meta else {}),
+        }
+        creators = None
+        if CREATORS_SOURCE_FIELD in meta:
+            creators = self._normalize_creators(meta.get(CREATORS_SOURCE_FIELD))
+            if isinstance(creators, dict):
+                return creators
+            creator_item_type = type_change or clean(data.get("itemType"))
+            allowed_creator_types = self._item_type_creator_types("push", creator_item_type)
+            if isinstance(allowed_creator_types, dict):
+                return allowed_creator_types
+            invalid_creator_types = sorted({creator["creatorType"] for creator in creators} - allowed_creator_types)
+            if invalid_creator_types:
+                return self._error(
+                    "push",
+                    "unsupported-zotero-creator-type",
+                    f"Zotero item 类型 {creator_item_type} 不支持 creatorType：{', '.join(invalid_creator_types)}",
+                )
+        for source_field, item_field in fields_to_sync.items():
             if source_field in clear_fields:
+                if type_change and type_change != clean(data.get("itemType")) and item_field not in target_fields:
+                    continue
                 if item_field not in data:
                     unsupported.append({"source_field": source_field, "zotero_field": item_field})
                 elif clean(data.get(item_field)):
                     changes[item_field] = {"before": data.get(item_field), "after": None, "source_field": source_field}
                 continue
-            value = clean(meta.get(source_field))
+            if source_field == CREATORS_SOURCE_FIELD:
+                value = creators
+            else:
+                value = clean(meta.get(source_field))
             if not value:
                 continue
-            if item_field not in data:
+            if source_field == "zotero_item_type":
+                if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", value):
+                    return self._error("push", "invalid-zotero-item-type", "source 的 zotero_item_type 格式无效")
+                if value != clean(data.get("itemType")):
+                    changes[item_field] = {"before": data.get(item_field), "after": value, "source_field": source_field}
+                continue
+            supported = item_field in target_fields if type_change and type_change != clean(data.get("itemType")) else item_field in data
+            if not supported:
+                migration = ITEM_TYPE_FIELD_MIGRATIONS.get(item_field) if type_change and type_change != clean(data.get("itemType")) else None
+                if migration and migration[0] in target_fields and clean(meta.get(migration[1])) == clean(data.get(item_field)):
+                    continue
                 unsupported.append({"source_field": source_field, "zotero_field": item_field})
                 continue
             if source_field == "zotero_doi":
@@ -175,19 +331,39 @@ class ItemPropertySync:
                 if not normalized:
                     return self._error("push", "invalid-doi", "source 的 zotero_doi 不是有效 DOI")
                 value = normalized
+            if source_field == "zotero_pmid" and not re.fullmatch(r"\d{4,10}", value):
+                return self._error("push", "invalid-pmid", "source 的 zotero_pmid 必须为 4-10 位纯数字")
             if source_field == "zotero_issn":
                 source_values = self._issn_values(value)
                 item_values = self._issn_values(data.get(item_field))
                 if source_values <= item_values:
                     continue
-                if len(item_values) > 1 and not item_values <= source_values:
+                if len(item_values) > 1 and not item_values <= source_values and not (
+                    replace_issn and len(source_values) == len(item_values) and len(source_values) > 1
+                ):
                     conflicts.append({"field": source_field, "issue": "multivalue-issn-loss", "message": "source 的 ISSN 会删除 Zotero 中的其他编号；未写入"})
                     continue
-            if clean(data.get(item_field)) != value:
+            if not self._same_value(data.get(item_field), value):
                 changes[item_field] = {"before": data.get(item_field), "after": value, "source_field": source_field}
+        if type_change and type_change != clean(data.get("itemType")):
+            for old_field in current_fields - target_fields:
+                old_value = clean(data.get(old_field))
+                if not old_value or old_field in clear_item_fields:
+                    continue
+                migration = ITEM_TYPE_FIELD_MIGRATIONS.get(old_field)
+                if migration:
+                    new_field, source_field = migration
+                    if new_field in target_fields and clean(meta.get(source_field)) == old_value:
+                        changes.setdefault(new_field, {"before": data.get(new_field), "after": old_value, "source_field": source_field})
+                        continue
+                conflicts.append({"field": old_field, "issue": "item-type-field-loss", "message": f"切换到 {type_change} 会丢失非空字段；请显式迁移或清除后再试"})
+            if "itemType" in changes:
+                changes["itemType"] = {"before": data.get("itemType"), "after": type_change, "source_field": "zotero_item_type"}
         preview = {"file": row["file"], "zotero_item_key": row["zotero_item_key"], "changes": changes, "clear_fields": clear_fields, "unsupported_fields": unsupported}
         if conflicts:
-            return {"success": False, "action": "push", "dry_run": True, "consistent": False, "items": [preview], "conflicts": conflicts, "errors": [{"code": "multivalue-issn-conflict", "message": "需先裁定 Zotero 的多值 ISSN 与 source 属性"}]}
+            code = "item-type-field-loss" if any(row.get("issue") == "item-type-field-loss" for row in conflicts) else "multivalue-issn-conflict"
+            message = "需先为原类型的非空字段指定迁移或清除方案" if code == "item-type-field-loss" else "需先裁定 Zotero 的多值 ISSN 与 source 属性"
+            return {"success": False, "action": "push", "dry_run": True, "consistent": False, "items": [preview], "conflicts": conflicts, "errors": [{"code": code, "message": message}]}
         if unsupported:
             return {"success": False, "action": "push", "dry_run": True, "items": [preview], "errors": [{"code": "unsupported-zotero-fields", "message": "该 Zotero item 类型不支持部分待写字段；未写入"}]}
         if not changes or dry_run or not yes:
@@ -198,7 +374,7 @@ class ItemPropertySync:
         payload = {}
         for field, change in changes.items():
             if field in clear_item_fields:
-                payload[field] = ""
+                payload[field] = [] if field == CREATORS_ITEM_FIELD else ""
             else:
                 payload[field] = change["after"]
         try:
@@ -207,12 +383,12 @@ class ItemPropertySync:
         except RuntimeError as exc:
             return self._error("push", "zotero-write-or-readback-failed", str(exc))
         updated_data = updated.get("data", updated) if isinstance(updated, dict) else {}
-        mismatches = [field for field, change in changes.items() if clean(updated_data.get(field)) != clean(change["after"])]
+        mismatches = [field for field, change in changes.items() if not self._same_value(updated_data.get(field), change["after"])]
         if mismatches:
             return {"success": False, "action": "push", "dry_run": False, "items": [preview], "errors": [{"code": "zotero-readback-mismatch", "fields": mismatches, "message": "写入后回读字段不一致；请人工核查"}]}
         return {"success": True, "action": "push", "dry_run": False, "items": [preview], "stats": {"fields_changed": len(changes), "written": True}}
 
-    def _write_source_fields(self, path: Path, updates: dict[str, str]) -> None:
+    def _write_source_fields(self, path: Path, updates: dict[str, object]) -> None:
         text = path.read_text(encoding="utf-8-sig")
         end = text.find("\n---", 4)
         if not text.startswith("---\n") or end < 0:
@@ -224,9 +400,14 @@ class ItemPropertySync:
             matches = [index for index, line in enumerate(lines) if re.match(rf"^{re.escape(key)}\s*:", line)]
             if len(matches) > 1:
                 raise RuntimeError(f"duplicate YAML field: {key}")
-            rendered = f"{key}: {json.dumps(str(value), ensure_ascii=False)}"
+            rendered = f"{key}: {json.dumps(value, ensure_ascii=False, separators=(',', ':'))}"
             if matches:
-                lines[matches[0]] = rendered
+                start = matches[0]
+                finish = start + 1
+                if key == CREATORS_SOURCE_FIELD:
+                    while finish < len(lines) and lines[finish].startswith((" ", "\t")):
+                        finish += 1
+                lines[start:finish] = [rendered]
             elif key == "zotero_type":
                 after = next((index for index, line in enumerate(lines) if line.startswith("zotero_item_key:")), len(lines) - 1)
                 lines.insert(after + 1, rendered)
@@ -237,6 +418,6 @@ class ItemPropertySync:
                 lines.append(rendered)
         output = "---\n" + "\n".join(lines) + text[end:]
         checked, _ = frontmatter(output)
-        if any(clean(checked.get(key)) != value for key, value in updates.items()):
+        if any(not self._same_value(checked.get(key), value) for key, value in updates.items()):
             raise RuntimeError("source YAML update verification failed")
         self.m.atomic_write(path, output)

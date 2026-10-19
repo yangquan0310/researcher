@@ -107,6 +107,7 @@ def cmd_manage(args, cfg):
             yes=args.yes,
             dry_run=args.dry_run or not args.yes,
             clear_fields=args.clear_field,
+            replace_issn=args.replace_issn,
         )
     if args.manage_cmd == "upload":
         from scripts.manage.attachments import AttachmentManager
@@ -188,6 +189,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_push.add_argument("--source-file", help="sources/ 中已有的页面")
     sp_push.add_argument("--item-key", help="已唯一绑定的 Zotero item key")
     sp_push.add_argument("--clear-field", action="append", default=[], help="显式清除映射字段；填写 source YAML 字段名，可重复指定")
+    sp_push.add_argument("--replace-issn", action="store_true", help="确认以 source 中完整 ISSN 列表替换 Zotero 多值 ISSN；先预览，再与 --yes 一起使用")
     sp_push.add_argument("--yes", action="store_true")
     sp_push.add_argument("--dry-run", action="store_true")
     sp_upload = sp.add_parser("upload", help="上传 PDF 等 WebDAV 附件")
@@ -255,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        cfg = config(str(Path(__file__).parent / "config.json"))
+        cfg = config()
         result = args.handler(args, cfg)
     except Exception as exc:
         result = {"success": False, "error": str(exc)}

@@ -100,7 +100,7 @@ class CliEnvelopeTests(unittest.TestCase):
                 with patch("scripts.manage.interoperability.InteroperabilityManager"):
                     with contextlib.redirect_stdout(stdout):
                         exit_code = main(["manage", "push", "--source-file", "sources/example.md"])
-                cls.return_value.push.assert_called_once_with(source_file="sources/example.md", item_key=None, yes=False, dry_run=True, clear_fields=[])
+                cls.return_value.push.assert_called_once_with(source_file="sources/example.md", item_key=None, yes=False, dry_run=True, clear_fields=[], replace_issn=False)
 
         self.assertEqual(exit_code, 0)
         self.assertTrue(json.loads(stdout.getvalue())["dry_run"])
@@ -127,10 +127,11 @@ class CliEnvelopeTests(unittest.TestCase):
                         exit_code = main([
                             "manage", "push", "--source-file", "sources/example.md",
                             "--clear-field", "zotero_volume", "--clear-field", "zotero_issue",
+                            "--replace-issn",
                         ])
                 cls.return_value.push.assert_called_once_with(
                     source_file="sources/example.md", item_key=None, yes=False, dry_run=True,
-                    clear_fields=["zotero_volume", "zotero_issue"],
+                    clear_fields=["zotero_volume", "zotero_issue"], replace_issn=True,
                 )
 
         self.assertEqual(exit_code, 0)
