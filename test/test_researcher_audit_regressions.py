@@ -723,6 +723,47 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             urlopen.assert_not_called()
             self.assertFalse((root / "raw" / "paper.pdf").exists())
 
+    def test_remote_pdf_download_rejects_mismatched_expected_title_without_writing(self):
+        class Response:
+            headers = {"Content-Type": "application/pdf"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self):
+                return b"%PDF-1.4 fake-content"
+
+        class Opener:
+            def open(self, request, timeout):
+                return Response()
+
+        class Page:
+            def extract_text(self):
+                return "双文化认同整合与心理适应的关系"
+
+        class FakeReader:
+            pages = [Page()]
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "raw").mkdir()
+            manager = AttachmentManager({"wiki_root": str(root), "webdav": {}})
+            with patch("scripts.manage.attachments.urllib.request.urlopen", return_value=Response()), patch(
+                "pypdf.PdfReader", return_value=FakeReader()
+            ):
+                result = manager.download(
+                    "https://publisher.example/paper.pdf",
+                    "raw/paper.pdf",
+                    expected_title="网络游戏消费的影响因素",
+                )
+
+            self.assertFalse(result["success"])
+            self.assertEqual(result["code"], "pdf-title-mismatch")
+            self.assertFalse((root / "raw" / "paper.pdf").exists())
+
     def test_plain_attachment_transfer_rejects_zotero_webdav_package_path(self):
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "paper.pdf"

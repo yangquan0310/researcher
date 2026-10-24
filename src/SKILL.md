@@ -187,7 +187,7 @@ python skills/scripts/main.py manage push --item-key TSGZHJMK --yes
 python skills/scripts/main.py manage upload --file-path <pdf-path>
 python skills/scripts/main.py manage upload --file-path <pdf-path> --remote-path raw/<filename>.pdf
 python skills/scripts/main.py manage upload --file-path <pdf-path> --attachment-key ABCD1234 --yes
-python skills/scripts/main.py manage download --remote-url <publisher-pdf-url> --referer <same-origin-article-url> --target-path raw/<filename>.pdf
+python skills/scripts/main.py manage download --remote-url <publisher-pdf-url> --referer <same-origin-article-url> --expected-title <article-title> --target-path raw/<filename>.pdf
 python skills/scripts/main.py manage download --attachment-key ABCD1234 --target-path raw/<filename>.pdf
 python skills/scripts/main.py manage audit --scope all
 python skills/scripts/main.py manage backfill --scope all --dry-run
