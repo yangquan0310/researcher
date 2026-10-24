@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import io
 import json
 import os
+import posixpath
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -14,6 +17,24 @@ import zipfile
 from pathlib import Path
 
 from scripts.utils import WIKI_ROOT, config
+
+
+def _https_origin(url: str) -> tuple[str, str, int] | None:
+    try:
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password:
+            return None
+        return ("https", parsed.hostname.lower(), parsed.port or 443)
+    except ValueError:
+        return None
+
+
+class _OriginScopedRefererRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if redirected is not None and _https_origin(req.full_url) != _https_origin(newurl):
+            redirected.remove_header("Referer")
+        return redirected
 
 
 class AttachmentManager:
@@ -56,6 +77,54 @@ class AttachmentManager:
         if auth:
             headers["Authorization"] = auth
         return headers
+
+    def _remote_url_auth_opener(self, remote_url: str, scope_referer: bool = False):
+        base = urllib.parse.urlsplit(self._webdav_base())
+        target = urllib.parse.urlsplit(remote_url)
+        if base.scheme.lower() != "https" or target.scheme.lower() != "https":
+            return None
+        if base.username or base.password or target.username or target.password:
+            return None
+        try:
+            base_origin = (base.scheme.lower(), (base.hostname or "").lower(), base.port or 443)
+            target_origin = (target.scheme.lower(), (target.hostname or "").lower(), target.port or 443)
+        except ValueError:
+            return None
+        if not base_origin[1] or target_origin != base_origin:
+            return None
+
+        base_path = posixpath.normpath(urllib.parse.unquote(base.path or "/"))
+        target_path = posixpath.normpath(urllib.parse.unquote(target.path or "/"))
+        if base_path != "/" and target_path != base_path and not target_path.startswith(base_path.rstrip("/") + "/"):
+            return None
+
+        username = self._secret("username", "username_env")
+        password = self._secret("password", "password_env")
+        if not username or not password or username.startswith("${") or password.startswith("${"):
+            return None
+
+        auth_scope = urllib.parse.urlunsplit((base.scheme, base.netloc, base_path, "", ""))
+        password_manager = urllib.request.HTTPPasswordMgrWithDefaultRealm()
+        password_manager.add_password(None, [auth_scope, auth_scope.rstrip("/") + "/"], username, password)
+        handlers = [urllib.request.HTTPBasicAuthHandler(password_manager)]
+        if scope_referer:
+            handlers.append(_OriginScopedRefererRedirectHandler())
+        return urllib.request.build_opener(*handlers)
+
+    @staticmethod
+    def _validated_referer(remote_url: str, referer: str | None) -> tuple[str | None, str | None]:
+        if referer is None:
+            return None, None
+        if not isinstance(referer, str) or not referer or referer.strip() != referer:
+            return None, "referer must be a non-empty absolute HTTPS URL"
+        if any(ord(char) < 0x20 or ord(char) == 0x7F for char in referer):
+            return None, "referer must not contain control characters"
+        if _https_origin(remote_url) is None or _https_origin(referer) is None:
+            return None, "referer and remote_url must be HTTPS URLs without user information"
+        if _https_origin(remote_url) != _https_origin(referer):
+            return None, "referer must have the same HTTPS origin as remote_url"
+        parsed = urllib.parse.urlsplit(referer)
+        return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path or "/", parsed.query, "")), None
 
     def _webdav_get(self, remote_path: str) -> bytes | None:
         request = urllib.request.Request(self._webdav_url(remote_path), headers=self._webdav_headers())
@@ -204,6 +273,41 @@ class AttachmentManager:
             return None
         return dest
 
+    @staticmethod
+    def _invalid_pdf_download(dest: Path, content: bytes, filename: str | None = None, content_type: str | None = None) -> dict | None:
+        content_type = str(content_type or "").split(";", 1)[0].strip().lower()
+        expects_pdf = (
+            dest.suffix.lower() == ".pdf"
+            or str(filename or "").lower().endswith(".pdf")
+            or content_type == "application/pdf"
+        )
+        if expects_pdf and not content.startswith(b"%PDF-"):
+            return {
+                "success": False,
+                "code": "invalid-download-content",
+                "error": "downloaded content is not a valid PDF (missing %PDF- signature)",
+                "target_path": str(dest),
+            }
+        return None
+
+    @staticmethod
+    def _invalid_xml_download(dest: Path, content: bytes, content_type: str | None = None) -> dict | None:
+        if dest.suffix.lower() != ".xml":
+            return None
+        normalized_type = str(content_type or "").split(";", 1)[0].strip().lower()
+        try:
+            if normalized_type == "text/html":
+                raise ET.ParseError("response is marked as HTML")
+            ET.fromstring(content)
+        except (ET.ParseError, ValueError) as exc:
+            return {
+                "success": False,
+                "code": "invalid-download-content",
+                "error": f"downloaded content is not valid XML ({exc})",
+                "target_path": str(dest),
+            }
+        return None
+
     def _restore(self, paths: tuple[str, str], previous: tuple[bytes | None, bytes | None]) -> bool:
         try:
             for remote_path, content in zip(paths, previous):
@@ -259,11 +363,19 @@ class AttachmentManager:
         except RuntimeError as exc:
             return {"success": False, "error": str(exc), "remote_path": target}
 
-    def download(self, remote_url: str | None, target_path: str, attachment_key: str | None = None) -> dict:
+    def download(
+        self,
+        remote_url: str | None,
+        target_path: str,
+        attachment_key: str | None = None,
+        referer: str | None = None,
+    ) -> dict:
         dest = self._destination(target_path)
         if dest is None:
             return {"success": False, "error": "target_path must be under wiki/raw"}
         if attachment_key:
+            if referer is not None:
+                return {"success": False, "error": "referer can only be used with remote_url"}
             try:
                 attachment = self._zotero_attachment(attachment_key)
                 zip_path, prop_path = self._attachment_paths(attachment["key"])
@@ -276,6 +388,16 @@ class AttachmentManager:
                         "hint": "该命令仅读取 Zotero WebDAV，不访问 Zotero Desktop 或本机 storage。请检查 WebDAV 附件包同步；此错误不代表 Zotero 条目或本机附件不存在。",
                     }
                 filename, content = self._unpack(archive, prop, attachment["data"].get("filename"), attachment["data"].get("md5"))
+                invalid = self._invalid_pdf_download(
+                    dest, content, filename, attachment["data"].get("contentType")
+                )
+                if invalid:
+                    return invalid
+                invalid = self._invalid_xml_download(
+                    dest, content, attachment["data"].get("contentType")
+                )
+                if invalid:
+                    return invalid
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(content)
                 return {"success": True, "attachment_key": attachment["key"], "filename": filename, "downloaded_path": str(dest), "remote_paths": [zip_path, prop_path]}
@@ -283,12 +405,38 @@ class AttachmentManager:
                 return {"success": False, "error": str(exc), "attachment_key": str(attachment_key).upper()}
         if not remote_url:
             return {"success": False, "error": "remote_url is required without attachment_key"}
+        referer, referer_error = self._validated_referer(remote_url, referer)
+        if referer_error:
+            return {"success": False, "error": referer_error}
         if self._reserved_zotero_path(urllib.parse.urlparse(remote_url).path):
             return {"success": False, "error": "reserved Zotero WebDAV attachment path"}
         try:
-            request = urllib.request.Request(remote_url, headers=self._webdav_headers())
-            with urllib.request.urlopen(request, timeout=180) as response:
-                content = response.read()
+            for attempt in range(3):
+                try:
+                    headers = {"User-Agent": "Mozilla/5.0"}
+                    if referer:
+                        headers["Referer"] = referer
+                    request = urllib.request.Request(remote_url, headers=headers)
+                    opener = self._remote_url_auth_opener(remote_url, scope_referer=bool(referer))
+                    if referer and opener is None:
+                        opener = urllib.request.build_opener(_OriginScopedRefererRedirectHandler())
+                    response_context = opener.open(request, timeout=180) if opener else urllib.request.urlopen(request, timeout=180)
+                    with response_context as response:
+                        content = response.read()
+                        content_type = getattr(response, "headers", {}).get("Content-Type")
+                    break
+                except urllib.error.HTTPError:
+                    raise
+                except (http.client.HTTPException, urllib.error.URLError, TimeoutError, ConnectionError):
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.5 * (attempt + 1))
+            invalid = self._invalid_pdf_download(dest, content, content_type=content_type)
+            if invalid:
+                return invalid
+            invalid = self._invalid_xml_download(dest, content, content_type=content_type)
+            if invalid:
+                return invalid
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(content)
             return {"success": True, "downloaded_path": str(dest), "remote_url": remote_url}
