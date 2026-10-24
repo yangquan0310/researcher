@@ -50,12 +50,12 @@ class SummarizeLengthRetriesTests(unittest.TestCase):
         with patch.object(
             Summarizer,
             "_deepseek_completion",
-            side_effect=[completion(long_summary)] * 6,
+            side_effect=[completion(long_summary)] * 7,
         ) as call:
             with self.assertRaisesRegex(RuntimeError, "last candidate: 150 characters"):
                 summarizer._call_deepseek("摘要指出国内青少年互联网研究主要聚焦于网络成瘾。")
 
-        self.assertEqual(call.call_count, 6)
+        self.assertEqual(call.call_count, 7)
 
 
 if __name__ == "__main__":

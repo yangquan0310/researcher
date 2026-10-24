@@ -22,7 +22,7 @@ class Summarizer:
     SUMMARY_TARGET_CHARS = 60
     SUMMARY_MAX_CHARS = 80
     SUMMARY_COMPRESSION_RETRIES = 3
-    SUMMARY_FINAL_COMPRESSION_RETRIES = 2
+    SUMMARY_FINAL_COMPRESSION_RETRIES = 3
     LANGUAGE_REPAIR_RETRIES = 2
     ENGLISH_NAME_PARTICLES = {"al", "da", "de", "del", "den", "der", "di", "du", "la", "le", "van", "von"}
 
@@ -274,7 +274,7 @@ class Summarizer:
                 )
             elif needs_compression and final_compression_attempts < self.SUMMARY_FINAL_COMPRESSION_RETRIES:
                 corrections.append(
-                    f"这是最终压缩：将 one_sentence_summary 改写为尽可能简洁的单句，目标不超过 45 个非空白字符且绝对不得超过 {self.SUMMARY_MAX_CHARS} 个。只保留核心结论、必要对象与不可省略的限定；可删除次要结论、背景、方法和一般倡议。不得逐项复述摘要、直接截断或加入新事实。"
+                    f"这是最终压缩：将 one_sentence_summary 改写为尽可能简洁的单句，目标不超过 35 个非空白字符且绝对不得超过 {self.SUMMARY_MAX_CHARS} 个。只保留核心结论、必要对象与不可省略的限定；可删除次要结论、背景、方法和一般倡议。输出前逐字检查字符数，超过目标就继续缩短。不得逐项复述摘要、直接截断或加入新事实。"
                 )
             if not corrections:
                 break
