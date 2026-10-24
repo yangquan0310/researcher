@@ -764,6 +764,35 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertEqual(result["code"], "pdf-title-mismatch")
             self.assertFalse((root / "raw" / "paper.pdf").exists())
 
+    def test_pdf_title_validation_falls_back_to_pdfplumber_for_garbled_pypdf_text(self):
+        class Page:
+            def __init__(self, text):
+                self.text = text
+
+            def extract_text(self, *args, **kwargs):
+                return self.text
+
+        class FakePdf:
+            pages = [Page("网络成瘾者的行为冲动性 来自爱荷华赌博任务的证据")]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        class FakeReader:
+            pages = [Page("garbled glyph mapping")]
+
+        with patch("pypdf.PdfReader", return_value=FakeReader()), patch(
+            "pdfplumber.open", return_value=FakePdf()
+        ):
+            result = AttachmentManager._invalid_pdf_title(
+                b"%PDF-1.4 mock", "网络成瘾者的行为冲动性—— 来自爱荷华赌博任务的证据"
+            )
+
+        self.assertIsNone(result)
+
     def test_plain_attachment_transfer_rejects_zotero_webdav_package_path(self):
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "paper.pdf"

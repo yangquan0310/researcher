@@ -100,6 +100,6 @@ PDF 摘要解析也将出版方版权/保留权利行（例如 Elsevier `All rig
 
 `manage download --attachment-key` 只读取 Zotero WebDAV 的 `.zip/.prop` 附件包，不访问 Zotero Desktop 或其本机 storage。缺包错误仅表示 WebDAV 未找到完整附件包，不代表 Zotero 条目或本机附件不存在；请检查附件包是否已同步至 WebDAV，或另行核验并归档可用的原文副本。
 
-`manage download --remote-url` 对普通 HTTPS 地址发送通用 User-Agent，不附加坚果云凭据；只有 URL 与配置的 WebDAV 服务同源且位于 WebDAV 根路径下时，才按服务端质询发送凭据。可选 `--referer` 必须是与下载地址同源的 HTTPS URL，跨源重定向时会剥离 Referer。PDF 下载校验 `%PDF-` 文件头；可选 `--expected-title` 会检查 PDF 前两页是否含指定题名，无法提取或不匹配时拒绝写入。XML 下载校验可解析性并拒绝 HTML；连接中断或不完整响应最多重试两次，内容验证通过后才写入目标路径。
+`manage download --remote-url` 对普通 HTTPS 地址发送通用 User-Agent，不附加坚果云凭据；只有 URL 与配置的 WebDAV 服务同源且位于 WebDAV 根路径下时，才按服务端质询发送凭据。可选 `--referer` 必须是与下载地址同源的 HTTPS URL，跨源重定向时会剥离 Referer。PDF 下载校验 `%PDF-` 文件头；可选 `--expected-title` 会用 pypdf 与 pdfplumber 检查 PDF 前两页是否含指定题名，无法提取或不匹配时拒绝写入。XML 下载校验可解析性并拒绝 HTML；连接中断或不完整响应最多重试两次，内容验证通过后才写入目标路径。
 
 本手册描述已实现的 CLI 行为。外部检索是顶层 `search` 命令，写作指南是 SOP，二者都不属于 `manage` 的正文生成能力。
