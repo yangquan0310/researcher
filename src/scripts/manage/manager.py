@@ -724,7 +724,7 @@ class WikiSourceManager:
                 for key in ("zotero_item_key", "zotero_type"):
                     if not clean(metadata.get(key)):
                         issues.append({"file": rel, "issue": "missing-required-field", "field": key})
-        enums = {"rawType": {"article", "paper", "book", "note", "asset"}, "entityType": {"person", "organization", "project", "tool", "dataset", "place", "other"}, "zotero_type": {"paper", "review", "meta-analysis", "preprint", "lecture-notes", "report", "book-chapter", "book", "thesis"}}
+        enums = {"rawType": {"article", "paper", "book", "note", "asset"}, "entityType": {"person", "organization", "project", "tool", "dataset", "place", "other"}, "zotero_type": {"paper", "review", "meta-analysis", "preprint", "lecture-notes", "report", "book-chapter", "book", "thesis", "software", "dataset"}}
         for key, allowed in enums.items():
             if key in metadata and clean(metadata[key]) and clean(metadata[key]) not in allowed:
                 issues.append({"file": rel, "issue": "invalid-field-value", "field": key, "value": str(metadata[key])})

@@ -84,6 +84,31 @@ class LintSchemaSubsetTests(unittest.TestCase):
         self.page("sources/tool.md", "title: Tool\npageType: source\nid: source.tool\ncreatedAt: 2026-10-18T10:00:00+08:00\nupdatedAt: 2026-10-18T10:00:00+08:00", "来源性质：技术工具。\n")
         self.assertTrue(self.manager.lint()["consistent"])
 
+    def test_source_zotero_type_accepts_software_and_dataset(self):
+        for kind in ("software", "dataset"):
+            self.page(
+                f"sources/{kind}.md",
+                f"title: {kind}\npageType: source\nid: source.{kind}\n"
+                "createdAt: 2026-10-18T10:00:00+08:00\n"
+                "updatedAt: 2026-10-18T10:00:00+08:00\n"
+                f"zotero_item_key: ABCD1234\nzotero_type: {kind}",
+            )
+        result = self.manager.lint()
+        self.assertTrue(result["consistent"], result["issues"])
+
+    def test_source_zotero_type_rejects_unknown_value(self):
+        self.page(
+            "sources/unknown.md",
+            "title: Unknown\npageType: source\nid: source.unknown\n"
+            "createdAt: 2026-10-18T10:00:00+08:00\n"
+            "updatedAt: 2026-10-18T10:00:00+08:00\n"
+            "zotero_item_key: ABCD1234\nzotero_type: invented-kind",
+        )
+        result = self.manager.lint()
+        self.assertFalse(result["consistent"])
+        self.assertEqual(result["issues"][0]["field"], "zotero_type")
+        self.assertEqual(result["issues"][0]["value"], "invented-kind")
+
     def test_partial_zotero_binding_requires_both_fields(self):
         self.page("sources/paper.md", "title: Paper\npageType: source\nid: source.paper\ncreatedAt: 2026-10-18T10:00:00+08:00\nupdatedAt: 2026-10-18T10:00:00+08:00\nzotero_item_key: ABCD1234")
         self.assertEqual([row["field"] for row in self.manager.lint()["issues"] if row["issue"] == "missing-required-field"], ["zotero_type"])
