@@ -85,7 +85,7 @@ python src/scripts/main.py manage summarize --item-key RM4V9XK8 [--abstract "已
 |---|---|---|
 | `yaml` | YAML 头 | 包含 `pageType`、`id`、`title`、时间戳、Zotero 绑定和类型；不生成已废弃的 `sourceIds`。 |
 | `bibliography` | `## 题录` | 标题、作者、年份、出处、卷期页、强标识符、URL 与 Zotero 信息。 |
-| `one_sentence_summary` | `## 一句话总结` | DeepSeek 根据摘要生成的 1–2 句核心结论；摘要含有发现时优先写主要结果及其含义，不应只复述研究主题或设计。控制在 30–80 字，生成目标不超过 60 字；超长时先进行 3 次压缩，仍超长再进行最多 2 次更严格的最终压缩，仍超过 80 字则返回结构化失败，不截断文本。 |
+| `one_sentence_summary` | `## 一句话总结` | DeepSeek 根据摘要生成的 1–2 句核心结论；摘要含有发现时优先写主要结果及其含义，不应只复述研究主题或设计。控制在 30–80 字，生成目标不超过 60 字；超长时先进行 3 次压缩，仍超长再进行最多 3 次更严格的最终压缩，仍超过 80 字则返回结构化失败，不截断文本。 |
 | `key_points` | `## 关键内容` | DeepSeek 根据摘要生成的 3-7 条关键发现、方法或结论。 |
 
 另外返回 `abstract`（原始可核验摘要）、`zotero_attachment`、`abstract_source` 与 `deepseek`。若 Zotero 不可用、条目不存在、摘要缺失或 DeepSeek 调用失败，仍返回已取得的字段，并通过 `success: false`、`error` 与 `errors` 说明原因。
