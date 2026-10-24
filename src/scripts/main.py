@@ -122,7 +122,12 @@ def cmd_manage(args, cfg):
     if args.manage_cmd == "download":
         from scripts.manage.attachments import AttachmentManager
         manager = AttachmentManager(cfg)
-        return manager.download(args.remote_url, args.target_path, attachment_key=args.attachment_key)
+        return manager.download(
+            args.remote_url,
+            args.target_path,
+            attachment_key=args.attachment_key,
+            referer=args.referer,
+        )
     if args.manage_cmd == "summarize":
         from scripts.summarize import Summarizer
         return Summarizer(cfg).summarize(args.item_key, abstract=args.abstract)
@@ -203,6 +208,7 @@ def build_parser() -> argparse.ArgumentParser:
     download_source.add_argument("--remote-url")
     download_source.add_argument("--attachment-key", help="已有 Zotero 存储型附件 key")
     sp_download.add_argument("--target-path", required=True)
+    sp_download.add_argument("--referer", help="远程 URL 模式下同源的 HTTPS 来源页 URL")
     sp_summarize = sp.add_parser("summarize", help="读取 Zotero 条目并返回 DeepSeek 结构化摘要 JSON")
     sp_summarize.add_argument("--item-key", required=True, help="Zotero 顶层文献条目 key")
     sp_summarize.add_argument("--abstract", help="可选；覆盖 Zotero 中的 abstractNote")

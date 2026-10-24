@@ -660,6 +660,69 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertEqual(result["error"], "target_path must be under wiki/raw")
 
+    def test_remote_pdf_download_uses_user_agent_and_scoped_referer_without_webdav_auth(self):
+        class Response:
+            headers = {"Content-Type": "application/pdf"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self):
+                return b"%PDF-1.4 test"
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "raw").mkdir()
+            manager = AttachmentManager({
+                "wiki_root": str(root),
+                "webdav": {
+                    "url": "https://dav.example/dav",
+                    "username": "private-user",
+                    "password": "private-password",
+                },
+            })
+            opened = []
+
+            class Opener:
+                def open(self, request, timeout):
+                    opened.append((request, timeout))
+                    return Response()
+
+            with patch("scripts.manage.attachments.urllib.request.build_opener", return_value=Opener()):
+                result = manager.download(
+                    "https://publisher.example/paper.pdf",
+                    "raw/paper.pdf",
+                    referer="https://publisher.example/article",
+                )
+
+            self.assertTrue(result["success"])
+            request, timeout = opened[0]
+            self.assertEqual(request.get_header("User-agent"), "Mozilla/5.0")
+            self.assertEqual(request.get_header("Referer"), "https://publisher.example/article")
+            self.assertIsNone(request.get_header("Authorization"))
+            self.assertEqual(timeout, 180)
+            self.assertEqual((root / "raw" / "paper.pdf").read_bytes(), b"%PDF-1.4 test")
+
+    def test_remote_download_rejects_cross_origin_referer_before_request(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "raw").mkdir()
+            manager = AttachmentManager({"wiki_root": str(root), "webdav": {}})
+            with patch("scripts.manage.attachments.urllib.request.urlopen") as urlopen:
+                result = manager.download(
+                    "https://publisher.example/paper.pdf",
+                    "raw/paper.pdf",
+                    referer="https://other.example/article",
+                )
+
+            self.assertFalse(result["success"])
+            self.assertIn("same HTTPS origin", result["error"])
+            urlopen.assert_not_called()
+            self.assertFalse((root / "raw" / "paper.pdf").exists())
+
     def test_plain_attachment_transfer_rejects_zotero_webdav_package_path(self):
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "paper.pdf"
