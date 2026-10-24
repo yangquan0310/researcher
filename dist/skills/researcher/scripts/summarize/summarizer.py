@@ -19,6 +19,11 @@ class Summarizer:
 
     PDF_ABSTRACT_SCAN_PAGES = 12
     TEXT_ABSTRACT_SCAN_CHARS = 1_000_000
+    SUMMARY_TARGET_CHARS = 60
+    SUMMARY_MAX_CHARS = 80
+    SUMMARY_COMPRESSION_RETRIES = 3
+    SUMMARY_FINAL_COMPRESSION_RETRIES = 3
+    LANGUAGE_REPAIR_RETRIES = 2
     ENGLISH_NAME_PARTICLES = {"al", "da", "de", "del", "den", "der", "di", "du", "la", "le", "van", "von"}
 
     def __init__(self, cfg: dict | None = None):
@@ -228,10 +233,12 @@ class Summarizer:
             "你是严谨的科研助手。只能依据提供的摘要文本，不得补充文本中没有的事实。"
             "摘要文本可能来自用户参数、Zotero 条目或 source raw PDF 中明确标记的摘要段。"
             "必须返回 JSON 对象，且仅含 one_sentence_summary 和 key_points。"
-            "one_sentence_summary 为中文 1-2 句；key_points 为 3-7 条中文字符串。"
+            f"one_sentence_summary 为中文 1-2 句，控制在 30-{self.SUMMARY_TARGET_CHARS} 字为宜，硬上限 {self.SUMMARY_MAX_CHARS} 字；key_points 为 3-7 条中文字符串。"
+            "一句话总结只保留核心结论、必要对象和限定，不要罗列背景、方法、工具、全部变量或一般倡议。"
             "一句话总结必须突出摘要中最重要的结论或发现；实证研究如摘要包含结果，应优先概括主要结果及其含义，不能只复述研究主题、目的或比较设计。"
             "理论或方法论文应概括核心主张或贡献；摘要未提供结果时，不得推断或补造。"
             "说明性内容必须使用中文；只允许保留必要的人名、专名、模型名、缩写和标识符，不得夹杂英文连接词、副词或解释性短语。"
+            "必须保留原摘要的判断强度、范围、限定条件和不确定性；不得夸大结论。"
             "领域构念须按原文语境准确翻译并保持一致；在社会评价语境中，assertiveness 应译为“主张性”，不得译为“自信”。"
         )
         payload = {
@@ -247,24 +254,71 @@ class Summarizer:
         timeout = int(settings.get("timeout") or 60)
         raw = self._deepseek_completion(base_url, api_key, timeout, payload)
         summary, points = self._parse_deepseek_summary(raw)
-        if self._has_untranslated_english_prose([summary, *points]):
+        language_repair_attempts = 0
+        compression_repair_attempts = 0
+        final_compression_attempts = 0
+        while True:
+            needs_language_repair = self._has_untranslated_english_prose([summary, *points])
+            needs_compression = self._summary_character_count(summary) > self.SUMMARY_MAX_CHARS
+            if not needs_language_repair and not needs_compression:
+                break
+
+            corrections = []
+            if needs_language_repair and language_repair_attempts < self.LANGUAGE_REPAIR_RETRIES:
+                corrections.append(
+                    "只把 JSON 中夹杂的普通英文行文改为中文；保留人名、专名、模型名、缩写、数字和全部事实。"
+                )
+            if needs_compression and compression_repair_attempts < self.SUMMARY_COMPRESSION_RETRIES:
+                corrections.append(
+                    f"重新组织 one_sentence_summary，目标不超过 {self.SUMMARY_TARGET_CHARS} 个非空白字符，绝对不得超过 {self.SUMMARY_MAX_CHARS} 个；每个汉字、字母、数字和标点各计 1 个字符。优先保留核心结论和必要限定，删除背景、设计细节、工具及一般倡议；不得直接截断或加入摘要没有的内容。"
+                )
+            elif needs_compression and final_compression_attempts < self.SUMMARY_FINAL_COMPRESSION_RETRIES:
+                corrections.append(
+                    f"这是最终压缩：将 one_sentence_summary 改写为尽可能简洁的单句，目标不超过 35 个非空白字符且绝对不得超过 {self.SUMMARY_MAX_CHARS} 个。只保留核心结论、必要对象与不可省略的限定；可删除次要结论、背景、方法和一般倡议。输出前逐字检查字符数，超过目标就继续缩短。不得逐项复述摘要、直接截断或加入新事实。"
+                )
+            if not corrections:
+                break
+
             repair_payload = dict(payload)
             repair_payload["messages"] = [
-                {"role": "system", "content": system_prompt + "这次是语言修正：不得改变结论、范围或事实。"},
+                {
+                    "role": "system",
+                    "content": system_prompt + "这次是输出修正：不得改变结论、范围或事实。",
+                },
                 {
                     "role": "user",
                     "content": (
-                        "请只把下列 JSON 中夹杂的普通英文行文改为中文，保留人名、专名、模型名、缩写、数字及全部事实；"
-                        "仍只返回规定结构的 JSON，不要解释：\n\n"
+                        "请按要求修正下列 JSON，仍只返回规定结构的 JSON，不要解释：\n- "
+                        + "\n- ".join(corrections)
+                        + "\n\n"
                         + json.dumps({"one_sentence_summary": summary, "key_points": points}, ensure_ascii=False)
                     ),
                 },
             ]
             raw = self._deepseek_completion(base_url, api_key, timeout, repair_payload)
             summary, points = self._parse_deepseek_summary(raw)
-            if self._has_untranslated_english_prose([summary, *points]):
-                raise RuntimeError("DeepSeek summary still contains untranslated English prose after one language-only retry")
+            if needs_language_repair and language_repair_attempts < self.LANGUAGE_REPAIR_RETRIES:
+                language_repair_attempts += 1
+            if needs_compression:
+                if compression_repair_attempts < self.SUMMARY_COMPRESSION_RETRIES:
+                    compression_repair_attempts += 1
+                elif final_compression_attempts < self.SUMMARY_FINAL_COMPRESSION_RETRIES:
+                    final_compression_attempts += 1
+
+        if self._has_untranslated_english_prose([summary, *points]):
+            raise RuntimeError("DeepSeek summary still contains untranslated English prose after two language-only retries")
+        if self._summary_character_count(summary) > self.SUMMARY_MAX_CHARS:
+            last_count = self._summary_character_count(summary)
+            raise RuntimeError(
+                f"DeepSeek one_sentence_summary still exceeds {self.SUMMARY_MAX_CHARS} characters after "
+                f"{self.SUMMARY_COMPRESSION_RETRIES} regular and {self.SUMMARY_FINAL_COMPRESSION_RETRIES} final "
+                f"compression retries (last candidate: {last_count} characters)"
+            )
         return {"one_sentence_summary": summary, "key_points": [point.strip() for point in points][:7]}
+
+    @staticmethod
+    def _summary_character_count(summary: str) -> int:
+        return sum(not character.isspace() for character in summary)
 
     @staticmethod
     def _deepseek_completion(base_url: str, api_key: str, timeout: int, payload: dict) -> dict:
