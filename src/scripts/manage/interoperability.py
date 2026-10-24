@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import re
 import urllib.parse
-import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -305,14 +304,13 @@ class InteroperabilityManager:
         keys |= self._keys_from_report(from_report)
         if not dry_run and not yes:
             return self._result("backfill", scope, False, dry_run=False, errors=[{"code": "confirmation-required", "message": "写入前必须使用 --yes"}])
-        backup = self._backup() if keys and not dry_run else None
         rows = []
         for key in sorted(keys):
             try:
                 rows.append(self.m.add(key, dry_run=dry_run))
             except Exception as exc:
                 rows.append({"success": False, "key": key, "error": str(exc)})
-        return self._result("backfill", scope, all(row.get("success") for row in rows), dry_run=dry_run, items=rows, stats={"planned": len(keys), "backup_path": backup})
+        return self._result("backfill", scope, all(row.get("success") for row in rows), dry_run=dry_run, items=rows, stats={"planned": len(keys)})
 
     def bind(self, source_file: str, item_key: str, dry_run: bool = True, yes: bool = False) -> dict:
         source = self._source_file(source_file)
@@ -328,7 +326,6 @@ class InteroperabilityManager:
             return self._result("bind", "source", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "写入前必须使用 --yes"}])
         changes = self._zotero_fields(item, source)
         if not dry_run:
-            self._backup()
             self._update_source(source["path"], changes)
         return self._result("bind", "source", True, dry_run=dry_run, items=[{"file": source["file"], "changes": changes}])
 
@@ -342,7 +339,6 @@ class InteroperabilityManager:
             return self._result("refresh", "source", False, dry_run=dry_run, errors=[{"code": "source-not-found", "message": "未找到待刷新 source"}])
         if not dry_run and not yes:
             return self._result("refresh", "source", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "写入前必须使用 --yes"}])
-        backup = self._backup() if not dry_run else None
         rows = []
         for source in targets:
             item = self.m.zotero_item(source["zotero_item_key"])
@@ -353,7 +349,7 @@ class InteroperabilityManager:
             if not dry_run:
                 self._update_source(source["path"], changes)
             rows.append({"file": source["file"], "success": True, "changes": changes})
-        return self._result("refresh", "source", all(x["success"] for x in rows), dry_run=dry_run, items=rows, stats={"backup_path": backup})
+        return self._result("refresh", "source", all(x["success"] for x in rows), dry_run=dry_run, items=rows)
 
     def publish(self, source_file: str, ris: str | None = None, bibtex: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
         source = self._source_file(source_file)
@@ -384,7 +380,6 @@ class InteroperabilityManager:
             return self._result("publish", "source", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "写入前必须使用 --yes"}], items=[{"payload": payload}])
         if dry_run:
             return self._result("publish", "source", True, dry_run=True, items=[{"file": source["file"], "payload": payload}])
-        backup = self._backup()
         created = self.m.zotero_create_item(payload)
         key = normalize_key(created.get("key"))
         if not key:
@@ -394,7 +389,7 @@ class InteroperabilityManager:
             self._update_source(source["path"], self._zotero_fields(item, source))
         except Exception as exc:
             return self._result("publish", "source", False, dry_run=False, errors=[{"code": "source-write-failed", "message": str(exc), "created_item_key": key}])
-        return self._result("publish", "source", True, dry_run=False, items=[{"file": source["file"], "zotero_item_key": key}], stats={"backup_path": backup})
+        return self._result("publish", "source", True, dry_run=False, items=[{"file": source["file"], "zotero_item_key": key}])
 
     def _find_duplicate_item(self, ids: dict) -> dict | None:
         """按强标识符查询 Zotero；搜索或分页异常时由调用方阻止创建。"""
@@ -718,33 +713,6 @@ class InteroperabilityManager:
             rows.extend(["", "## 相关链接", "", f"- [[reports/{demand_reports[0].stem}]]"])
         path.write_text("\n".join(rows), encoding="utf-8")
         return self.m.rel(path)
-
-    def _backup(self):
-        backup_cfg = self.m.cfg.get("backup", {})
-        if backup_cfg.get("enabled", True) is False:
-            return None
-        configured_path = backup_cfg.get("path") or self.m.cfg.get("backup_path") or "reports/researcher-wiki-backup-latest.zip"
-        path = Path(configured_path).expanduser()
-        if not path.is_absolute():
-            path = self.m.wiki_root / path
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".tmp.zip")
-        excluded = {str(value).strip("/\\") for value in backup_cfg.get("exclude", ["raw/assets"])}
-        files = [
-            file for file in self.m.wiki_root.rglob("*")
-            if file.is_file() and file != path
-            and not any(file.relative_to(self.m.wiki_root).as_posix() == item or file.relative_to(self.m.wiki_root).as_posix().startswith(item + "/") for item in excluded)
-        ]
-        with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
-            for file in files:
-                archive.write(file, file.relative_to(self.m.wiki_root))
-        with zipfile.ZipFile(temporary) as archive:
-            if len(archive.namelist()) != len(files) or "AGENTS.md" not in archive.namelist():
-                raise RuntimeError("wiki backup content verification failed")
-        temporary.replace(path)
-        if not zipfile.is_zipfile(path):
-            raise RuntimeError("wiki backup verification failed")
-        return str(path)
 
     def _keys_from_report(self, report):
         if not report: return set()

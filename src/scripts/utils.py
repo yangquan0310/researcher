@@ -109,11 +109,6 @@ def config(path: str | Path | None = None) -> dict:
             "hl": os.environ.get("GOOGLE_SCHOLAR_HL", "zh-CN"),
         },
         "validation": {"forbidden_root_items": _list("VALIDATION_FORBIDDEN_ROOT_ITEMS", [])},
-        "backup": {
-            "enabled": _boolean("BACKUP_ENABLED", True),
-            "path": os.environ.get("BACKUP_PATH", "reports/researcher-wiki-backup-latest.zip"),
-            "exclude": _list("BACKUP_EXCLUDE", ["raw/assets"]),
-        },
         "webdav": {
             "provider": os.environ.get("WEBDAV_PROVIDER", "jianguoyun"),
             "url": os.environ.get("WEBDAV_URL", "https://dav.jianguoyun.com/dav/"),

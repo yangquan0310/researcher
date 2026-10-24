@@ -226,6 +226,54 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             ["title", "pageType", "id", "createdAt", "updatedAt", "zotero_item_key", "zotero_type", "raw_path"],
         )
 
+    def test_summarize_supports_manuscript_with_bound_source_pdf(self):
+        sources_dir = Path(self.temp_dir.name) / "sources"
+        raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
+        sources_dir.mkdir()
+        raw_dir.mkdir(parents=True)
+        (raw_dir / "tutorial.pdf").write_bytes(b"test fixture")
+        (sources_dir / "tutorial.md").write_text(
+            "---\ntitle: EM tutorial\npageType: source\nid: source.em-tutorial\n"
+            "createdAt: '2024-01-01T00:00:00+08:00'\nupdatedAt: '2025-01-01T00:00:00+08:00'\n"
+            "zotero_item_key: ABCDEFGH\nzotero_type: report\n"
+            "raw_path: raw/papers/tutorial.pdf\n---\n",
+            encoding="utf-8",
+        )
+        summarizer = Summarizer(self.cfg)
+        item = {
+            "key": "ABCDEFGH",
+            "data": {
+                "title": "EM tutorial",
+                "itemType": "manuscript",
+                "abstractNote": "",
+                "creators": [],
+                "date": "2004-07-18",
+            },
+            "identifiers": {},
+        }
+        extracted = {
+            "success": True,
+            "page_count": 1,
+            "page_texts": [
+                "EM tutorial\nAbstract\nThe expectation maximization algorithm estimates latent variables. "
+                "The method alternates expectation and maximization steps.\nKeywords: EM"
+            ],
+            "image_ocr": [],
+        }
+        generated = {"one_sentence_summary": "EM 通过交替步骤估计潜变量模型。", "key_points": ["交替执行期望与最大化步骤。"]}
+        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
+                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+                patch.object(Summarizer, "_extract_pdf", return_value=extracted), \
+                patch.object(summarizer, "_call_deepseek", return_value=generated):
+            result = summarizer.summarize("ABCDEFGH")
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["abstract_source"], "source_pdf_abstract")
+        self.assertEqual(result["abstract_evidence_path"], "raw/papers/tutorial.pdf")
+        self.assertEqual(result["yaml"]["zotero_type"], "report")
+        self.assertEqual(result["bibliography"]["zotero_item_type"], "manuscript")
+        self.assertEqual(result["yaml"]["raw_path"], "raw/papers/tutorial.pdf")
+
     def test_summarize_uses_bounded_abstract_from_bound_source_txt(self):
         sources_dir = Path(self.temp_dir.name) / "sources"
         raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
