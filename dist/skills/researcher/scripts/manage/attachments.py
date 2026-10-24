@@ -296,29 +296,49 @@ class AttachmentManager:
             return None
         if not isinstance(expected_title, str) or not expected_title.strip():
             return {"success": False, "code": "invalid-expected-title", "error": "expected_title must be non-empty"}
+        normalize = lambda value: "".join(char.casefold() for char in value if char.isalnum())
+        expected = normalize(expected_title)
+        if not expected:
+            return {
+                "success": False,
+                "code": "invalid-expected-title",
+                "error": "expected_title contains no letters or digits",
+            }
+
+        extracted_text = []
+        extraction_errors = []
         try:
             from pypdf import PdfReader
 
             reader = PdfReader(io.BytesIO(content), strict=False)
-            first_pages = " ".join(page.extract_text() or "" for page in reader.pages[:2])
+            extracted_text.append(" ".join(page.extract_text() or "" for page in reader.pages[:2]))
         except Exception as exc:
+            extraction_errors.append(str(exc))
+        try:
+            import pdfplumber
+
+            with pdfplumber.open(io.BytesIO(content)) as pdf:
+                extracted_text.append(
+                    " ".join(page.extract_text(x_tolerance=1.5) or "" for page in pdf.pages[:2])
+                )
+        except Exception as exc:
+            extraction_errors.append(str(exc))
+
+        if any(expected in normalize(text) for text in extracted_text):
+            return None
+        if not any(text.strip() for text in extracted_text):
             return {
                 "success": False,
                 "code": "pdf-title-validation-failed",
-                "error": f"could not extract PDF text to verify the expected title ({exc})",
+                "error": "could not extract PDF text to verify the expected title",
+                "details": extraction_errors[:2],
             }
-
-        normalize = lambda value: "".join(char.casefold() for char in value if char.isalnum())
-        expected = normalize(expected_title)
-        actual = normalize(first_pages)
-        if not expected or expected not in actual:
-            return {
-                "success": False,
-                "code": "pdf-title-mismatch",
-                "error": "expected title was not found in the first two PDF pages",
-                "expected_title": expected_title,
-            }
-        return None
+        return {
+            "success": False,
+            "code": "pdf-title-mismatch",
+            "error": "expected title was not found in the first two PDF pages",
+            "expected_title": expected_title,
+        }
 
     @staticmethod
     def _invalid_xml_download(dest: Path, content: bytes, content_type: str | None = None) -> dict | None:
