@@ -19,7 +19,6 @@ class EnvConfigTests(unittest.TestCase):
                 settings = utils.config()
 
         self.assertEqual(settings["zotero"]["web_api_url"], "https://api.zotero.org")
-        self.assertEqual(settings["backup"]["enabled"], True)
         self.assertEqual(settings["webdav"]["zotero_path"], "zotero")
 
     def test_explicit_env_file_and_process_precedence(self):
@@ -28,8 +27,6 @@ class EnvConfigTests(unittest.TestCase):
             env_file.write_text(
                 "ZOTERO_USER_ID=12345\n"
                 "ZOTERO_API_KEY=file-secret\n"
-                "BACKUP_ENABLED=false\n"
-                "BACKUP_EXCLUDE=raw/assets,raw/books\n"
                 "ZOTERO_PULL_EXCLUDED_PARENT_TITLES=Addon Item,Other\n",
                 encoding="utf-8",
             )
@@ -38,8 +35,6 @@ class EnvConfigTests(unittest.TestCase):
 
         self.assertEqual(settings["zotero"]["library_id"], "12345")
         self.assertEqual(settings["zotero"]["api_key"], "process-secret")
-        self.assertFalse(settings["backup"]["enabled"])
-        self.assertEqual(settings["backup"]["exclude"], ["raw/assets", "raw/books"])
         self.assertEqual(settings["zotero"]["pull_excluded_parent_titles"], ["Addon Item", "Other"])
 
     def test_missing_explicit_file_is_visible(self):
@@ -50,12 +45,11 @@ class EnvConfigTests(unittest.TestCase):
     def test_researcher_env_selects_file(self):
         with tempfile.TemporaryDirectory() as temp:
             env_file = Path(temp) / "researcher.env"
-            env_file.write_text("WIKI_ROOT=custom/wiki\nBACKUP_ENABLED=false\n", encoding="utf-8")
+            env_file.write_text("WIKI_ROOT=custom/wiki\n", encoding="utf-8")
             with patch.dict(os.environ, {"USERPROFILE": temp, "RESEARCHER_ENV": str(env_file)}, clear=True):
                 settings = utils.config()
 
         self.assertEqual(settings["wiki_root"], "custom/wiki")
-        self.assertFalse(settings["backup"]["enabled"])
 
     def test_attachment_destination_uses_configured_wiki_root(self):
         from scripts.manage.attachments import AttachmentManager

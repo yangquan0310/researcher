@@ -110,7 +110,7 @@ python src/scripts/main.py manage tag --dry-run
 
 `manage summarize` 只读 Zotero 条目并返回 JSON，不会创建或改写 source 页面。JSON 的 `yaml`、`bibliography`、`one_sentence_summary`、`key_points` 分别对应 source 页面 YAML 头、题录、一句话总结与关键内容；`abstract` 保留为可核验原文。默认使用 Zotero 的 `abstractNote`，可用 `--abstract` 显式覆盖。两者缺失时，会尝试从唯一绑定 source 的 `raw_path` PDF 前 12 页提取摘要，支持带 `Abstract`/`摘要` 标题、摘要末尾 `Key points`/`Keywords`/`关键词`/`关键字` 分隔线、多级编号的 `Introduction/Method/Results/Discussion` 等结构化摘要，以及能由标题和清晰版面边界识别的无标签摘要块；清理学位论文摘要中的独立页眉与罗马数字页码；只有文本层未能提取时才尝试 OCR。
 
-`manage audit` 只读检查 Zotero item 与 `sources/` 的绑定，不审计综合页正文或题录事实；全库审计分页读取 Zotero 顶层条目，`--path`/`--item-key` 子集审计只请求目标 item key，但仍扫描本地 sources 检查重复绑定。`manage lint` 检查必要 YAML 字段及链接格式与断链，可用 `--path` 检查子集。顶层 `search` 与所有 `manage` 命令返回统一 JSON：`success` 表示执行状态，`consistent` 表示一致性；只有 `--strict` 会因一致性问题返回非零。`backfill`、`bind`、`refresh`、`publish` 与 `tag` 均需先预览，再以 `--yes` 确认写入；相关 source 写入按命令要求先验证 wiki ZIP 备份。
+`manage audit` 只读检查 Zotero item 与 `sources/` 的绑定，不审计综合页正文或题录事实；全库审计分页读取 Zotero 顶层条目，`--path`/`--item-key` 子集审计只请求目标 item key，但仍扫描本地 sources 检查重复绑定。`manage lint` 检查必要 YAML 字段及链接格式与断链，可用 `--path` 检查子集。顶层 `search` 与所有 `manage` 命令返回统一 JSON：`success` 表示执行状态，`consistent` 表示一致性；只有 `--strict` 会因一致性问题返回非零。`backfill`、`bind`、`refresh`、`publish` 与 `tag` 均需先预览，再以 `--yes` 确认写入。
 
 ### Obsidian 笔记操作
 

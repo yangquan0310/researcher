@@ -14,11 +14,9 @@
 
 顶层 `search` 与所有 `manage` 命令均返回标准 JSON，包含 `schema_version`、`success`、`action`、`dry_run`、`snapshot_at`、`scope`、`consistent`、`stats`、`items`、`conflicts`、`errors` 与 `report_path`。参数错误也返回 JSON；`--help` 保持人类可读。`success` 仅表示命令是否执行完成；只有 `--strict` 会因 `consistent: false` 返回非零退出码。
 
-## 配置与备份
+## 配置
 
 技能根目录的 `.env` 保存本地配置，字段与默认值参见 `.env.example`。`RESEARCHER_ENV` 可指定其他文件；未指定时依次尝试技能根目录 `.env` 与既有 `~/.codex/.env`。进程环境变量优先，未设置的非敏感参数使用代码默认值。
-
-写入前的 ZIP 备份由 `BACKUP_ENABLED` 控制，默认为 `true`；设为 `false` 时，`bind`、`refresh`、`backfill`、`publish` 等互通写入不创建 ZIP 备份，返回结果中的 `backup_path` 为 `null`。启用备份时，`BACKUP_PATH` 指定路径（相对路径以 wiki 根目录为基准），`BACKUP_EXCLUDE` 使用逗号分隔待排除目录，默认排除 `raw/assets`。备份文件必须通过压缩包内容校验后才会用于后续写入。
 
 ## `search`
 
@@ -62,7 +60,7 @@ python src/scripts/main.py search --keyword "认知负荷" --sources cnki,semant
 
 从 source 绑定 PDF 提取摘要时，会比较 `pypdf` 与 `pdfplumber` 的文本候选；若英文词界粘连，优先采用词界更完整的候选。
 
-只读单篇来源摘要入口。输入 Zotero 顶层条目的 item key，读取题录、`abstractNote` 和 PDF 附件元数据；两处均无摘要时，尝试从唯一绑定 source 的 `raw_path` PDF 前 12 页或全文 TXT 提取摘要，以覆盖封面页较多的学位论文及已有全文文本；支持独立或与正文同行的 `Abstract`/`摘要` 标签、摘要末尾的 `Key points`/`Keywords`/`关键词`/`关键字` 分隔线、独立竖线分隔关键词行、可有多级编号的 `Introduction/Method/Results/Discussion` 等结构化摘要标签，以及无标签摘要。TXT 仅在发现摘要标题或通过题名至关键词行/正文标题的区块校验时接受，不将任意开头段落当作摘要。无标签摘要可依据清晰版面边界识别，也可在 PDF 纯文本首页或 TXT 中按题名之后至关键词行或首个正文一级章节标题之间的文本识别；候选须通过长度、句数和内容线索校验。清理学位论文摘要中的独立页眉与罗马数字页码；PDF 文本层提取失败或未识别摘要时才 OCR。再使用 DeepSeek 仅根据已取得的摘要生成结构化 JSON；不会创建或改写 source 页面。若 item key 唯一绑定既有 source，返回的 YAML 候选保留该页稳定 `id`、`createdAt`、别名、有效 `raw_path` 和其他扩展字段（弃用的 `sourceIds` 除外）；未唯一绑定时不得从重复页面中任意选择。
+只读单篇来源摘要入口。输入 Zotero 顶层条目的 item key，读取题录、`abstractNote` 和 PDF 附件元数据；Zotero 原生 `manuscript` 等顶层类型不因条目类型被拒绝，摘要来源与 source 绑定仍须满足下述证据要求。摘要字段缺失时，尝试从唯一绑定 source 的 `raw_path` PDF 前 12 页或全文 TXT 提取摘要，以覆盖封面页较多的学位论文及已有全文文本；支持独立或与正文同行的 `Abstract`/`摘要` 标签、摘要末尾的 `Key points`/`Keywords`/`关键词`/`关键字` 分隔线、独立竖线分隔关键词行、可有多级编号的 `Introduction/Method/Results/Discussion` 等结构化摘要标签，以及无标签摘要。TXT 仅在发现摘要标题或通过题名至关键词行/正文标题的区块校验时接受，不将任意开头段落当作摘要。无标签摘要可依据清晰版面边界识别，也可在 PDF 纯文本首页或 TXT 中按题名之后至关键词行或首个正文一级章节标题之间的文本识别；候选须通过长度、句数和内容线索校验。清理学位论文摘要中的独立页眉与罗马数字页码；PDF 文本层提取失败或未识别摘要时才 OCR。再使用 DeepSeek 仅根据已取得的摘要生成结构化 JSON；不会创建或改写 source 页面。若 item key 唯一绑定既有 source，返回的 YAML 候选保留该页稳定 `id`、`createdAt`、别名、有效 `raw_path` 和其他扩展字段（弃用的 `sourceIds` 除外）；未唯一绑定时不得从重复页面中任意选择。
 
 ### 用法
 
@@ -380,7 +378,7 @@ python src/scripts/main.py manage publish --source-file sources/example.md --ris
 python src/scripts/main.py manage tag --from-report reports/researcher-zotero-audit.md --dry-run
 ```
 
-`publish` 必须提供正式 RIS 或 BibTeX，并且 source 或交换文件需具备 DOI、ISBN、arXiv、PMID 等强标识符；创建时会保留交换文件中的作者、期刊、卷期页、摘要与 URL。source 与交换文件的强标识符、标题或年份冲突时会拒绝创建。标题或作者年份近似匹配不会触发创建。`refresh` 只更新允许的 Zotero 元数据字段，保留 source 的人工正文。`backfill`、`bind`、`refresh` 与 `publish` 在实际写入 source 前按 `BACKUP_ENABLED` 配置创建并验证 wiki ZIP 备份；设为 `false` 时跳过备份。
+`publish` 必须提供正式 RIS 或 BibTeX，并且 source 或交换文件需具备 DOI、ISBN、arXiv、PMID 等强标识符；创建时会保留交换文件中的作者、期刊、卷期页、摘要与 URL。source 与交换文件的强标识符、标题或年份冲突时会拒绝创建。标题或作者年份近似匹配不会触发创建。`refresh` 只更新允许的 Zotero 元数据字段，保留 source 的人工正文。
 
 ## 返回格式
 

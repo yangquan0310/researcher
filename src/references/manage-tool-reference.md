@@ -57,13 +57,13 @@ source YAML 的 `zotero_publication_title` 与 Zotero 容器题名双向对齐�
 
 学位论文可选字段 `zotero_university` 与 `zotero_thesis_type` 分别和 Zotero `university`、`thesisType` 双向对齐；仅 source 显式声明时参与 pull/push。`manage summarize` 会将其分别返回为 `bibliography.venue` 和 `bibliography.thesis_type`。
 
-`manage summarize` 从已绑定 PDF 提取摘要时会比较 `pypdf` 与 `pdfplumber` 文本候选；`pdfplumber` 使用较小的水平容差减少英文词界粘连，再按词界质量选择候选。全文 TXT 中的中文摘要标签支持“摘要”“摘 要”等空白变体；标签与同行摘要正文可由一个或多个空格或冒号分隔，摘要后的“关键词/关键字”即使与正文处在同一物理行也作为摘要终止标记，独立的竖线分隔关键词行也可作为终止边界。无标签摘要既可按清晰版面边界识别，也可在纯文本首页按题名之后至关键词行或首个正文一级章节标题之间的文本识别；定位题名会依次尝试 source YAML 的 `title`、`aliases` 与来源记录标题，避免显示标题和原文题名不同而漏检。候选仍须通过摘要长度、句数和内容线索校验。版面解析支持标题跨行、夹空行和摘要后正文首字母拆行。Zotero 摘要末尾若为省略号，则视为疑似截断并优先尝试绑定 PDF；找不到完整 PDF 摘要时返回结构化错误，同时在 JSON 中保留原始 Zotero 摘要及截断标记，不将残缺文本交给模型。摘要候选应对照原文核查后使用。
+`manage summarize` 不按 Zotero 原生书目类型限制摘要提取；包括 `manuscript` 在内的顶层条目，只要能取得完整摘要，或有唯一绑定 source 的可读 `raw_path` PDF/TXT，就可以生成结构化摘要。处理既有 source 时保留其唯一绑定、有效 `raw_path` 和经核实的 `zotero_type`，原生类型本身不作为 source 内容分类。读取已绑定 PDF 时会比较 `pypdf` 与 `pdfplumber` 文本候选；`pdfplumber` 使用较小的水平容差减少英文词界粘连，再按词界质量选择候选。全文 TXT 中的中文摘要标签支持“摘要”“摘 要”等空白变体；标签与同行摘要正文可由一个或多个空格或冒号分隔，摘要后的“关键词/关键字”即使与正文处在同一物理行也作为摘要终止标记，独立的竖线分隔关键词行也可作为终止边界。无标签摘要既可按清晰版面边界识别，也可在纯文本首页按题名之后至关键词行或首个正文一级章节标题之间的文本识别；定位题名会依次尝试 source YAML 的 `title`、`aliases` 与来源记录标题，避免显示标题和原文题名不同而漏检。候选仍须通过摘要长度、句数和内容线索校验。版面解析支持标题跨行、夹空行和摘要后正文首字母拆行。Zotero 摘要末尾若为省略号，则视为疑似截断并优先尝试绑定 PDF；找不到完整 PDF 摘要时返回结构化错误，同时在 JSON 中保留原始 Zotero 摘要及截断标记，不将残缺文本交给模型。摘要候选应对照原文核查后使用。
 
 PDF 摘要解析也将出版方版权/保留权利行（例如 Elsevier `All rights reserved`）识别为摘要终止边界；版权行及其后的正文不得混入摘要候选。
 
 | 命令 | 输入 | 主要输出和写入边界 |
 |---|---|---|
-| `manage summarize` | `--item-key <key>`，可选 `--abstract <已核验摘要>` | 优先使用显式摘要或完整 Zotero 摘要；摘要末尾带省略号时视为疑似截断，优先尝试唯一绑定 source 的 `raw_path` PDF 前 12 页或全文 TXT 提取完整摘要；PDF 文本层未找到时再尝试 OCR。TXT 只接受可识别的摘要标题/结构化边界，或题名至首个正文标题之间通过长度、句数和内容校验的摘要块，不将任意开头段落交给模型。若无完整摘要，不把疑似截断文本交给模型，而返回结构化错误；JSON 保留原始 Zotero 摘要和截断标记。支持摘要标签、结构化摘要、无标签摘要和学位论文版面清理；返回元数据、摘要、候选 YAML、题录、一句话总结与关键内容。若 item key 唯一绑定已有 source，候选保留稳定 `id`、`createdAt`、别名、有效 `raw_path` 及其他扩展字段（弃用的 `sourceIds` 除外）；没有唯一绑定时不从重复 source 中任意选择。命令只读，不直接改 source |
+| `manage summarize` | `--item-key <key>`，可选 `--abstract <已核验摘要>` | 所有顶层书目类型均可进入摘要提取；优先使用显式摘要或完整 Zotero 摘要，缺失或疑似截断时尝试唯一绑定 source 的 `raw_path` PDF/TXT。若无可用完整摘要则返回结构化错误，不根据题录猜写。返回元数据、摘要、候选 YAML、题录、一句话总结与关键内容。若 item key 唯一绑定已有 source，候选保留稳定 `id`、`createdAt`、别名、有效 `raw_path`、经核实的 `zotero_type` 及其他扩展字段（弃用的 `sourceIds` 除外）；没有唯一绑定时不从重复 source 中任意选择。命令只读，不直接改 source |
 | `manage add` | `--item-key <key>`，可选 `--slug`、`--title`、`--note-title`、`--no-fulltext`、`--overwrite`、`--dry-run` | 返回拟创建或已创建 source 的路径/状态；新页面使用公共 YAML 字段顺序及 `题录 → 一句话总结 → 关键内容 → 待确认 → 相关链接` 区块顺序，Zotero 内部 key 只保留在 YAML；不带 `--dry-run` 可写入 source |
 | `manage pull` | `--source-file sources/<文件>.md` 或 `--item-key <key>`，可选 `--dry-run`、`--yes` | 从唯一绑定的 Zotero 顶层 item 拉取属性到 source YAML；可选 `zotero_creators` 仅在 source 已声明时拉取；默认预览，`--yes` 才写入；不修改正文、子笔记或附件 |
 | `manage push` | `--source-file sources/<文件>.md` 或 `--item-key <key>`，可选重复 `--clear-field <source YAML 字段>`、`--replace-issn`、`--dry-run`、`--yes` | 将 source YAML 中明确映射的非空属性更新到对应 Zotero item；可选 `zotero_abstract` 对齐经核验的完整 `abstractNote`，可选 `zotero_creators` 对齐作者/编者等创作者角色；指定 `--clear-field` 可请求清除映射属性，但 source 对应字段必须为空；多值 ISSN 冲突时，只有显式指定 `--replace-issn` 才允许按 source 中完整 ISSN 列表替换；默认预览，`--yes` 才以带版本条件的局部更新写入并回读；不推送正文、子笔记或附件 |
@@ -89,7 +89,7 @@ PDF 摘要解析也将出版方版权/保留权利行（例如 Elsevier `All rig
 
 `pull` 与 `refresh` 对 Zotero 原生 `journalArticle`、`report` 和宽泛的 `manuscript` 类型保留 source 中已核实且兼容的内容细分类型；其中 `manuscript` 可保留 `paper`、`review`、`meta-analysis`、`preprint`、`lecture-notes`、`report` 或 `thesis`。Zotero 原生类型不提供这些细分信息时，新建 source 的候选仍需按原文题名页或出版记录人工核验，不能把候选类型当作已核实分类。对原生类型转换，调用者必须同时核对目标类型的字段集合；不兼容旧类型的属性不得静默丢弃。
 
-`pull`、`push`、`backfill`、`bind`、`refresh`、`publish`、`tag` 的默认行为是预览，实际写入要求 `--yes`；`add` 默认可写入，需主动加 `--dry-run` 预览。互通写入默认按 `BACKUP_ENABLED=true` 创建并校验 wiki ZIP 备份；显式设为 `false` 时跳过备份，结果中的 `stats.backup_path` 为 `null`。启用时备份路径可能出现在 `stats` 中。
+`pull`、`push`、`backfill`、`bind`、`refresh`、`publish`、`tag` 的默认行为是预览，实际写入要求 `--yes`；`add` 默认可写入，需主动加 `--dry-run` 预览。
 
 ## 附件命令
 
