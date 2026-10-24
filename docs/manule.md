@@ -133,7 +133,7 @@ python src/scripts/main.py manage validate --source-wiki <wiki-path>
 
 ## `manage lint`
 
-检查必要 YAML 字段及其格式、重复 YAML 键、wikilink 和本地 Markdown 链接的语法与断链。重复 frontmatter 键作为不合规 YAML 报告，避免解析器静默采用其中一个值。不判断目标目录、正文事实、字段顺序或综合论断是否正确。
+检查必要 YAML 字段及其格式、重复 YAML 键、wikilink 和本地 Markdown 链接的语法与断链。source 的 `zotero_type` 按技能 schema 校验，合法值包括 `paper`、`review`、`meta-analysis`、`preprint`、`lecture-notes`、`report`、`book-chapter`、`book`、`thesis`、`software` 和 `dataset`。重复 frontmatter 键作为不合规 YAML 报告，避免解析器静默采用其中一个值。不判断目标目录、正文事实、字段顺序或综合论断是否正确。
 
 ### 参数
 
