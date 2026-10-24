@@ -22,6 +22,42 @@ import yaml
 from scripts.utils import config, frontmatter, WIKI_ROOT
 
 
+class DuplicateYamlKeyError(ValueError):
+    def __init__(self, key: object, line: int):
+        self.key = key
+        self.line = line
+        super().__init__(f"duplicate YAML key: {key}")
+
+
+class _UniqueKeySafeLoader(yaml.SafeLoader):
+    pass
+
+
+def _construct_unique_mapping(loader, node, deep=False):
+    mapping = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            duplicate = key in mapping
+        except TypeError as exc:
+            raise yaml.constructor.ConstructorError(
+                "while constructing a mapping",
+                node.start_mark,
+                "found an unhashable key",
+                key_node.start_mark,
+            ) from exc
+        if duplicate:
+            raise DuplicateYamlKeyError(key, key_node.start_mark.line)
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+_UniqueKeySafeLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+    _construct_unique_mapping,
+)
+
+
 class WikiSourceManager:
     """Codex wiki workbench: source list, validation, lint, cross-search."""
 
@@ -628,9 +664,17 @@ class WikiSourceManager:
                 continue
             front = text[3:end]
             try:
-                metadata = yaml.safe_load(front)
+                metadata = yaml.load(front, Loader=_UniqueKeySafeLoader)
                 if not isinstance(metadata, dict):
                     raise ValueError("frontmatter must be a YAML mapping")
+            except DuplicateYamlKeyError as exc:
+                issues.append({
+                    "file": rel,
+                    "issue": "duplicate-frontmatter-key",
+                    "field": str(exc.key),
+                    "line": exc.line + 2,
+                })
+                continue
             except (yaml.YAMLError, ValueError) as exc:
                 issues.append({"file": rel, "issue": "invalid-frontmatter-yaml", "line": 1, "message": str(exc)})
                 continue

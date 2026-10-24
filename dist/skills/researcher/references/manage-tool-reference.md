@@ -28,7 +28,7 @@
 | 命令 | 输入 | 实际核查 | 主要输出 |
 |---|---|---|---|
 | `manage validate` | 可选 `--source-wiki <目录>` | 六个核心目录、根目录 `AGENTS.md` 是否存在，配置列出的禁止根项目是否出现；给出 `--source-wiki` 时只比较文件相对路径是否缺失 | `consistent`、`wiki_root`、`missing_dirs`、`missing_files`、`forbidden_present`、`source_file_missing_count`、`source_file_missing` |
-| `manage lint` | 可重复 `--path <wiki 相对目录或 Markdown 文件>`，默认全量 | 扫描六个核心目录的 Markdown；检查 YAML 语法、必要字段与字段值格式，以及 wikilink/Markdown 链接的写法和目标是否存在 | `consistent`、`scope`、`pages_scanned`、`issue_count`、`issue_counts`、`issues` |
+| `manage lint` | 可重复 `--path <wiki 相对目录或 Markdown 文件>`，默认全量 | 扫描六个核心目录的 Markdown；检查 YAML 语法、重复 frontmatter 键、必要字段与字段值格式，以及 wikilink/Markdown 链接的写法和目标是否存在 | `consistent`、`scope`、`pages_scanned`、`issue_count`、`issue_counts`、`issues` |
 | `manage audit` | `--scope all`（默认）、可选 `--collection-key <key>`、可重复 `--path sources/<文件或目录>` / `--item-key <key>`、`--report <路径>` | 全库模式分页读取 Zotero 顶层书目；子集模式按目标 item key 定向读取 Zotero，同时扫描本地全部 source 以核对重复绑定。检查 item key 是否存在、是否被多个 source 绑定，以及现有反向 tag 是否一致；不比较题录内容 | `bindings`（逐篇匹配数和状态）、`consistent`、`stats`、`items`、`conflicts`、`errors`、可选 `report_path` |
 
 `validate` 不检查页面内容或文件哈希；`lint` 不连接 Zotero。`lint` 检查公共字段 `title/pageType/id/createdAt/updatedAt`、`rawType/path`、`entityType`、`scope` 等必要字段的存在和格式；source 只在已声明 Zotero 信息时要求 `zotero_item_key` 与 `zotero_type` 同时存在。未声明 Zotero 信息的 source 可能是非学术来源，单靠 lint 无法判定。可选字段如 `raw_path`、`status` 不检查，字段顺序、目录匹配、重复 ID、交叉引用区块位置也不检查。链接检查包括语法与断链：wikilink 和 Markdown 本地目标必须存在；外部 URL 不请求；不判断目标位于哪个知识目录才合理，也不核验目标正文。原文是否已核读而必须设置 `raw_path` 仍需人工核验。`lint --path` 可以重复指定目录或文件。
@@ -75,7 +75,7 @@ PDF 摘要解析也将出版方版权/保留权利行（例如 Elsevier `All rig
 
 `manage summarize` 对扫描版 PDF 的 OCR 是尽力尝试：需要 `pypdfium2`、Tesseract 可执行文件及匹配文献语言的训练数据；可用 `chi_sim` 和/或 `eng`。文本层提取失败或未识别出摘要时才进入 OCR；找不到 Tesseract 时，结构化错误会明确提示缺少可执行文件及回退方式；其他 OCR 失败或无法从前 12 页识别摘要时，也返回结构化失败，不会根据题录猜写摘要。
 
-`manage summarize` 生成的 `one_sentence_summary` 与 `key_points` 应为中文，可保留必要的专名、缩写和标识符。若发现普通英文行文，命令会尝试一次只修正语言、不改变事实的重试；若仍不符合要求，则返回结构化错误，不输出未经校正的混合语言摘要。
+`manage summarize` 生成的 `one_sentence_summary` 与 `key_points` 应为中文，可保留必要的专名、缩写和标识符。领域构念应依原文语境使用准确、统一的中文译名；例如社会评价语境中的 `assertiveness` 应译为“主张性”，不能误译为“自信”。若发现普通英文行文，命令会尝试一次只修正语言、不改变事实的重试；若仍不符合要求，则返回结构化错误，不输出未经校正的混合语言摘要。
 
 一句话总结应突出摘要中最重要的结论或发现：实证研究优先概括主要结果及其含义，不应只重述研究主题、目的或比较设计；理论或方法论文则概括其核心主张或贡献。摘要未提供结果时，不得推断或补造。
 

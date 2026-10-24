@@ -52,6 +52,34 @@ class LintSchemaSubsetTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "invalid-path")
 
+    def test_duplicate_frontmatter_keys_are_reported_with_field_and_line(self):
+        self.page(
+            "sources/duplicate.md",
+            "title: Paper\npageType: source\nid: source.paper\n"
+            "createdAt: 2026-10-18T10:00:00+08:00\n"
+            "updatedAt: 2026-10-18T10:00:00+08:00\n"
+            "zotero_item_key: ABCD1234\nzotero_type: paper\n"
+            "zotero_url: https://example.org/first\n"
+            "zotero_url: https://example.org/second",
+        )
+        result = self.manager.lint(paths=["sources/duplicate.md"])
+        self.assertFalse(result["consistent"])
+        self.assertEqual(result["issue_count"], 1)
+        self.assertEqual(result["issues"][0]["issue"], "duplicate-frontmatter-key")
+        self.assertEqual(result["issues"][0]["field"], "zotero_url")
+        self.assertEqual(result["issues"][0]["line"], 11)
+
+    def test_unhashable_yaml_mapping_key_is_reported_without_crashing(self):
+        self.page(
+            "reports/unhashable.md",
+            "title: Report\npageType: report\nid: report.test\n"
+            "createdAt: 2026-10-18T10:00:00+08:00\n"
+            "updatedAt: 2026-10-18T10:00:00+08:00\n? [a, b]\n: invalid",
+        )
+        result = self.manager.lint(paths=["reports/unhashable.md"])
+        self.assertFalse(result["consistent"])
+        self.assertEqual(result["issues"][0]["issue"], "invalid-frontmatter-yaml")
+
     def test_explicit_nonacademic_source_can_omit_zotero_fields(self):
         self.page("sources/tool.md", "title: Tool\npageType: source\nid: source.tool\ncreatedAt: 2026-10-18T10:00:00+08:00\nupdatedAt: 2026-10-18T10:00:00+08:00", "来源性质：技术工具。\n")
         self.assertTrue(self.manager.lint()["consistent"])
