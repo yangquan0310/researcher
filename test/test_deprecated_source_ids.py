@@ -80,15 +80,15 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertIn("普通英文", retry_prompt)
         self.assertIn("保留", retry_prompt)
 
-    def test_summarize_rejects_english_prose_after_single_retry(self):
+    def test_summarize_rejects_english_prose_after_two_retries(self):
         summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
         response = self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"])
 
-        with patch("scripts.summarize.summarizer.urllib.request.urlopen", side_effect=[response, response]) as complete:
-            with self.assertRaisesRegex(RuntimeError, "after one language-only retry"):
+        with patch("scripts.summarize.summarizer.urllib.request.urlopen", side_effect=[response, response, response]) as complete:
+            with self.assertRaisesRegex(RuntimeError, "after two language-only retries"):
                 summarizer._call_deepseek("已核验摘要")
 
-        self.assertEqual(complete.call_count, 2)
+        self.assertEqual(complete.call_count, 3)
 
     def test_summarize_yaml_does_not_emit_source_ids(self):
         summarizer = Summarizer(self.cfg)
