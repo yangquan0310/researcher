@@ -29,7 +29,7 @@ class Summarizer:
     SUMMARY_FINAL_COMPRESSION_RETRIES = 3
     LANGUAGE_REPAIR_RETRIES = 2
     LANGUAGE_FINAL_REPAIR_RETRIES = 1
-    EMPTY_JSON_RETRIES = 2
+    JSON_RESPONSE_RETRIES = 2
     ENGLISH_NAME_PARTICLES = {"al", "da", "de", "del", "den", "der", "di", "du", "la", "le", "van", "von"}
 
     def __init__(self, cfg: dict | None = None):
@@ -267,7 +267,7 @@ class Summarizer:
             ],
         }
         timeout = int(settings.get("timeout") or 60)
-        raw = self._deepseek_completion_with_content_retry(base_url, api_key, timeout, payload)
+        raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, payload)
         summary, points = self._parse_deepseek_summary(raw)
         language_repair_attempts = 0
         final_language_repair_attempts = 0
@@ -317,7 +317,7 @@ class Summarizer:
                     ),
                 },
             ]
-            raw = self._deepseek_completion_with_content_retry(base_url, api_key, timeout, repair_payload)
+            raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, repair_payload)
             summary, points = self._parse_deepseek_summary(raw)
             if needs_language_repair and language_repair_attempts < self.LANGUAGE_REPAIR_RETRIES:
                 language_repair_attempts += 1
@@ -386,16 +386,25 @@ class Summarizer:
         except urllib.error.URLError as exc:
             raise RuntimeError(f"DeepSeek request failed: {exc.reason}") from exc
 
-    def _deepseek_completion_with_content_retry(
+    def _deepseek_completion_with_json_retry(
         self, base_url: str, api_key: str, timeout: int, payload: dict
     ) -> dict:
-        attempts = self.EMPTY_JSON_RETRIES + 1
+        attempts = self.JSON_RESPONSE_RETRIES + 1
+        last_error = "empty JSON content"
         for _ in range(attempts):
             raw = self._deepseek_completion(base_url, api_key, timeout, payload)
             content = (((raw.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
-            if str(content).strip():
+            content = str(content).strip()
+            if not content:
+                last_error = "empty JSON content"
+                continue
+            try:
+                json.loads(content)
+            except json.JSONDecodeError:
+                last_error = "invalid JSON content"
+            else:
                 return raw
-        raise RuntimeError(f"DeepSeek returned empty JSON content after {attempts} attempts")
+        raise RuntimeError(f"DeepSeek returned {last_error} after {attempts} attempts")
 
     @staticmethod
     def _parse_deepseek_summary(raw: dict) -> tuple[str, list[str]]:
