@@ -106,6 +106,8 @@ PDF 首页若先出现运行页眉中的重复题名，后出现正文题名，�
 
 一句话总结应突出摘要中最重要的结论或发现：实证研究优先概括主要结果及其含义，不应只重述研究主题、目的或比较设计；理论或方法论文则概括其核心主张或贡献。总结控制在 30–80 字且不得超过 80 字，生成时以不超过 60 字为压缩目标，不得堆叠背景、方法、工具、全部变量和一般倡议。超长时须基于同一摘要重新组织并校验，不能直接截断；最多进行三次内容压缩重试，仍超长则以结构化错误返回。摘要未提供结果时，不得推断或补造。
 
+模型响应的 JSON 内容为空时，`manage summarize` 对相同请求最多重试 2 次；连续 3 次为空则返回明确错误，不切换模型、不生成替代内容。
+
 生成关键内容时须保留摘要中的分类边界及数量修饰对象；不得把“研究工具共20种”改写成“20种量表”，除非摘要明确说明全部工具均为量表，也不得从摘要列举的例子推断总类别。
 
 `manage publish` 通过 Zotero `qmode=everything` 对每个强标识符定向查询，并逐页做规范化后的精确相等比较；搜索请求失败或分页重复时按失败关闭处理，不创建条目。解析 RIS/BibTeX 时按记录类型映射 Zotero 原生 `itemType`（例如 RIS `TY - BOOK` / BibTeX `@book` 映射为 `book`，RIS `TY - JOUR` / BibTeX `@article` 映射为 `journalArticle`）；无法识别的类型必须阻止创建，不能默认伪装成期刊论文。解析 RIS 时将 `PB`、`CY`、`ET` 映射为 Zotero 出版社、出版地和版次，将 `SP` 与可选 `EP` 合并为 `pages`；BibTeX 支持对应的 `publisher`、`address` 和 `edition` 字段。图书的 BibTeX `pages`/`pagetotal` 映射为 Zotero `numPages`，不写入不适用的 `pages` 字段；其他条目保留 `pages`/`SP`-`EP` 页码范围。BibTeX 的 `translator` 单独映射为 Zotero `translator` 创作者，不并入作者。`SN` 依 ISBN/ISSN 格式校验后分别映射至 `ISBN` 或 `ISSN`，不得将期刊 ISSN 当作 ISBN 写入。BibTeX 页码范围保留原字段值。
