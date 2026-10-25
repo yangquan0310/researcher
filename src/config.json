@@ -10,7 +10,7 @@
   },
   "summarize": {
     "api_base": "https://api.deepseek.com",
-    "model": "deepseek-chat",
+    "model": "deepseek-flash",
     "timeout": 60
   },
   "manage": {

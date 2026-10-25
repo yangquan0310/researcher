@@ -1245,7 +1245,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             "key_points": ["研究聚焦网络使用。", "研究检验自传体记忆。"],
         }
 
-        result = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-chat"}}).summarize("abcd1234")
+        result = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}}).summarize("abcd1234")
 
         self.assertTrue(result["success"])
         self.assertEqual(result["item_key"], "ABCD1234")

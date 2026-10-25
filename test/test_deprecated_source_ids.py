@@ -79,7 +79,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         )
 
     def test_summarize_does_not_retry_chinese_result_for_n_back_false_positive(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
         response = self._deepseek_http_response(
             "研究采用N-back范式，发现工作记忆表现存在组间差异。",
             ["N-back任务中的P2与N2指标呈现组间差异。"],
@@ -92,7 +92,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertIn("N-back", result["one_sentence_summary"])
 
     def test_summarize_retries_once_to_correct_english_prose(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
         responses = [
             self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"]),
             self._deepseek_http_response("研究总体支持该结论。", ["该结果总体稳健。"]),
@@ -111,7 +111,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertIn("保留", retry_prompt)
 
     def test_summarize_retries_twice_when_first_language_correction_fails(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
         responses = [
             self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"]),
             self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"]),
@@ -126,17 +126,37 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertEqual(result["key_points"], ["该结果总体稳健。"])
 
     def test_summarize_rejects_english_prose_after_two_retries(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
         response = self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"])
 
         with patch(
             "scripts.summarize.summarizer.urllib.request.urlopen",
-            side_effect=[response, response, response],
+            side_effect=[response, response, response, response],
         ) as complete:
-            with self.assertRaisesRegex(RuntimeError, "after two language-only retries"):
+            with self.assertRaisesRegex(RuntimeError, "after two regular and one final language-only retry"):
                 summarizer._call_deepseek("已核验摘要")
 
-        self.assertEqual(complete.call_count, 3)
+        self.assertEqual(complete.call_count, 4)
+
+    def test_summarize_uses_final_language_only_retry_after_regular_retries(self):
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        untranslated = self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"])
+        translated = self._deepseek_http_response("研究总体支持该结论。", ["该结果总体稳健。"])
+
+        with patch(
+            "scripts.summarize.summarizer.urllib.request.urlopen",
+            side_effect=[untranslated, untranslated, untranslated, translated],
+        ) as complete:
+            result = summarizer._call_deepseek("已核验摘要")
+
+        self.assertEqual(complete.call_count, 4)
+        self.assertEqual(result["one_sentence_summary"], "研究总体支持该结论。")
+        self.assertEqual(result["key_points"], ["该结果总体稳健。"])
+        final_request = complete.call_args_list[-1].args[0]
+        final_payload = json.loads(final_request.data.decode("utf-8"))
+        final_prompt = "\n".join(message["content"] for message in final_payload["messages"])
+        self.assertIn("这是最后一次语言修正", final_prompt)
+        self.assertIn("不得改变事实", final_prompt)
 
     def test_summarize_yaml_does_not_emit_source_ids(self):
         summarizer = Summarizer(self.cfg)

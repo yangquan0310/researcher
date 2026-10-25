@@ -61,12 +61,13 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
             ],
         }, ensure_ascii=False)
         response = {"choices": [{"message": {"content": content}}]}
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
 
         with patch.object(Summarizer, "_deepseek_completion", return_value=response) as completion:
             result = summarizer._call_deepseek("English source abstract")
 
         self.assertEqual(completion.call_count, 1)
+        self.assertEqual(completion.call_args.args[3]["model"], "deepseek-flash")
         self.assertIn("tidytext 包", result["one_sentence_summary"])
 
     def test_chinese_summary_with_go_no_go_labels_does_not_trigger_retry(self):
@@ -79,13 +80,19 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
             ],
         }, ensure_ascii=False)
         response = {"choices": [{"message": {"content": content}}]}
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
 
         with patch.object(Summarizer, "_deepseek_completion", return_value=response) as completion:
             result = summarizer._call_deepseek("source abstract")
 
         self.assertEqual(completion.call_count, 1)
         self.assertIn("go/no-go范式", result["key_points"][1])
+
+    def test_model_must_come_from_config(self):
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+
+        with self.assertRaisesRegex(RuntimeError, "config.json 的 summarize.model"):
+            summarizer._call_deepseek("已核验摘要")
 
 
 if __name__ == "__main__":

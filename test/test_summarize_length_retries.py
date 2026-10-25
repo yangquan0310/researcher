@@ -23,7 +23,7 @@ def completion(summary):
 
 class SummarizeLengthRetriesTests(unittest.TestCase):
     def _summarizer(self):
-        return Summarizer({"deepseek": {"api_key": "test-key"}})
+        return Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
 
     def test_final_compression_retry_can_recover_after_three_regular_retries(self):
         long_summary = "网络成瘾研究主题回顾" * 15
