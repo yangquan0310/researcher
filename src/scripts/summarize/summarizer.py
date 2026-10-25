@@ -670,14 +670,40 @@ class Summarizer:
             text = cls._abstract_section(text_pages[page_index]) if page_index < len(text_pages) else None
             layout = cls._abstract_section(layout_pages[page_index]) if page_index < len(layout_pages) else None
             column = column_abstracts[page_index] if page_index < len(column_abstracts) else None
-            if not any((text, layout, column)):
-                continue
+            page_abstract = cls._select_pdf_abstract_candidate_pair(text, layout)
+            if page_abstract and column:
+                page_abstract = cls._select_pdf_abstract_candidate_pair(page_abstract, column)
+            page_abstract = page_abstract or column
 
-            selected = cls._select_pdf_abstract_candidate_pair(text, layout)
-            if selected and column:
-                selected = cls._select_pdf_abstract_candidate_pair(selected, column)
-            return selected or column
+            page_variants = (text_pages, layout_pages)
+            has_heading = any(
+                page_index < len(pages) and cls._has_abstract_heading(pages[page_index])
+                for pages in page_variants
+            )
+            if has_heading:
+                cross_page_abstract = None
+                for last_page in range(page_index + 1, min(page_count, page_index + 3)):
+                    for pages in page_variants:
+                        if page_index >= len(pages) or last_page >= len(pages):
+                            continue
+                        combined = "\n".join(pages[page_index:last_page + 1])
+                        candidate = cls._abstract_section(combined)
+                        cross_page_abstract = cls._select_pdf_abstract_candidate_pair(
+                            cross_page_abstract, candidate
+                        )
+                if cross_page_abstract:
+                    return cls._select_pdf_abstract_candidate_pair(page_abstract, cross_page_abstract)
+            if page_abstract:
+                return page_abstract
         return None
+
+    @staticmethod
+    def _has_abstract_heading(text: str) -> bool:
+        repaired = Summarizer._repair_pdf_glyph_artifacts(text or "")
+        return bool(re.search(
+            r"(?im)^[ \t]*(?:abstract|[\[［【(（]?[ \t]*摘[ \t\u3000]*要[\]］】)）]?)[ \t]*:?[ \t]*$",
+            repaired,
+        ))
 
     @staticmethod
     def _pdf_column_abstract(page) -> str | None:

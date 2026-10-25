@@ -595,6 +595,74 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         extract_pdf.assert_called_once()
         call_deepseek.assert_called_once_with(source_abstract)
 
+    def test_summarize_extracts_structured_abstract_split_across_pdf_pages(self):
+        sources_dir = Path(self.temp_dir.name) / "sources"
+        raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
+        sources_dir.mkdir()
+        raw_dir.mkdir(parents=True)
+        (raw_dir / "test.pdf").write_bytes(b"test fixture")
+        (sources_dir / "test.md").write_text(
+            "---\ntitle: Test article\npageType: source\nid: source.test\n"
+            "zotero_item_key: ABCDEFGH\nzotero_type: paper\n"
+            "raw_path: raw/papers/test.pdf\n---\n",
+            encoding="utf-8",
+        )
+        zotero_abstract = (
+            "Objective: This study examined whether participants show a change in memory."
+        )
+        first_page = (
+            "Test article\n\nAbstract\n"
+            "Objective: This study examined whether participants show a change in memory.\n"
+            "Method: Participants completed a controlled memory task while trained research assistants recorded recall accuracy, response latency, and confidence ratings in a laboratory, and the same counterbalanced procedure was used for every condition so that instructions and scoring remained consistent across all participants.\n\n"
+        )
+        second_page = (
+            "Results: The experimental group recalled more target details than the control group.\n"
+            "Conclusions: The findings indicate that the manipulation changed memory performance.\n"
+            "Keywords: memory\n\n1. Introduction\n"
+            "The introduction discusses the broader research context."
+        )
+        source_abstract = (
+            "Objective: This study examined whether participants show a change in memory. "
+            "Method: Participants completed a controlled memory task while trained research assistants recorded recall accuracy, response latency, and confidence ratings in a laboratory, and the same counterbalanced procedure was used for every condition so that instructions and scoring remained consistent across all participants. "
+            "Results: The experimental group recalled more target details than the control group. "
+            "Conclusions: The findings indicate that the manipulation changed memory performance."
+        )
+        item = {
+            "key": "ABCDEFGH",
+            "data": {
+                "title": "Test article",
+                "itemType": "journalArticle",
+                "abstractNote": zotero_abstract,
+                "creators": [],
+            },
+            "identifiers": {"doi": "10.1234/example"},
+        }
+        extracted = {
+            "success": True,
+            "page_count": 2,
+            "page_texts": [first_page, second_page],
+            "pdfplumber_page_texts": [first_page, second_page],
+            "column_page_abstracts": [None, None],
+            "layout_page_texts": [],
+            "image_ocr": [],
+        }
+        generated = {"one_sentence_summary": "跨页摘要的完整结论。", "key_points": ["完整摘要结果。"]}
+        summarizer = Summarizer(self.cfg)
+        with (
+            patch.object(WikiSourceManager, "zotero_item", return_value=item),
+            patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}),
+            patch.object(Summarizer, "_extract_pdf", return_value=extracted),
+            patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek,
+        ):
+            result = summarizer.summarize("ABCDEFGH")
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["abstract_source"], "source_pdf_abstract")
+        self.assertEqual(result["abstract"], source_abstract)
+        self.assertTrue(result["zotero_abstract_incomplete_vs_source"])
+        self.assertEqual(result["abstract_evidence_path"], "raw/papers/test.pdf")
+        call_deepseek.assert_called_once_with(source_abstract)
+
     def test_summarize_keeps_brief_zotero_abstract_without_richer_source_candidate(self):
         zotero_abstract = "Brief but valid abstract with one sentence."
         item = {
