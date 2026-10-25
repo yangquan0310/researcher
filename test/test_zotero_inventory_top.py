@@ -1,0 +1,59 @@
+import json
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from scripts.manage.manager import WikiSourceManager
+
+
+class FakeResponse:
+    def __init__(self, payload, total):
+        self.payload = payload
+        self.headers = {"Total-Results": str(total)}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+    def read(self):
+        return json.dumps(self.payload).encode("utf-8")
+
+
+class ZoteroInventoryTopTests(unittest.TestCase):
+    def setUp(self):
+        self.manager = WikiSourceManager.__new__(WikiSourceManager)
+        self.manager.zotero_web_api_url = "https://api.zotero.org"
+        self.manager.zotero_library_type = "users"
+        self.manager.zotero_library_id = "123456"
+        self.manager.zotero_api_key = "fake-key"
+
+    def _assert_inventory_route(self, collection_key, expected_route):
+        item = {
+            "key": "ABCDEFGH",
+            "version": 1,
+            "data": {"itemType": "journalArticle", "title": "Test paper", "tags": []},
+        }
+        response = FakeResponse([item], 1)
+        with patch("scripts.manage.manager.urllib.request.urlopen", return_value=response) as urlopen:
+            records, snapshot = self.manager.zotero_inventory(collection_key=collection_key)
+
+        request = urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, f"https://api.zotero.org/users/123456{expected_route}?limit=100&start=0")
+        self.assertEqual([row["key"] for row in records], ["ABCDEFGH"])
+        self.assertEqual(snapshot["zotero_total"], 1)
+
+    def test_full_inventory_uses_top_level_items_endpoint(self):
+        self._assert_inventory_route(None, "/items/top")
+
+    def test_collection_inventory_uses_top_level_items_endpoint(self):
+        self._assert_inventory_route("COLLECT1", "/collections/COLLECT1/items/top")
+
+
+if __name__ == "__main__":
+    unittest.main()
