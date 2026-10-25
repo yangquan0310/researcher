@@ -133,6 +133,8 @@ def config(path: str | Path | None = None) -> dict:
             "api_base": os.environ.get("SUMMARIZE_API_BASE", summarize_defaults["api_base"]),
             "api_key": os.environ.get("SUMMARIZE_API_KEY", ""),
             "model": summarize_defaults["model"],
+            "max_tokens": int(summarize_defaults["max_tokens"]),
+            "thinking_enabled": summarize_defaults["thinking_enabled"],
             "timeout": _number("SUMMARIZE_TIMEOUT", summarize_defaults["timeout"], int),
         },
         "manage": {

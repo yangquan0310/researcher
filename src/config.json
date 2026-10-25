@@ -11,6 +11,8 @@
   "summarize": {
     "api_base": "https://api.deepseek.com",
     "model": "deepseek-flash",
+    "max_tokens": 100000,
+    "thinking_enabled": false,
     "timeout": 60
   },
   "manage": {
