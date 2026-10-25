@@ -103,7 +103,7 @@ metadata:
 - 从 Zotero 创建一对一 `sources/` 页面，并对齐已绑定的 Zotero item 与来源页属性；多来源 `syntheses/` 由本地 source 链接组成。
 - 维护 wiki 的 `sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/` 与 `raw/` 结构，检查本地链接、YAML 及 Zotero 与 source 的绑定。
 - 通过 HTTPS WebDAV 传递普通附件，并保存 Zotero 存储型附件的 `.zip/.prop` 包；下载必须指定并落入 `raw/`。
-- 下载目标为 PDF 时，Researcher 会校验 `%PDF-` 文件头；遇到 HTML 防护页或其他非 PDF 响应会失败关闭，不写入或覆盖目标文件。
+- 下载目标或内容类型为 PDF 时，Researcher 会校验 `%PDF-` 文件头及 PDF 页面结构；遇到 HTML 防护页、损坏 PDF 或其他非 PDF 响应会失败关闭，不写入或覆盖目标文件。
 - 普通 URL 下载遇到连接中断或不完整响应时，最多自动重试 2 次；验证内容前不会写入目标文件。
 - 使用 Obsidian CLI 读取、编辑、追加笔记内容，维护属性、标签、任务和反向链接。
 - 通过 gbrain 的 MCP 或 CLI 入口生成 embedding，执行精确/关键词检索、混合 RAG 查询及链接/时间线提取。
