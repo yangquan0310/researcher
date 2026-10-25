@@ -9,27 +9,48 @@
 ## 发布原则
 
 - `src/` 保持为事实源。
-- `dist/skills/researcher/` 只保留安装所需的 `SKILL.md`、`config.json`、`references/`、`assets/` 与 `scripts/`，不包含缓存字节码或平台专属内容。
+- `dist/skills/researcher/` 只保留安装所需的 `SKILL.md`、`config.json`、`references/`、`assets/` 与 `scripts/`，不包含凭据文件、缓存字节码或平台专属内容。
 - 建议本地安装副本为 `~/.agents/skills/researcher/`，与 `dist/skills/researcher/` 同步。
-- 技能根目录的 `config.json` 保存 `search`、`summarize`、`manage` 的非敏感默认值；本机 `.env` 保存密钥和私有覆盖值，始终不随发布包分发。同步时保留既有 `.env`；可用 `RESEARCHER_ENV` 显式指定配置文件。
+- `config.json` 保存公开默认值，私有凭据由进程环境变量或本地 `.env` 提供，进程变量优先；MCP 凭据由相应 MCP 服务管理。
+- 发布包不包含 `.env`；安装时保留用户已有 `.env`。
 - 公开文档不写真实密钥和机器绑定绝对路径。
 - `manage.wiki_root` 是管理模块的知识库路径，进程中的 `WIKI_ROOT` 可覆盖；检索模块不读取或写入 wiki。
 - WebDAV 连接只使用 `RESEARCHER_WEBDAV_URL`、`RESEARCHER_WEBDAV_USER`、`RESEARCHER_WEBDAV_PASSWORD`。三项同时填写；URL 指向 Zotero 远端文件夹本身，必须是完整 HTTPS 地址。未配置时使用默认坚果云地址及 `zotero` 子目录，不读取服务商专用旧变量。
 
 ## Zotero 与来源页互通
 
-发布包保留 `manage audit`、`backfill`、`publish`、`bind`、`remove`、`refresh` 与 `tag`，用于 Zotero 顶层书目与 wiki `sources/` 的绑定审计及受控修复。`manage remove` 仅删除强证据确认的重复顶层条目，并阻止删除带有子项、source 绑定或未保全标签/集合的条目。`syntheses/` 的本地来源链接由 `lint` 检查。`manage pull/push` 仅对齐已唯一绑定的顶层 Zotero item 与 source 的 YAML 属性，不再作为 Zotero 子笔记正文同步入口。
+DOI 规范化须保留 DOI 后缀内部的合法字符，包括旧式 DOI 中的尖括号；不得在 `pull`、`audit` 或身份匹配时截断 DOI。仅剥离明确属于 URL 参数或引文包围标点的字符。
 
-日期是可选的显式映射：source YAML 只有声明 `zotero_date` 时，`pull/push` 才与 Zotero `date` 对齐；值按原字符串传递，不推断年份。修正前必须核验题名页或正式出版记录。
+发布包保留 `manage audit`、`backfill`、`publish`、`bind`、`refresh`、`tag`、`remove`、`merge`、`reparent` 与 `detach`，用于 Zotero 顶层书目与 wiki `sources/` 的绑定审计及受控修复。`remove` 只删除字段完全相同且无依赖的重复条目；`merge` 用于两个具有相同强标识符的顶层条目，先预览合并字段，冲突字段必须逐项指定取值，写入时以版本号保护更新保留项并删除重复项，且不迁移子条目、不修改 source。`reparent` 仅调整一个既有 Zotero 附件的父书目项；必须同时给出现有父项和目标父项 key，先核对二者身份并预览，再以附件版本条件更新并回读确认，不传输或覆盖附件文件。`detach` 将已核实的错挂文件附件设为顶层项，必须核对预期现有父项，先预览，再以附件版本条件将 `parentItem` 设为 `false` 并回读确认；不传输、覆盖或删除附件文件。`syntheses/` 的本地来源链接由 `lint` 检查。`manage pull/push` 仅对齐已唯一绑定的顶层 Zotero item 与 source 的 YAML 属性，不再作为 Zotero 子笔记正文同步入口。
 
-摘要同样为显式映射：source YAML 只有声明 `zotero_abstract` 时，`pull/push` 才与 Zotero `abstractNote` 对齐，且仅同步已核验的完整摘要。`manage summarize` 会把末尾省略号标记为疑似截断，优先回退到唯一绑定 PDF；无完整摘要时返回结构化错误，不基于截断文本生成结果。
+日期是可选的显式映射：source YAML 只有声明 `zotero_date` 时，`pull/push` 才与 Zotero `date` 对齐；值按原字符串传递，不推断年份。修正前必须核验题名页或正式出版记录。未映射的 Zotero 原生条目类型不会回退为 `paper`；`add` 与 `summarize` 对不支持类型返回明确错误，`pull/refresh` 不据此写入 `zotero_type`。
+
+摘要同样为显式映射：source YAML 只有声明 `zotero_abstract` 时，`pull/push` 才与 Zotero `abstractNote` 对齐，且仅同步已核验的完整摘要。`manage summarize` 将末尾省略号、网页“展开全部/阅读全文”等预览残留、未闭合括号、连字符后的单字母尾片，以及“共同”“以及”“包括”“当”等明显未完的中文词组标记为疑似截断，优先回退到唯一绑定 PDF/TXT/XML；该检测为启发式，未命中不代表摘要已证实完整。BioC/JATS XML 仅接受明确摘要节点、限制文件大小，仅剥离简单外部 DOCTYPE 引用，并拒绝实体声明与无法安全处理的 DTD；结果记录证据路径。无完整摘要时返回结构化错误，不基于疑似截断文本生成结果。
+
+PDF 首页无标签摘要的内容校验还接受明确报告实验数量和结果的句式，例如 `The results of 6 experiments indicate ...`；这类候选仍须位于题名之后、正文标题/关键词之前，并满足长度、句数及后续正文边界，不把一般引言段落当作摘要。PDF 首页摘要边界识别须兼容标准编号章节标题，例如将 `1. Introduction` 识别为摘要后的正文起点；也须识别被 PDF 字距拆开的 `Abstract` 标签，并在摘要后的版权/开放许可页脚处停止，不能把作者单位、出版历史、许可声明或目录并入摘要。常见期刊版式可能将标题大小写的 `Abstract` 与摘要首句放在同一行且省略冒号；仅在标签为大写开头的 `Abstract`、其后紧接大写句首，且候选通过现有摘要长度、句数和结束边界校验时，才接受该格式。带冒号的 `Abstract: ...` 仍受支持；普通句子中或行首的小写词 `abstract` 不得单独充当标签，边界有歧义时应失败关闭。扫描多个 PDF 页面时，不得把分散在不同页面的正文标题拼接成结构化摘要。全文 TXT 若明确标注 `Abstract`，但无关键词、版权或章节标题边界，可在首个空行处截断；首段仍须通过长度与句数校验。PMC BioC XML 依据 `infon` 中的 abstract 类型/节名提取，JATS XML 依据 `<abstract>` 节点提取；简单外部 DOCTYPE 引用会在解析前剥离，实体声明和内部 DTD 均拒绝解析。只有确认摘要边界和长度校验通过后，才把文本摘要交给模型。
+
+同一 PDF 多页存在多个通过边界检查的摘要候选时，优先选择页码最靠前的候选，避免后页译文或重复摘要仅因更长、文本层质量分更高而取代首页摘要。同一页存在多个提取版本时，再比较 `pypdf` 与 `pdfplumber` 的文本质量；评分不得因词内插入空格而把单词切成多个 token 后虚增，并须同时计入拉丁词与汉字。候选长度相近时，将孤立拉丁单字母数量作为文本层间距损坏信号；若一侧明显更多，优先选择单字母噪声较少的候选。若候选均明显损坏或摘要边界不可信，不得把候选作为干净摘要交给模型。
+
+结构化摘要的已知分节标签也可在同一段中以内联形式出现，例如 `Introduction: ... Method: ... Results: ... Conclusions: ...`；内联标签仅在文本起始或完整句点后的标签位置识别，并要求上下文/方法与结果分节同时存在、候选通过长度校验，避免把正文中的普通词误判为摘要边界。
+
+PDF 版面若先出现页眉中的题名、随后才出现正文题名，应以首页最后一个题名匹配作为无标签摘要搜索起点，避免把前一条目的参考文献或相邻栏内容识别为摘要。APA 全文导出的无标签摘要解析还须处理首页重复题名、带序号作者/单位行及摘要后的 `Public Significance Statement`、`Impact Statement` 和 `Plain Language Summary`。应从摘要后声明之前截断，并优先以首页末次题名确定摘要区域，避免前置信息或意义声明并入候选。无标签经验摘要须有结果/发现线索；综述或理论导论可由作者明确的综述、论述或框架组织动作满足内容线索，仍须通过长度、句数和正文边界验证。
+
+中文期刊 PDF 也可能在题名和作者行后直接排出无“摘要”标签的中文摘要，并以“关键词/关键字”行结束。解析器应跳过短中文作者名，优先在关键词标记前截取首段；对句号较少但至少有两个分号分句、长度足够且具备研究范围与结论信号的中文摘要，可按复合句接受，同时要求后续存在正文边界。仅清理摘要候选中的异常控制字符。
 
 学位论文的 `zotero_university` 与 `zotero_thesis_type` 也是显式映射，分别对应 Zotero `university`、`thesisType`；summarize JSON 将学校和学位类型分别置于 `bibliography.venue` 与 `bibliography.thesis_type`。
+
+`manage summarize` 的一句话总结以约 60 字为压缩目标，硬上限为 80 字。超长内容先常规重组三次，必要时再最终压缩三次；不得用字符截断替代摘要压缩，仍不合规时返回结构化错误。
+
+`manage summarize` 的中文校验只拒绝普通英文行文；必要专名、缩写、方法标识符和软件包标识符可以保留。标识符紧邻“算法”“模型”“包”“库”“软件包”“程序包”等中文类别词时视为名称，不触发语言修正重试；常用 R 接口包名 `rstan` 即使直接接中文动词（如“rstan链接”）也视为专名；嵌入中文句子的 `go/no-go`、`go` 和 `no-go` 实验条件标记也按方法标识符处理。中文句子中作为术语标签使用的必要英文词组（如 `new liberalism`、`neoliberalism`）可保留，不应单独触发语言修正；完整英文句子或解释性短语仍须翻译。
 
 - 顶层 `search` 与所有 `manage` 命令返回统一 JSON；`success` 表示执行状态，`consistent` 表示结构或绑定一致性，只有 `--strict` 会因一致性问题返回非零。
 - Zotero 全库读取、条目、笔记、全文索引和写入统一使用 Web API；不可访问时返回 `blocked`。
 - 写入类命令先用 `--dry-run` 预览，再用 `--yes` 确认；不覆盖 source 的人工正文。
+- Zotero 单条创建响应的 item key 位于 `success` 映射；`manage publish` 同时兼容该格式与批量响应格式，并在失败时保留逐项原因。响应不明确时先按强标识符只读核查，不盲目重试创建。
+- `manage publish` 按 Zotero 原生条目类型映射页数：图书总页数写入 `numPages`，期刊/章节页码范围写入 `pages`，避免发送目标类型不支持的字段。
 - 坚果云附件通过 HTTPS WebDAV 传递；已有 Zotero 存储型附件按 `.zip/.prop` 包处理。
+- 普通 URL 下载对瞬时连接中断和不完整响应最多重试 2 次；目标文件只在内容校验成功后写入。
+- 普通 URL 下载可显式提供同源 HTTPS `Referer`；跨源重定向时会剥离该请求头，且不向外部 URL 发送 WebDAV 凭据。
 
 ## 发布范围
 
@@ -40,8 +61,10 @@
 - `manage stats`、`validate`、`lint`、`list`、`get`、`filter`
 - `manage add`、`pull`、`push`
 - `manage upload`、`download`
-- `manage audit`、`backfill`、`publish`、`bind`、`refresh`、`tag`
-- `manage remove`（强身份重复项的受保护删除）
+- `manage audit`、`backfill`、`publish`、`bind`、`refresh`、`tag`、`remove`
+- `manage merge`
+- `manage reparent`
+- `manage detach`
 
 ### 移除
 
@@ -70,9 +93,9 @@
 
 ## Beta 打包检查
 
-将 `dist/skills/researcher/` 作为压缩包内唯一的 `researcher/` 目录。压缩包包含根目录 `config.json`，必须排除 `.env`、`__pycache__/`、`*.pyc`、测试缓存及本机凭据。打包后检查文件清单和关键文件哈希，并验证 `scripts/main.py manage --help` 可运行。压缩包是发布产物，不提交到源码分支。
+将 `dist/skills/researcher/` 作为压缩包内唯一的 `researcher/` 目录。压缩包仅包含技能安装文件和 `config.json`，必须排除 `.env`、`__pycache__/`、`*.pyc`、测试缓存及本机凭据。打包后检查压缩包文件清单和关键文件哈希，并从压缩包解压验证 `scripts/main.py manage --help` 可运行。压缩包是发布产物，不提交到源码分支。
 
-安装到 `~/.agents/skills/researcher/` 时，仅同步发布文件；保留目标目录已有的 `.env`。安装后比较发布包与本地安装文件的哈希，并运行只读命令验证配置与 wiki 路径。
+安装到 `~/.agents/skills/researcher/` 时，仅同步发布文件，保留目标目录已有的 `.env`。安装后比较发布包与本地安装文件的哈希，并运行只读命令验证配置与 wiki 路径。
 
 ## 维护顺序
 
@@ -85,3 +108,7 @@
 
 - [`docs/manule.md`](manule.md)：命令手册
 - [`src/references/distribution.md`](../src/references/distribution.md)：源头发布说明
+
+### 摘要文本损坏防护
+
+`manage summarize` 不得将 PDF 文本层中数字插入词内的疑似损坏摘要（例如 `self2identity`、`char2acteristics`）发送给模型。若唯一绑定的来源文件摘要疑似损坏，应优先使用干净的 Zotero 摘要；没有干净回退时返回结构化错误。

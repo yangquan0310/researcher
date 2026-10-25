@@ -112,18 +112,50 @@ def cmd_manage(args, cfg):
             args.file_path,
             remote_path=args.remote_path,
             attachment_key=args.attachment_key,
+            attachment_filename=args.attachment_filename,
             yes=args.yes,
             dry_run=args.dry_run,
         )
     if args.manage_cmd == "download":
         from scripts.manage.attachments import AttachmentManager
         manager = AttachmentManager(cfg)
-        return manager.download(args.remote_url, args.target_path, attachment_key=args.attachment_key)
+        return manager.download(
+            args.remote_url,
+            args.target_path,
+            attachment_key=args.attachment_key,
+            referer=args.referer,
+        )
     if args.manage_cmd == "summarize":
         from scripts.summarize import Summarizer
         return Summarizer(cfg).summarize(args.item_key, abstract=args.abstract)
     if args.manage_cmd == "audit":
         return interoperability.audit(args.scope, args.collection_key, args.report, paths=args.path, item_keys=args.item_key)
+    if args.manage_cmd == "remove":
+        return interoperability.remove(args.keep_item_key, args.remove_item_key, dry_run=args.dry_run or not args.yes, yes=args.yes)
+    if args.manage_cmd == "reparent":
+        return interoperability.reparent(
+            args.attachment_key,
+            args.from_parent_item_key,
+            args.parent_item_key,
+            dry_run=args.dry_run or not args.yes,
+            yes=args.yes,
+        )
+    if args.manage_cmd == "detach":
+        return interoperability.detach(
+            args.attachment_key,
+            args.from_parent_item_key,
+            dry_run=args.dry_run or not args.yes,
+            yes=args.yes,
+        )
+    if args.manage_cmd == "merge":
+        return interoperability.merge(
+            args.keep_item_key,
+            args.remove_item_key,
+            prefer_keep_fields=args.prefer_keep_field,
+            prefer_remove_fields=args.prefer_remove_field,
+            dry_run=args.dry_run or not args.yes,
+            yes=args.yes,
+        )
     if args.manage_cmd == "backfill":
         return interoperability.backfill(args.scope, args.collection_key, args.from_report, args.dry_run or not args.yes, args.yes)
     if args.manage_cmd == "publish":
@@ -188,12 +220,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp_upload.add_argument("--file-path", required=True)
     sp_upload.add_argument("--remote-path")
     sp_upload.add_argument("--attachment-key", help="已有 Zotero 存储型附件 key")
+    sp_upload.add_argument("--attachment-filename", help="附件 key 模式下要写入 Zotero 与 WebDAV 的文件名")
     sp_upload.add_argument("--yes", action="store_true", help="确认覆盖已有 Zotero WebDAV 附件")
     sp_upload.add_argument("--dry-run", action="store_true")
     sp_download = sp.add_parser("download", help="下载 WebDAV 附件")
     download_source = sp_download.add_mutually_exclusive_group(required=True)
     download_source.add_argument("--remote-url")
     download_source.add_argument("--attachment-key", help="已有 Zotero 存储型附件 key")
+    sp_download.add_argument("--referer", help="远程 URL 模式下同源的 HTTPS 来源页 URL")
     sp_download.add_argument("--target-path", required=True)
     sp_summarize = sp.add_parser("summarize", help="读取 Zotero 条目并返回 DeepSeek 结构化摘要 JSON")
     sp_summarize.add_argument("--item-key", required=True, help="Zotero 顶层文献条目 key")
@@ -205,6 +239,29 @@ def build_parser() -> argparse.ArgumentParser:
     sp_audit.add_argument("--path", action="append", help="sources/ 相对目录或文件；可重复")
     sp_audit.add_argument("--item-key", action="append", help="Zotero 顶层 item key；可重复")
     sp_audit.add_argument("--json", action="store_true", help="兼容选项；manage 默认输出 JSON")
+    sp_remove = sp.add_parser("remove", help="安全删除与保留项完全重复的 Zotero 条目")
+    sp_remove.add_argument("--keep-item-key", required=True)
+    sp_remove.add_argument("--remove-item-key", required=True)
+    sp_remove.add_argument("--dry-run", action="store_true")
+    sp_remove.add_argument("--yes", action="store_true", help="确认删除待移除条目")
+    sp_merge = sp.add_parser("merge", help="合并经强标识符确认的重复 Zotero 条目")
+    sp_merge.add_argument("--keep-item-key", required=True)
+    sp_merge.add_argument("--remove-item-key", required=True)
+    sp_merge.add_argument("--prefer-keep-field", action="append", default=[], help="冲突字段采用保留项值；可重复指定")
+    sp_merge.add_argument("--prefer-remove-field", action="append", default=[], help="冲突字段采用移除项值；可重复指定")
+    sp_merge.add_argument("--dry-run", action="store_true")
+    sp_merge.add_argument("--yes", action="store_true", help="确认合并保留项并删除重复项")
+    sp_reparent = sp.add_parser("reparent", help="安全更改 Zotero 附件的父书目项")
+    sp_reparent.add_argument("--attachment-key", required=True)
+    sp_reparent.add_argument("--from-parent-item-key", required=True, help="附件当前父项 key，用于防止误改挂")
+    sp_reparent.add_argument("--parent-item-key", required=True, help="目标顶层书目项 key")
+    sp_reparent.add_argument("--dry-run", action="store_true")
+    sp_reparent.add_argument("--yes", action="store_true", help="确认改挂附件")
+    sp_detach = sp.add_parser("detach", help="将 Zotero 文件附件解除书目父项关系")
+    sp_detach.add_argument("--attachment-key", required=True)
+    sp_detach.add_argument("--from-parent-item-key", required=True, help="附件当前父项 key，用于防止误解绑")
+    sp_detach.add_argument("--dry-run", action="store_true")
+    sp_detach.add_argument("--yes", action="store_true", help="确认解除附件父项关系")
     sp_backfill = sp.add_parser("backfill", help="从 Zotero 批量补建缺失 source")
     sp_backfill.add_argument("--scope", default="all")
     sp_backfill.add_argument("--collection-key")
@@ -278,7 +335,7 @@ def standard_manage_result(result: dict, args) -> dict:
         "schema_version": "1.0",
         "success": bool(raw.get("success", True)),
         "action": args.manage_cmd,
-        "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False) or (args.manage_cmd in {"pull", "push", "backfill", "bind", "refresh", "publish", "tag"} and not getattr(args, "yes", False)))),
+        "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False) or (args.manage_cmd in {"pull", "push", "backfill", "bind", "refresh", "publish", "tag", "reparent", "detach"} and not getattr(args, "yes", False)))),
         "snapshot_at": raw.get("snapshot_at"),
         "scope": raw.get("scope", getattr(args, "scope", "wiki")),
         "consistent": consistency,

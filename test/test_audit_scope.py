@@ -50,6 +50,7 @@ class AuditScopeTests(unittest.TestCase):
         self.assertEqual(result["items"], [])
         self.assertEqual(result["bindings"], [{
             "file": "sources/example.md", "source_id": "source.example", "zotero_item_key": "ABCDEFGH",
+            "binding_required": True,
             "zotero_match_count": 1, "source_binding_count": 1,
             "exists_in_zotero": True, "unique_in_zotero": True,
             "unique_source_binding": True, "status": "matched",

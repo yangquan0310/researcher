@@ -16,9 +16,7 @@
 
 ## 配置
 
-技能根目录的 `config.json` 按 `search`、`summarize`、`manage` 保存非敏感默认值；本地未跟踪的 `.env` 保存密钥和私有覆盖值。`RESEARCHER_ENV` 可指定其他私有文件；未指定时依次尝试技能根目录 `.env` 与既有 `~/.codex/.env`。进程环境变量优先。环境变量清单见根目录 `README.md`。
-
-`manage.validation.forbidden_root_items` 只供 `manage validate` 检查 wiki 根目录中列明的禁用文件或目录；它不会删除内容，也不检查 YAML、链接或文献事实。可用 `VALIDATION_FORBIDDEN_ROOT_ITEMS` 提供逗号分隔的私有覆盖值；默认列表为空。
+Researcher 从技能根目录 `config.json` 读取分模块的非敏感默认值。私有值可由技能根目录 `.env`、用户 Codex `.env` 或 `RESEARCHER_ENV` 指定的文件提供，宿主进程环境变量优先；MCP key 由对应 MCP 服务管理。
 
 ## `search`
 
@@ -58,9 +56,17 @@ python src/scripts/main.py search --keyword "认知负荷" --sources cnki,semant
 
 ## `manage summarize`
 
+摘要中文化须核对领域术语。精神分析结构模型中的 `id`、`ego`、`superego` 分别译为“本我”“自我”“超我”；原文明确并列 `ego and superego` 时应译为“自我与超我”，不得将 `superego` 混译为“本我”。
+
+当 Zotero 摘要不可用时，命令先解析唯一绑定 source 的 `raw_path`：PDF 提取失败后检查配套全文 TXT，最后才尝试 PDF OCR；若路径指向 TXT，则直接解析。BioC/JATS XML 仅从明确标记的摘要节点提取，不以正文段落代替摘要；受大小上限约束，仅剥离简单外部 DOCTYPE 引用，并拒绝实体声明和无法安全处理的 DTD。TXT/XML 候选须通过摘要边界、长度和句数校验，返回中记录实际证据路径。
+
 从 source 绑定 PDF 提取摘要时，会比较 `pypdf` 与 `pdfplumber` 的文本候选；若英文词界粘连，优先采用词界更完整的候选。
 
-只读单篇来源摘要入口。输入 Zotero 顶层条目的 item key，读取题录、`abstractNote` 和 PDF 附件元数据；Zotero 原生 `manuscript` 等顶层类型不因条目类型被拒绝，摘要来源与 source 绑定仍须满足下述证据要求。摘要字段缺失时，尝试从唯一绑定 source 的 `raw_path` PDF 前 12 页或全文 TXT 提取摘要，以覆盖封面页较多的学位论文及已有全文文本；支持独立或与正文同行的 `Abstract`/`摘要` 标签、摘要末尾的 `Key points`/`Keywords`/`关键词`/`关键字` 分隔线、独立竖线分隔关键词行、可有多级编号的 `Introduction/Method/Results/Discussion` 等结构化摘要标签，以及无标签摘要。TXT 仅在发现摘要标题或通过题名至关键词行/正文标题的区块校验时接受，不将任意开头段落当作摘要。无标签摘要可依据清晰版面边界识别，也可在 PDF 纯文本首页或 TXT 中按题名之后至关键词行或首个正文一级章节标题之间的文本识别；候选须通过长度、句数和内容线索校验。清理学位论文摘要中的独立页眉与罗马数字页码；PDF 文本层提取失败或未识别摘要时才 OCR。再使用 DeepSeek 仅根据已取得的摘要生成结构化 JSON；不会创建或改写 source 页面。若 item key 唯一绑定既有 source，返回的 YAML 候选保留该页稳定 `id`、`createdAt`、别名、有效 `raw_path` 和其他扩展字段（弃用的 `sourceIds` 除外）；未唯一绑定时不得从重复页面中任意选择。
+两种候选质量评分接近时优先采用 `pdfplumber` 版面提取结果，避免把 PDF 字距造成的词内误插空格误判为更多有效 token；只有 `pypdf` 候选明显更优时才优先采用。该启发式仍须对照原文核验。
+
+Annual Reviews 等期刊的 PDF 可能在摘要后附有 “Review in Advance first posted on” 页脚和独立文章页码。解析器将该页脚作为摘要终止边界，并清除其前的独立页码，避免把出版信息、页眉或目录标题交给摘要模型。
+
+只读单篇来源摘要入口。输入 Zotero 顶层条目的 item key，读取题录、`abstractNote` 和 PDF 附件元数据；摘要缺失时从唯一绑定 source 的 `raw_path` PDF 前 12 页、全文 TXT 或明确摘要节点的 BioC/JATS XML 提取。PDF 解析兼容标题大小写的 `Abstract` 与大写句首同一行且无冒号的期刊摘要版式，但仍校验摘要长度、句数和结束边界；小写正文词 `abstract` 不会单独被当作标签。XML 不使用正文开头作为摘要回退，限制大小，仅剥离简单外部 DOCTYPE 引用，并拒绝实体声明和无法安全处理的 DTD。PDF/TXT/XML 摘要候选按各自边界规则通过长度与句数校验后，才交给 DeepSeek 生成结构化 JSON；返回 `abstract_evidence_path` 标明实际使用的文件。此命令不会创建或改写 source 页面。若 item key 唯一绑定既有 source，返回的 YAML 候选保留该页稳定 `id`、`createdAt`、别名、有效 `raw_path` 和其他扩展字段（弃用的 `sourceIds` 除外）；未唯一绑定时不得从重复页面中任意选择。
 
 ### 用法
 
@@ -86,7 +92,11 @@ python src/scripts/main.py manage summarize --item-key RM4V9XK8 [--abstract "已
 | `one_sentence_summary` | `## 一句话总结` | DeepSeek 根据摘要生成的 1–2 句核心结论；摘要含有发现时优先写主要结果及其含义，不应只复述研究主题或设计。控制在 30–80 字，生成目标不超过 60 字；超长时先进行 3 次压缩，仍超长再进行最多 3 次更严格的最终压缩，仍超过 80 字则返回结构化失败，不截断文本。 |
 | `key_points` | `## 关键内容` | DeepSeek 根据摘要生成的 3-7 条关键发现、方法或结论。 |
 
-另外返回 `abstract`（原始可核验摘要）、`zotero_attachment`、`abstract_source` 与 `deepseek`。若 Zotero 不可用、条目不存在、摘要缺失或 DeepSeek 调用失败，仍返回已取得的字段，并通过 `success: false`、`error` 与 `errors` 说明原因。
+摘要和关键内容必须保留原文的类别边界及数量所修饰的对象；例如原文说“20种研究工具”时，不得改写成“20种量表”，除非原文明确限定为量表。
+
+另外返回 `abstract`（原始可核验摘要）、`zotero_attachment`、`abstract_source` 与 `deepseek`。作者简介、生平资料和目录式章节说明不作为论文摘要；如果 Zotero 的 `abstractNote` 不符合来源摘要特征，命令应拒绝将其交给模型，改从已绑定原文提取，提取不到时返回结构化失败。若 Zotero 不可用、条目不存在、摘要缺失或 DeepSeek 调用失败，仍返回已取得的字段，并通过 `success: false`、`error` 与 `errors` 说明原因。
+
+摘要末尾的省略号、未闭合括号、连字符后的单字母残片，以及“共同”“以及”“包括”等明显未完的中文词组会被标记为疑似截断；若绑定原文中也找不到合格摘要，命令返回结构化失败，不把可疑片段当作完整摘要交给模型。
 
 新建 source 的 `zotero_type` 是候选分类：唯一绑定的既有 source 若含兼容的已核实类别则优先保留；对 `journalArticle`，题名或摘要明确标为元分析时推断为 `meta-analysis`，题名明确标为综述或摘要明确标为系统、范围或叙述性综述时推断为 `review`，其余仍为 `paper`。该规则不替代出版方文类或原文核验。
 
@@ -133,7 +143,7 @@ python src/scripts/main.py manage validate --source-wiki <wiki-path>
 
 ## `manage lint`
 
-检查必要 YAML 字段及其格式、重复 YAML 键、wikilink 和本地 Markdown 链接的语法与断链。source 的 `zotero_type` 按技能 schema 校验，合法值包括 `paper`、`review`、`meta-analysis`、`preprint`、`lecture-notes`、`report`、`book-chapter`、`book`、`thesis`、`software` 和 `dataset`。重复 frontmatter 键作为不合规 YAML 报告，避免解析器静默采用其中一个值。不判断目标目录、正文事实、字段顺序或综合论断是否正确。
+检查必要 YAML 字段及其格式、重复 YAML 键、wikilink 和本地 Markdown 链接的语法与断链。重复 frontmatter 键作为不合规 YAML 报告，避免解析器静默采用其中一个值。不判断目标目录、正文事实、字段顺序或综合论断是否正确。
 
 ### 参数
 
@@ -294,13 +304,14 @@ python src/scripts/main.py manage push --source-file sources/example.md --clear-
 | `--file-path` | 路径 | 是 | 无 | 本地文件路径。 |
 | `--remote-path` | 字符串 | 否 | 自动生成 | 普通文件模式的 WebDAV 目标相对路径。不能与 `--attachment-key` 同用，也不能指向 `zotero/`。 |
 | `--attachment-key` | 字符串 | 否 | 无 | 已有 Zotero 个人库的存储型附件 key。与 `--remote-path` 二选一。 |
+  | `--attachment-filename` | 文件名 | 否 | Zotero 当前文件名 | 附件 key 模式使用的 Zotero 附件文件名；只能是文件名，不能包含路径；预览会显示最终值。 |
 | `--yes` | 开关 | 附件 key 模式是 | 否 | 明确确认覆盖已有 Zotero 附件文件包。 |
 | `--dry-run` | 开关 | 否 | 否 | 仅校验 Zotero 元数据、文件与目标，不写入 WebDAV。 |
 
 ### 行为
 
 - 普通文件模式适合 PDF、补充材料和扫描件；使用 HTTPS 直连坚果云 WebDAV，且不得读写 Zotero 管理的 `zotero/` 文件包目录。
-- 附件 key 模式仅适用于个人库中已存在的存储型附件。程序先通过 Zotero Web API 核对附件 key、文件名和版本，再更新 WebDAV 的 `zotero/<key>.zip` 与 `zotero/<key>.prop`。
+- 附件 key 模式仅适用于个人库中已存在的存储型附件。程序先通过 Zotero Web API 核对附件 key、文件名和版本，再更新 WebDAV 的 `zotero/<key>.zip` 与 `zotero/<key>.prop`；若包目录不存在，会在写入前逐级创建目标父目录（仅 `--yes` 实际写入时）；可用 `--attachment-filename` 显式纠正附件文件名，并同步更新 Zotero 元数据。
 - 附件 key 模式写入后会回读校验归档、文件名和校验和，并以版本条件更新 Zotero 附件元数据；发生部分失败时会尝试恢复原有文件包。
 
 ### 示例
@@ -308,7 +319,63 @@ python src/scripts/main.py manage push --source-file sources/example.md --clear-
 ```powershell
 python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --remote-path raw/paper.pdf
 python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --attachment-key ABCD1234 --yes
+  python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --attachment-key ABCD1234 --attachment-filename "Verified title.pdf" --dry-run --yes
 python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --attachment-key ABCD1234 --dry-run --yes
+```
+
+## `manage reparent`
+
+将一个已存在的 Zotero 附件改挂到另一个顶层书目项。该命令只更新附件的 `parentItem`，不修改、上传或删除附件文件。
+
+### 参数
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---:|---|---|
+| `--attachment-key` | Zotero key | 是 | 无 | 要改挂的附件 key。 |
+| `--from-parent-item-key` | Zotero key | 是 | 无 | 预期的当前父书目 key；不匹配时阻止写入。 |
+| `--parent-item-key` | Zotero key | 是 | 无 | 目标顶层书目 key；子项、附件和删除项均不允许作为目标。 |
+| `--dry-run` | 开关 | 否 | 默认预览 | 仅检查并显示附件、当前父项和目标父项，不写入。 |
+| `--yes` | 开关 | 写入时 | 否 | 确认以附件当前版本为条件更新，并回读验证父项关系。 |
+
+### 行为
+
+- 默认只读预览；若同时提供 `--dry-run` 与 `--yes`，仍只预览。
+- 仅接受 Zotero 中真实存在的附件及两个不同的顶层书目项。附件的当前父项必须与 `--from-parent-item-key` 一致，避免误改挂。
+- 写入只 PATCH `parentItem`，使用 Zotero item version 条件；随后回读附件，只有父项 key 确认变更才报告成功。
+- 若 API 拒绝变更、版本冲突或回读不符，返回失败信封，不尝试删除附件或通过上传覆盖附件内容。
+
+### 示例
+
+```powershell
+python src/scripts/main.py manage reparent --attachment-key ABCD1234 --from-parent-item-key EFGH5678 --parent-item-key IJKL9012
+python src/scripts/main.py manage reparent --attachment-key ABCD1234 --from-parent-item-key EFGH5678 --parent-item-key IJKL9012 --yes
+```
+
+## `manage detach`
+
+将一个已核实的文件附件从当前书目项解除父子关系，改为 Zotero 顶层附件。该命令只更新附件的 `parentItem`，不修改、上传或删除附件文件。
+
+### 参数
+
+| 参数 | 类型 | 必填 | 默认值 | 说明 |
+|---|---|---:|---|---|
+| `--attachment-key` | Zotero key | 是 | 无 | 要解绑父项的附件 key。 |
+| `--from-parent-item-key` | Zotero key | 是 | 无 | 预期的当前父书目 key；不匹配时阻止写入。 |
+| `--dry-run` | 开关 | 否 | 默认预览 | 仅核验并显示附件及当前父项，不写入。 |
+| `--yes` | 开关 | 写入时 | 否 | 确认将 `parentItem` 设为 `false`，以附件当前版本为条件更新并回读验证。 |
+
+### 行为
+
+- 默认只读预览；若同时提供 `--dry-run` 与 `--yes`，仍只预览。
+- 仅接受当前父项与 `--from-parent-item-key` 一致、且 Zotero 支持作为顶层附件的存储型文件附件；拒绝网页快照和 URL 附件。
+- 写入只 PATCH `parentItem: false`，使用 Zotero item version 条件；随后回读附件，只有确认其不再具有父项才报告成功。
+- 若 API 拒绝变更、版本冲突或回读不符，返回失败信封；不删除附件、不改变文件内容，也不尝试替换文件。
+
+### 示例
+
+```powershell
+python src/scripts/main.py manage detach --attachment-key ABCD1234 --from-parent-item-key EFGH5678
+python src/scripts/main.py manage detach --attachment-key ABCD1234 --from-parent-item-key EFGH5678 --yes
 ```
 
 ## `manage download`
@@ -320,13 +387,17 @@ python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --attac
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
 |---|---|---:|---|---|
 | `--remote-url` | 字符串 | 二选一 | 无 | 普通文件的远程 HTTPS URL。不能与 `--attachment-key` 同用。 |
+| `--referer` | URL | 否 | 无 | 可选 HTTP Referer，仅用于 `--remote-url`；必须是与下载 URL 同源的 HTTPS URL。跨源重定向时会移除该请求头。 |
 | `--attachment-key` | 字符串 | 二选一 | 无 | 已有 Zotero 个人库的存储型附件 key。 |
 | `--target-path` | 路径 | 是 | 无 | 本地保存路径。 |
 
 ### 行为
 
 - `--target-path` 必须位于 wiki 的 `raw/` 目录，例如 `raw/paper.pdf`；会自动创建目标目录。
+- 当目标扩展名为 `.pdf` 时，命令验证下载字节以 `%PDF-` 开头；无效内容返回 `invalid-download-content`，不会创建或覆盖目标文件。该验证同时适用于远程 URL 和 Zotero WebDAV 附件包，不依赖响应的 MIME 类型。
 - 普通文件模式不能访问 `zotero/` 附件包目录。
+- 部分出版方要求来源页请求头；可用 `--referer` 提供同源 HTTPS 页面 URL。该值只随同源请求发送，跨源重定向会剥离，且不会附带 WebDAV 凭据。
+- 普通远程 URL 遇到连接超时、连接中断或不完整响应时最多自动重试 2 次；重试期间不创建或覆盖目标文件。
 - 附件 key 模式会先核对 Zotero Web API 中的附件元数据，再读取 `.zip/.prop` 文件包，验证归档结构、文件名和校验和后解包保存到 `wiki/raw/`。
 - 附件 key 模式只使用 WebDAV，不访问 Zotero Desktop 或本机 storage。若返回 WebDAV 包缺失，只能说明远端包不可用，不能据此判断 Zotero 条目或本机附件不存在；请检查附件包同步状态，或另行核验并归档可用的原文副本。
 
@@ -334,12 +405,13 @@ python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --attac
 
 ```powershell
 python src/scripts/main.py manage download --remote-url https://example.com/paper.pdf --target-path raw\paper.pdf
+python src/scripts/main.py manage download --remote-url https://publisher.example/download/paper.pdf --referer https://publisher.example/article/123 --target-path raw\paper.pdf
 python src/scripts/main.py manage download --attachment-key ABCD1234 --target-path raw\paper.pdf
 ```
 
 ## `manage audit`
 
-只读审计 Zotero 顶层书目与 `sources/` 的唯一绑定、失效 key、重复绑定及现有反向 tag 冲突；不核查题录内容或 `syntheses/`。全库审计通过 Zotero Web API 分页遍历顶层条目，排除附件、笔记、批注和删除项；带 `--path` 或 `--item-key` 的子集审计只按目标 item key 请求 Zotero 条目，同时扫描本地 source 以确认绑定唯一。Zotero API 不可用时返回阻塞错误，绝不据此给出一致结论。
+只读审计 Zotero 顶层书目与 `sources/` 的唯一绑定、失效 key、重复绑定及现有反向 tag 冲突；不核查题录内容或 `syntheses/`。全库审计通过 Zotero Web API 分页遍历顶层条目，排除附件、笔记、批注和删除项；带 `--path` 或 `--item-key` 的子集审计只按目标 item key 请求 Zotero 条目，同时扫描本地 source 以确认绑定唯一。只有未声明 Zotero item key 和 `zotero_type`，且 `题录` 中明确有 `来源性质：……非学术文献` 的 source 才豁免绑定，其他无 key source 仍报告问题。Zotero API 不可用时返回阻塞错误，绝不据此给出一致结论。
 
 ```powershell
 python src/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
@@ -349,13 +421,15 @@ python src/scripts/main.py manage audit --path sources/example.md --item-key ABC
 
 支持 `--scope`、`--collection-key`、可重复的 `--path` 与 `--item-key`、`--report`、`--json`、`--strict`。子集检查的 `stats.coverage` 为 `subset`，不能据此推断全库一致。审计报告会单独记录操作错误，Zotero 不可访问不视为一致。
 
-## `manage backfill`、`bind`、`refresh`、`publish` 与 `tag`
+## `manage merge`、`remove`、`backfill`、`bind`、`refresh`、`publish` 与 `tag`
 
 这些命令涉及 wiki 或 Zotero 写入，均采用两阶段操作：先以 `--dry-run` 检查完整预览，再使用 `--yes` 执行。没有 `--yes` 时不会写入。
 
 ```powershell
 python src/scripts/main.py manage backfill --scope all --dry-run
 python src/scripts/main.py manage backfill --from-report reports/researcher-zotero-audit.md --yes
+python src/scripts/main.py manage merge --keep-item-key ABCD1234 --remove-item-key EFGH5678 --dry-run
+python src/scripts/main.py manage merge --keep-item-key ABCD1234 --remove-item-key EFGH5678 --prefer-keep-field url --yes
 python src/scripts/main.py manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
 python src/scripts/main.py manage refresh --source-file sources/example.md --dry-run
 python src/scripts/main.py manage publish --source-file sources/example.md --ris metadata.ris --dry-run
@@ -364,16 +438,13 @@ python src/scripts/main.py manage tag --from-report reports/researcher-zotero-au
 
 `publish` 必须提供正式 RIS 或 BibTeX，并且 source 或交换文件需具备 DOI、ISBN、arXiv、PMID 等强标识符；创建时会保留交换文件中的作者、期刊、卷期页、摘要与 URL。source 与交换文件的强标识符、标题或年份冲突时会拒绝创建。标题或作者年份近似匹配不会触发创建。`refresh` 只更新允许的 Zotero 元数据字段，保留 source 的人工正文。
 
-## `manage remove`
+Zotero 单条创建的成功响应通过 `success` 映射返回 item key；`publish` 兼容该响应及批量接口的 `successful` 格式。若 Zotero 返回逐项失败信息，命令会保留错误原因；若写入响应无法确认，不应直接重试，应先按强标识符只读检查 Zotero，避免重复建项。
 
-只用于清理身份明确的重复 Zotero 顶层书目，不删除 wiki source，也不自动合并字段。命令要求删除项与保留项的 DOI、规范化题名、年份、原生条目类型及作者身份匹配；待删除项必须没有 attachment/note/annotation 子项、没有 source 绑定，且不得含有保留项中不存在的标签或集合。任一条件不满足即阻止删除。先执行预览，再确认删除：
+`publish` 按条目类型区分页码与图书总页数：图书的 BibTeX `pages`/`pagetotal` 写入 Zotero `numPages`，期刊或章节页码范围仍写入 `pages`。
 
-```powershell
-python src/scripts/main.py manage remove --keep-item-key ABCDEFGH --remove-item-key IJKLMNOP --dry-run
-python src/scripts/main.py manage remove --keep-item-key ABCDEFGH --remove-item-key IJKLMNOP --yes
-```
+`remove` 是独立的破坏性 Zotero 操作，必须先预览。只有两条记录除 key、version 和系统时间字段外的所有可编辑元数据、强标识符完全相同，待移除条目没有 child items 且没有 source 绑定时，才允许使用 `--yes` 按 item version 删除，并以活动列表与 `/deleted` 记录回读验证。该命令不转移子项、不修改 wiki、不批量按 DOI 删除；先将重复 source 与链接合并处理。
 
-实际删除使用 Zotero Web API `DELETE /items/<key>` 与当前 item version 的 `If-Unmodified-Since-Version` 条件；删除后回读保留项，并确认删除 key 已不可读取。版本冲突、API 错误或回读异常均返回失败，不报告删除成功。删除前若有需要保留的元数据，应先人工核验并更新保留项，再重新预览。
+`merge` 用于明确指定的两条强标识符相同的顶层记录。先 dry-run 查看合并差异；如有非空冲突字段，必须逐项用 `--prefer-keep-field` 或 `--prefer-remove-field` 裁定。待移除项存在附件、笔记、批注等子项或绑定 source 时会失败关闭。确认后先按版本条件更新保留项并回读，再按版本条件删除重复项并核验删除记录；不迁移子项、不修改 source，也不按题名相似度自动合并。
 
 ## 返回格式
 

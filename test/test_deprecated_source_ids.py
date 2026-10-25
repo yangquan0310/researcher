@@ -61,6 +61,36 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             )
         )
 
+    def test_summarize_english_prose_detector_allows_n_back_identifier(self):
+        self.assertFalse(
+            Summarizer._has_untranslated_english_prose(
+                ["研究采用N-back范式，并报告ERP指标。"]
+            )
+        )
+        self.assertFalse(
+            Summarizer._has_untranslated_english_prose(
+                ["该任务采用N–back范式，结合ERP评估工作记忆。"]
+            )
+        )
+        self.assertTrue(
+            Summarizer._has_untranslated_english_prose(
+                ["研究采用N-back task并报告结果。"]
+            )
+        )
+
+    def test_summarize_does_not_retry_chinese_result_for_n_back_false_positive(self):
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+        response = self._deepseek_http_response(
+            "研究采用N-back范式，发现工作记忆表现存在组间差异。",
+            ["N-back任务中的P2与N2指标呈现组间差异。"],
+        )
+
+        with patch("scripts.summarize.summarizer.urllib.request.urlopen", return_value=response) as complete:
+            result = summarizer._call_deepseek("已核验摘要")
+
+        self.assertEqual(complete.call_count, 1)
+        self.assertIn("N-back", result["one_sentence_summary"])
+
     def test_summarize_retries_once_to_correct_english_prose(self):
         summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
         responses = [
@@ -80,11 +110,29 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertIn("普通英文", retry_prompt)
         self.assertIn("保留", retry_prompt)
 
+    def test_summarize_retries_twice_when_first_language_correction_fails(self):
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+        responses = [
+            self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"]),
+            self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"]),
+            self._deepseek_http_response("研究总体支持该结论。", ["该结果总体稳健。"]),
+        ]
+
+        with patch("scripts.summarize.summarizer.urllib.request.urlopen", side_effect=responses) as complete:
+            result = summarizer._call_deepseek("已核验摘要")
+
+        self.assertEqual(complete.call_count, 3)
+        self.assertEqual(result["one_sentence_summary"], "研究总体支持该结论。")
+        self.assertEqual(result["key_points"], ["该结果总体稳健。"])
+
     def test_summarize_rejects_english_prose_after_two_retries(self):
         summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
         response = self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"])
 
-        with patch("scripts.summarize.summarizer.urllib.request.urlopen", side_effect=[response, response, response]) as complete:
+        with patch(
+            "scripts.summarize.summarizer.urllib.request.urlopen",
+            side_effect=[response, response, response],
+        ) as complete:
             with self.assertRaisesRegex(RuntimeError, "after two language-only retries"):
                 summarizer._call_deepseek("已核验摘要")
 
@@ -333,6 +381,107 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertEqual(result["error_code"], "source-text-abstract-not-found")
         self.assertIsNone(result["abstract"])
 
+    def test_bound_pdf_falls_back_to_source_fulltext_txt_before_ocr(self):
+        sources_dir = Path(self.temp_dir.name) / "sources"
+        raw_dir = Path(self.temp_dir.name) / "raw"
+        sources_dir.mkdir()
+        raw_dir.mkdir()
+        (raw_dir / "test.pdf").write_bytes(b"pdf fixture")
+        fulltext = (
+            "Abstract\n"
+            "This review explains how people externalize autobiographical memories using photographs, diaries, and social media. "
+            "It argues that digital tools change the situations in which attention and memory processes operate, rather than changing "
+            "the basic processes themselves. Recording can divide attention, while reviewing and sharing can reactivate, strengthen, "
+            "or update memories. The authors conclude that most personal records serve preservation and social functions, not simply "
+            "cognitive offloading.\nKeywords: autobiographical memory\n"
+        )
+        (raw_dir / "test-zotero-fulltext.txt").write_text(fulltext, encoding="utf-8")
+        (sources_dir / "test.md").write_text(
+            "---\ntitle: Test article\npageType: source\nid: source.test\n"
+            "zotero_item_key: ABCDEFGH\nraw_path: raw/test.pdf\n---\n",
+            encoding="utf-8",
+        )
+        manager = WikiSourceManager(self.cfg)
+        empty_pdf_text = {"success": True, "page_texts": [""], "layout_page_texts": []}
+
+        with patch.object(Summarizer, "_extract_pdf", return_value=empty_pdf_text) as extract_pdf:
+            result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+
+        self.assertEqual(result["source_type"], "text")
+        self.assertEqual(result["path"], "raw/test-zotero-fulltext.txt")
+        self.assertIn("digital tools change the situations", result["abstract"])
+        extract_pdf.assert_called_once()
+
+    def test_bound_pdf_finds_legacy_fulltext_txt_under_raw_papers(self):
+        sources_dir = Path(self.temp_dir.name) / "sources"
+        raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
+        sources_dir.mkdir()
+        raw_dir.mkdir(parents=True)
+        (raw_dir / "test.pdf").write_bytes(b"pdf fixture")
+        fulltext = (
+            "Abstract\n"
+            "This review explains how people externalize autobiographical memories using photographs, diaries, and social media. "
+            "It argues that digital tools change the situations in which attention and memory processes operate, rather than changing "
+            "the basic processes themselves. Recording can divide attention, while reviewing and sharing can reactivate, strengthen, "
+            "or update memories. The authors conclude that most personal records serve preservation and social functions, not simply "
+            "cognitive offloading.\nKeywords: autobiographical memory\n"
+        )
+        (raw_dir / "test-zotero-fulltext.txt").write_text(fulltext, encoding="utf-8")
+        (sources_dir / "test.md").write_text(
+            "---\ntitle: Test article\npageType: source\nid: source.test\n"
+            "zotero_item_key: ABCDEFGH\nraw_path: raw/papers/test.pdf\n---\n",
+            encoding="utf-8",
+        )
+        manager = WikiSourceManager(self.cfg)
+        empty_pdf_text = {"success": True, "page_texts": [""], "layout_page_texts": []}
+
+        with patch.object(Summarizer, "_extract_pdf", return_value=empty_pdf_text):
+            result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+
+        self.assertEqual(result["source_type"], "text")
+        self.assertEqual(result["path"], "raw/papers/test-zotero-fulltext.txt")
+        self.assertIn("digital tools change the situations", result["abstract"])
+
+    def test_bound_pdf_legacy_fulltext_txt_extracts_unlabelled_abstract_with_author_markers(self):
+        sources_dir = Path(self.temp_dir.name) / "sources"
+        raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
+        sources_dir.mkdir()
+        raw_dir.mkdir(parents=True)
+        (raw_dir / "test.pdf").write_bytes(b"pdf fixture")
+        abstract = (
+            "People externalize their autobiographical memories by creating representations that exist outside of their minds. "
+            "Externalizations often serve personal and social functions, consistent with theorized functions of autobiographical memory. "
+            "With new digital technologies, people are documenting more memories than ever and are sharing them with larger audiences. "
+            "However, these technologies do not change the core cognitive processes involved in autobiographical memory, but instead "
+            "present novel situations that affect how these processes are deployed. Smartphones allow events to be recorded as they "
+            "unfold, thus directing attention and sometimes impairing memory. Social media increase the frequency of reviewing and "
+            "sharing records which reactivate memories, potentially strengthening or updating them. Overall, externalization in the "
+            "digital age changes what people attend to and remember about their own experiences."
+        )
+        fulltext = (
+            "Review\nExternalizing autobiographical memories in the\ndigital age\n"
+            "Emmaline Drew Eliseev1 and Elizabeth J. Marsh1,*\n"
+            f"{abstract}\nCognition and the externalization of memories\n"
+            "Humans have long externalized their personal memories."
+        )
+        (raw_dir / "test-zotero-fulltext.txt").write_text(fulltext, encoding="utf-8")
+        (sources_dir / "test.md").write_text(
+            "---\ntitle: Externalizing autobiographical memories in the digital age\n"
+            "pageType: source\nid: source.test\nzotero_item_key: ABCDEFGH\n"
+            "raw_path: raw/papers/test.pdf\n---\n",
+            encoding="utf-8",
+        )
+        manager = WikiSourceManager(self.cfg)
+        empty_pdf_text = {"success": True, "page_texts": [""], "layout_page_texts": []}
+
+        with patch.object(Summarizer, "_extract_pdf", return_value=empty_pdf_text) as extract_pdf:
+            result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+
+        self.assertEqual(result["source_type"], "text")
+        self.assertEqual(result["path"], "raw/papers/test-zotero-fulltext.txt")
+        self.assertEqual(result["abstract"], abstract)
+        extract_pdf.assert_called_once()
+
     def test_summarize_replaces_ellipsized_zotero_abstract_with_bound_pdf_abstract(self):
         sources_dir = Path(self.temp_dir.name) / "sources"
         raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
@@ -374,6 +523,102 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertTrue(result["zotero_abstract_truncated"])
         call_deepseek.assert_called_once_with(result["abstract"])
 
+    def test_summarize_prefers_materially_richer_bound_abstract_to_brief_zotero_abstract(self):
+        sources_dir = Path(self.temp_dir.name) / "sources"
+        raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
+        sources_dir.mkdir()
+        raw_dir.mkdir(parents=True)
+        (raw_dir / "test.pdf").write_bytes(b"test fixture")
+        (sources_dir / "test.md").write_text(
+            "---\ntitle: Test article\npageType: source\nid: source.test\n"
+            "zotero_item_key: ABCDEFGH\nzotero_type: paper\n"
+            "raw_path: raw/papers/test.pdf\n---\n",
+            encoding="utf-8",
+        )
+        zotero_abstract = "Owing to search, people remember where information can be found."
+        source_abstract = (
+            "Four experiments examined how expected future access affects memory for information. "
+            "When participants expected statements to remain available, they recalled less of the statements themselves. "
+            "When they expected information to be erased, memory for its contents was better. "
+            "A separate experiment found better recall for storage locations than statement details, although the tasks used unequal retrieval cues."
+        )
+        item = {
+            "key": "ABCDEFGH",
+            "data": {
+                "title": "Test article",
+                "itemType": "journalArticle",
+                "abstractNote": zotero_abstract,
+                "creators": [],
+            },
+            "identifiers": {"doi": "10.1234/example"},
+        }
+        extracted = {
+            "success": True,
+            "page_count": 1,
+            "page_texts": [f"Test article\nAbstract\n{source_abstract}\nKeywords: memory"],
+            "image_ocr": [],
+        }
+        generated = {"one_sentence_summary": "完整摘要总结。", "key_points": ["完整摘要关键发现。"]}
+        summarizer = Summarizer(self.cfg)
+        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
+                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+                patch.object(Summarizer, "_extract_pdf", return_value=extracted) as extract_pdf, \
+                patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek:
+            result = summarizer.summarize("ABCDEFGH")
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["abstract_source"], "source_pdf_abstract")
+        self.assertEqual(result["abstract"], source_abstract)
+        self.assertFalse(result["zotero_abstract_truncated"])
+        self.assertTrue(result["zotero_abstract_incomplete_vs_source"])
+        self.assertEqual(result["abstract_evidence_path"], "raw/papers/test.pdf")
+        extract_pdf.assert_called_once()
+        call_deepseek.assert_called_once_with(source_abstract)
+
+    def test_summarize_keeps_brief_zotero_abstract_without_richer_source_candidate(self):
+        zotero_abstract = "Brief but valid abstract with one sentence."
+        item = {
+            "key": "ABCDEFGH",
+            "data": {
+                "title": "Test article",
+                "itemType": "journalArticle",
+                "abstractNote": zotero_abstract,
+                "creators": [],
+            },
+            "identifiers": {"doi": "10.1234/example"},
+        }
+        generated = {"one_sentence_summary": "有效短摘要。", "key_points": ["依据短摘要整理。"]}
+        summarizer = Summarizer(self.cfg)
+        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
+                patch.object(WikiSourceManager, "pdf", return_value=None), \
+                patch.object(summarizer, "_call_deepseek", return_value=generated):
+            result = summarizer.summarize("ABCDEFGH")
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["abstract_source"], "zotero_abstract")
+        self.assertEqual(result["abstract"], zotero_abstract)
+        self.assertFalse(result["zotero_abstract_incomplete_vs_source"])
+
+    def test_extracts_unlabelled_abstract_after_previous_article_front_matter(self):
+        title = "Google Effects on Memory: Cognitive Consequences of Having Information at Our Fingertips"
+        abstract = (
+            "The advent of the Internet has made access to information easy. The results of four studies suggest that difficult questions prime people to think about computers. "
+            "When people expect future access to information, their recall of the information itself is lower. "
+            "They show enhanced recall of where to access it. The Internet can function as an external or transactive memory system."
+        )
+        text = (
+            "Previous article acknowledgments\nMaterials and Methods\n"
+            "11 April 2011; accepted 21 June 2011\n"
+            "Google Effects on Memory:\nCognitive Consequences of Having\nInformation at Our Fingertips\n"
+            "Betsy Sparrow, 1* Jenny Liu, 2 Daniel M. Wegner 3\n"
+            f"{abstract}\nI\nn a development that introduces the article body.\n"
+            "The introduction continues with background on Internet access."
+        )
+
+        extracted = Summarizer._unlabelled_text_front_page_abstract(text, title)
+
+        self.assertEqual(extracted, abstract)
+
     def test_summarize_does_not_use_ellipsized_zotero_abstract_without_complete_fallback(self):
         summarizer = Summarizer(self.cfg)
         item = {
@@ -389,6 +634,208 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertTrue(result["zotero_abstract_truncated"])
         self.assertEqual(result["abstract"], None)
         self.assertIn("zotero-abstract-truncated", [error.get("code") for error in result["errors"] if isinstance(error, dict)])
+        call_deepseek.assert_not_called()
+
+    def test_summarize_rejects_unclosed_and_dangling_hyphen_abstracts(self):
+        summarizer = Summarizer(self.cfg)
+        incomplete_abstracts = [
+            "We examined coffee intake and dementia risk (A",
+            "Participants were divided into college-a",
+        ]
+        for abstract in incomplete_abstracts:
+            with self.subTest(abstract=abstract):
+                item = {
+                    "key": "ABCDEFGH",
+                    "data": {"title": "Test", "itemType": "journalArticle", "abstractNote": abstract},
+                }
+                with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
+                        patch.object(WikiSourceManager, "pdf", return_value=None), \
+                        patch.object(summarizer, "_call_deepseek") as call_deepseek:
+                    result = summarizer.summarize("ABCDEFGH")
+
+                self.assertFalse(result["success"])
+                self.assertTrue(result["zotero_abstract_truncated"])
+                self.assertIsNone(result["abstract"])
+                self.assertIn(
+                    "zotero-abstract-truncated",
+                    [error.get("code") for error in result["errors"] if isinstance(error, dict)],
+                )
+                call_deepseek.assert_not_called()
+
+    def test_summarize_rejects_chinese_abstract_ending_in_unfinished_phrase(self):
+        summarizer = Summarizer(self.cfg)
+        abstract = "会议的宗旨是建立心理学专业共同"
+        item = {
+            "key": "ABCDEFGH",
+            "data": {"title": "会议纪要", "itemType": "journalArticle", "abstractNote": abstract},
+        }
+        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
+                patch.object(WikiSourceManager, "pdf", return_value=None), \
+                patch.object(summarizer, "_call_deepseek") as call_deepseek:
+            result = summarizer.summarize("ABCDEFGH")
+
+        self.assertFalse(result["success"])
+        self.assertTrue(result["zotero_abstract_truncated"])
+        self.assertIsNone(result["abstract"])
+        self.assertIn(
+            "zotero-abstract-truncated",
+            [error.get("code") for error in result["errors"] if isinstance(error, dict)],
+        )
+        call_deepseek.assert_not_called()
+
+    def test_balanced_parentheses_and_complete_hyphenated_ending_are_not_truncated(self):
+        self.assertFalse(Summarizer._abstract_appears_truncated(
+            "Coffee (n = 500) and tea were compared in the cohort."
+        ))
+        self.assertFalse(Summarizer._abstract_appears_truncated(
+            "A follow-up study found an association with long-term outcomes."
+        ))
+
+    def test_summarize_uses_bound_abstract_instead_of_zotero_section_listing(self):
+        summarizer = Summarizer(self.cfg)
+        item = {
+            "key": "ABCDEFGH",
+            "data": {
+                "title": "Effect Sizes Based on Means",
+                "itemType": "bookSection",
+                "abstractNote": "This chapter contains sections titled: Introduction Raw mean difference Summary points",
+                "creators": [],
+            },
+            "identifiers": {"doi": "10.1002/example.ch4"},
+        }
+        source_abstract = "This chapter explains effect size estimates for common study designs. It also describes when each metric is appropriate."
+        generated = {"one_sentence_summary": "本章介绍效应量估计及适用条件。", "key_points": ["按研究设计选择估计公式。"]}
+        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
+                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+                patch.object(summarizer, "_bound_source_abstract", return_value={
+                    "abstract": source_abstract,
+                    "path": "raw/papers/test.pdf",
+                    "source_type": "pdf",
+                }), \
+                patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek:
+            result = summarizer.summarize("ABCDEFGH")
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["abstract_source"], "source_pdf_abstract")
+        self.assertEqual(result["abstract"], source_abstract)
+        self.assertTrue(result["zotero_abstract_non_substantive"])
+        call_deepseek.assert_called_once_with(source_abstract)
+
+    def test_summarize_rejects_zotero_section_listing_without_abstract_fallback(self):
+        summarizer = Summarizer(self.cfg)
+        item = {
+            "key": "ABCDEFGH",
+            "data": {
+                "title": "Effect Sizes Based on Means",
+                "itemType": "bookSection",
+                "abstractNote": "This chapter contains sections titled: Introduction Raw mean difference Summary points",
+                "creators": [],
+            },
+            "identifiers": {},
+        }
+        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
+                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+                patch.object(summarizer, "_bound_source_abstract", return_value={
+                    "abstract": None,
+                    "path": "raw/papers/test.pdf",
+                    "error": "未发现摘要段",
+                    "error_code": "source-pdf-abstract-not-found",
+                }), \
+                patch.object(summarizer, "_call_deepseek") as call_deepseek:
+            result = summarizer.summarize("ABCDEFGH")
+
+        self.assertFalse(result["success"])
+        self.assertIsNone(result["abstract"])
+        self.assertTrue(result["zotero_abstract_non_substantive"])
+        self.assertIn(
+            "zotero-abstract-non-substantive",
+            [error.get("code") for error in result["errors"] if isinstance(error, dict)],
+        )
+        call_deepseek.assert_not_called()
+
+    def test_summarize_treats_null_sentinel_as_missing_and_uses_bound_pdf_abstract(self):
+        summarizer = Summarizer(self.cfg)
+        item = {
+            "key": "ABCDEFGH",
+            "data": {"title": "Test", "itemType": "journalArticle", "abstractNote": "null"},
+            "identifiers": {},
+        }
+        source_abstract = "该研究比较拍摄照片与不拍照对记忆表现的影响。"
+        generated = {"one_sentence_summary": "拍摄照片降低了测试中的记忆表现。", "key_points": ["该结果来自实验任务。"]}
+        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
+                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+                patch.object(summarizer, "_bound_source_abstract", return_value={
+                    "abstract": source_abstract,
+                    "path": "raw/papers/test.pdf",
+                    "source_type": "pdf",
+                }), \
+                patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek:
+            result = summarizer.summarize("ABCDEFGH")
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["zotero_abstract"], None)
+        self.assertEqual(result["abstract_source"], "source_pdf_abstract")
+        self.assertEqual(result["abstract"], source_abstract)
+        call_deepseek.assert_called_once_with(source_abstract)
+
+    def test_summarize_rejects_null_sentinel_without_verified_fallback(self):
+        summarizer = Summarizer(self.cfg)
+        item = {
+            "key": "ABCDEFGH",
+            "data": {"title": "Test", "itemType": "journalArticle", "abstractNote": "null"},
+            "identifiers": {},
+        }
+        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
+                patch.object(WikiSourceManager, "pdf", return_value=None), \
+                patch.object(summarizer, "_call_deepseek") as call_deepseek:
+            result = summarizer.summarize("ABCDEFGH")
+
+        self.assertFalse(result["success"])
+        self.assertIsNone(result["abstract"])
+        self.assertIsNone(result["abstract_source"])
+        self.assertIn("zotero-abstract-missing-sentinel", [
+            error.get("code") for error in result["errors"] if isinstance(error, dict)
+        ])
+        call_deepseek.assert_not_called()
+
+    def test_summarize_does_not_treat_chapter_opening_as_abstract_for_toc_stub(self):
+        sources_dir = Path(self.temp_dir.name) / "sources"
+        raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
+        sources_dir.mkdir()
+        raw_dir.mkdir(parents=True)
+        (raw_dir / "chapter.txt").write_text(
+            "Effect Sizes Based on Means\n"
+            "Introduction\n"
+            "When studies report means and standard deviations, the preferred effect size is usually the raw mean difference, "
+            "the standardized mean difference, or the response ratio. These effect sizes are discussed in this chapter.\n"
+            "Raw (unstandardized) mean difference D\n",
+            encoding="utf-8",
+        )
+        (sources_dir / "chapter.md").write_text(
+            "---\ntitle: Effect Sizes Based on Means\npageType: source\nid: source.chapter\n"
+            "zotero_item_key: ABCDEFGH\nzotero_type: book-chapter\nraw_path: raw/papers/chapter.txt\n---\n",
+            encoding="utf-8",
+        )
+        item = {
+            "key": "ABCDEFGH",
+            "data": {
+                "title": "Effect Sizes Based on Means",
+                "itemType": "bookSection",
+                "abstractNote": "This chapter contains sections titled: Introduction Raw mean difference Summary points",
+                "creators": [],
+            },
+            "identifiers": {},
+        }
+        summarizer = Summarizer(self.cfg)
+        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
+                patch.object(WikiSourceManager, "pdf", return_value=None), \
+                patch.object(summarizer, "_call_deepseek") as call_deepseek:
+            result = summarizer.summarize("ABCDEFGH")
+
+        self.assertFalse(result["success"])
+        self.assertIsNone(result["abstract"])
+        self.assertEqual(result["abstract_source"], None)
+        self.assertEqual(result["errors"][-1]["code"], "source-text-abstract-not-found")
         call_deepseek.assert_not_called()
 
     def test_bound_pdf_abstract_prefers_candidate_with_recovered_word_boundaries(self):
@@ -423,6 +870,45 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             result["abstract"],
             "The age-related positivity effect might be driven by age differences.",
         )
+
+    def test_bound_pdf_rejects_abstract_when_all_text_candidates_have_split_word_runs(self):
+        from types import SimpleNamespace
+
+        sources_dir = Path(self.temp_dir.name) / "sources"
+        raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
+        sources_dir.mkdir()
+        raw_dir.mkdir(parents=True)
+        (raw_dir / "test.pdf").write_bytes(b"test fixture")
+        source_file = sources_dir / "test.md"
+        source_file.write_text(
+            "---\ntitle: Test article\npageType: source\nid: source.test\n"
+            "zotero_item_key: ABCDEFGH\nraw_path: raw/papers/test.pdf\n---\n",
+            encoding="utf-8",
+        )
+        broken = (
+            "Abstract\nThe m o r e f l e x i b l e visual memory representation contains semantic information.\n"
+            "Keywords: memory"
+        )
+        extracted = {
+            "success": True,
+            "page_texts": [broken],
+            "pdfplumber_page_texts": [broken],
+            "layout_page_texts": [],
+            "column_page_abstracts": [],
+            "image_ocr": [],
+        }
+        manager = SimpleNamespace(
+            list=lambda: [{"zotero_item_key": "ABCDEFGH", "file": "test.md"}],
+            sources_dir=sources_dir,
+            wiki_root=Path(self.temp_dir.name),
+        )
+        summarizer = Summarizer(self.cfg)
+        with patch.object(Summarizer, "_extract_pdf", return_value=extracted), \
+                patch.object(summarizer, "_companion_source_text_abstract", return_value=None):
+            result = summarizer._bound_source_abstract(manager, "ABCDEFGH")
+
+        self.assertIsNone(result["abstract"])
+        self.assertEqual(result["error_code"], "source-pdf-text-spacing-corrupted")
 
     def test_extract_pdf_uses_tighter_pdfplumber_word_spacing_tolerance(self):
         from types import ModuleType, SimpleNamespace
@@ -515,6 +1001,23 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             result,
             "本文考察年龄差异和目标相关性对跨期选择的影响。结果显示不同决策领域中的折扣率模式存在年龄差异。",
         )
+
+    def test_abstract_section_repairs_known_pdf_cid_possessives_and_copyright_footer(self):
+        samples = [
+            "Abstract\nThis review represents one(cid:1)s own actions versus others(cid:1) actions.\n"
+            "(cid:1) 2003 Elsevier Inc. All rights reserved.",
+            "Abstract\nThis review represents one /C213s own actions versus others /C213actions.\n"
+            "/C2112003 Elsevier Inc. All rights reserved.",
+            "Abstract\nThis review represents one\x01s own actions versus others\x01 actions.\n"
+            "\x01 2003 Elsevier Inc. All rights reserved.",
+        ]
+
+        for sample in samples:
+            with self.subTest(sample=sample):
+                self.assertEqual(
+                    Summarizer._abstract_section(sample),
+                    "This review represents one's own actions versus others' actions.",
+                )
 
     def test_summarize_uses_chinese_ocr_when_bound_pdf_has_no_extractable_abstract(self):
         sources_dir = Path(self.temp_dir.name) / "sources"
@@ -804,6 +1307,25 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "跨期选择指人们对不同时间点的价值进行权衡。本项目拟结合实验室研究和全国调查检验相关机制。",
         )
 
+    def test_abstract_section_stops_at_inline_bracketed_chinese_keywords(self):
+        text = (
+            "【摘要】 目的：探讨社会排斥和关系攻击的关系。"
+            "方法：对657名高中生进行问卷调查。"
+            "结果：社会排斥与关系攻击显著相关。"
+            "结论：自尊起部分中介作用，内隐人格观起调节作用。"
+            "【关键词】社会排斥；关系攻击；自尊；内隐人格观\n"
+            "中图分类号：R395.2\n"
+            "【Abstract】 English abstract must not be appended."
+        )
+
+        result = Summarizer._abstract_section(text)
+
+        self.assertEqual(
+            result,
+            "目的：探讨社会排斥和关系攻击的关系。方法：对657名高中生进行问卷调查。"
+            "结果：社会排斥与关系攻击显著相关。结论：自尊起部分中介作用，内隐人格观起调节作用。",
+        )
+
     def test_abstract_section_stops_at_pipe_separated_keywords(self):
         abstract = (
             "This study examined how self-reference changes recognition experience. "
@@ -858,6 +1380,51 @@ II
 
         self.assertEqual(result, abstract)
 
+    def test_abstract_section_stops_at_annual_reviews_advance_footer(self):
+        abstract = (
+            "I present the case for viewing human memory as a set of dynamic processes rather than as "
+            "structural entities or memory stores. This perspective stems largely from the construct "
+            "of levels of processing and discusses memory research, cognitive aging, divided attention, "
+            "consolidation, bilingualism, and neural bases."
+        )
+        text = (
+            "Abstract\n" + abstract + "\n1.1\n"
+            "Review in Advance first posted on \nJuly 5, 2019. (Changes may still occur before final publication.)\n"
+            "Annu. Rev. Psychol. 2020.71. Downloaded from www.annualreviews.org\n"
+            "Contents\nINTRODUCTION ........................................ 1.2\n"
+            "The main text begins here."
+        )
+
+        result = Summarizer._abstract_section(text)
+
+        self.assertEqual(result, abstract)
+        self.assertNotIn("1.1", result)
+        self.assertNotIn("Review in Advance", result)
+        self.assertNotIn("Contents", result)
+
+    def test_abstract_section_extracts_annual_reviews_inline_heading_and_removes_metadata(self):
+        abstract = (
+            "I present the case for viewing human memory as a set of dynamic processes rather than as "
+            "structural entities or memory stores. This perspective stems largely from the construct "
+            "of levels of processing, reflecting on cognitive aging and neural bases."
+        )
+        text = (
+            "https://doi.org/10.1146/annurev-psych-010419-051027 Abstract\n"
+            "Copyright © 2020 by Annual Reviews. "
+            "I present the case for viewing human memory as a set of dynamic processes\n"
+            "All rights reserved\n"
+            "rather than as structural entities or memory stores. This perspective stems largely from the construct "
+            "of levels of processing,reflecting on cognitive aging and neural bases.\n"
+            "1.1\nReview in Advance first posted on \nJuly 5, 2019.\nContents\n"
+        )
+
+        result = Summarizer._abstract_section(text)
+
+        self.assertEqual(result, abstract)
+        self.assertNotIn("Copyright", result)
+        self.assertNotIn("All rights reserved", result)
+        self.assertNotIn("Contents", result)
+
     def test_abstract_section_extracts_structured_abstract_without_abstract_heading(self):
         text = """Introduction: Digital collections can accumulate faster than people can review or delete them. This study examines whether this behavior relates to everyday cognitive failures and tests fatigue as an explanatory pathway.
 Method: A survey of university students measured digital hoarding, fatigue, mindfulness, and cognitive failures. The proposed mediation and moderation models were tested with regression analyses and bootstrap confidence intervals.
@@ -895,6 +1462,56 @@ The main text begins here and is not part of the abstract.
         result = Summarizer._unlabelled_text_front_page_abstract(
             text,
             "Anomalies in intertemporal choice: Evidence and an interpretation",
+        )
+
+        self.assertEqual(result, abstract)
+
+    def test_unlabelled_text_abstract_accepts_unlisted_section_heading_after_long_paragraph(self):
+        abstract = (
+            "People externalize their autobiographical memories by creating representations that exist outside of their minds. "
+            "Externalizations often serve personal and social functions, consistent with theorized functions of autobiographical memory. "
+            "With new digital technologies, people are documenting more memories than ever and are sharing them with larger audiences. "
+            "However, these technologies do not change the core cognitive processes involved in autobiographical memory, but instead "
+            "present novel situations that affect how these processes are deployed. Smartphones allow events to be recorded as they "
+            "unfold, thus directing attention and sometimes impairing memory. Social media increase the frequency of reviewing and "
+            "sharing records which reactivate memories, potentially strengthening or updating them. Overall, externalization in the "
+            "digital age changes what people attend to and remember about their own experiences."
+        )
+        text = (
+            "Review\nExternalizing autobiographical memories in the\ndigital age\n"
+            "Emmaline Drew Eliseev1 and Elizabeth J. Marsh1,*\n"
+            f"{abstract}\nCognition and the externalization of memories\n"
+            "Humans have long externalized their personal memories by creating representations outside of their minds."
+        )
+
+        result = Summarizer._unlabelled_text_front_page_abstract(
+            text,
+            "Externalizing autobiographical memories in the digital age",
+        )
+
+        self.assertEqual(result, abstract)
+
+    def test_unlabelled_text_abstract_skips_author_line_with_superscript_markers(self):
+        abstract = (
+            "People externalize their autobiographical memories by creating representations that exist outside of their minds. "
+            "Externalizations often serve personal and social functions, consistent with theorized functions of autobiographical memory. "
+            "With new digital technologies, people are documenting more memories than ever and are sharing them with larger audiences. "
+            "However, these technologies do not change the core cognitive processes involved in autobiographical memory, but instead "
+            "present novel situations that affect how these processes are deployed. Smartphones allow events to be recorded as they "
+            "unfold, thus directing attention and sometimes impairing memory. Social media increase the frequency of reviewing and "
+            "sharing records which reactivate memories, potentially strengthening or updating them. Overall, externalization in the "
+            "digital age changes what people attend to and remember about their own experiences."
+        )
+        text = (
+            "Review\nExternalizing autobiographical memories in the\ndigital age\n"
+            "Emmaline Drew Eliseev1 and Elizabeth J. Marsh1,*\n"
+            f"{abstract}\nCognition and the externalization of memories\n"
+            "Humans have long externalized their personal memories."
+        )
+
+        result = Summarizer._unlabelled_text_front_page_abstract(
+            text,
+            "Externalizing autobiographical memories in the digital age",
         )
 
         self.assertEqual(result, abstract)
@@ -1091,6 +1708,9 @@ heoretical structures within cognitive science come in different forms and intro
         item["data"]["itemType"] = "manuscript"
         source["metadata"]["zotero_type"] = "thesis"
         self.assertEqual(manager._zotero_fields(item, source)["zotero_type"], "thesis")
+        item["data"]["itemType"] = "report"
+        source["metadata"]["zotero_type"] = "dataset"
+        self.assertEqual(manager._zotero_fields(item, source)["zotero_type"], "dataset")
 
     def test_book_section_and_report_are_not_classified_as_papers(self):
         wiki = WikiSourceManager(self.cfg)
@@ -1106,6 +1726,21 @@ heoretical structures within cognitive science come in different forms and intro
             "identifiers": {"doi": ""},
         }
         self.assertEqual(manager._zotero_fields(item)["zotero_type"], "book-chapter")
+
+    def test_unknown_zotero_types_are_not_classified_as_papers(self):
+        wiki = WikiSourceManager(self.cfg)
+        manager = InteroperabilityManager(wiki)
+        item = {
+            "key": "ABCDEFGH",
+            "title": "ACT-R software",
+            "citekey": None,
+            "data": {"itemType": "blogPost", "title": "ACT-R software"},
+            "identifiers": {"doi": ""},
+        }
+
+        self.assertIsNone(wiki.kind("blogPost"))
+        self.assertNotIn("zotero_type", manager._zotero_fields(item))
+        self.assertIsNone(Summarizer._source_type("blogPost"))
 
     def test_summarize_keeps_creator_roles_separate(self):
         summarizer = Summarizer(self.cfg)

@@ -1,6 +1,6 @@
-"""common.py - 跨模块共享工具
+"""跨模块共享工具
 
-- config(path)           加载 .env 并生成模块配置
+- config()               加载模块配置和私有环境变量
 - frontmatter(content)   拆 (metadata, body)
 - field(content, key)    提取单字段
 
@@ -43,7 +43,7 @@ def ensure_wiki_dirs():
 # ─── config ──────────────────────────────────────────
 
 def load_local_env(path: str | None = None) -> dict[str, str]:
-    """加载本地配置且不输出敏感值，进程环境变量始终优先。"""
+    """加载私有环境变量，现有进程变量优先。"""
     loaded: dict[str, str] = {}
     configured = os.environ.get("RESEARCHER_ENV")
     explicit = bool(path or configured)
@@ -82,19 +82,8 @@ def _list(name: str, default: list[str]) -> list[str]:
     return [part.strip() for part in value.split(",") if part.strip()] if value is not None else default
 
 
-def _boolean(name: str, default: bool) -> bool:
-    value = os.environ.get(name)
-    if value is None:
-        return default
-    if value.lower() in {"true", "1", "yes", "on"}:
-        return True
-    if value.lower() in {"false", "0", "no", "off"}:
-        return False
-    raise ValueError(f"{name} must be true or false")
-
-
 def config(path: str | Path | None = None) -> dict:
-    """从技能根目录默认值与环境变量生成按模块分组的配置。"""
+    """从技能根目录配置和环境变量生成模块配置。"""
     load_local_env(str(path) if path else None)
     defaults = json.loads((_SKILL_ROOT / "config.json").read_text(encoding="utf-8"))
     search_defaults = defaults["search"]
