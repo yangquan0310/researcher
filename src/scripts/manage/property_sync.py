@@ -82,11 +82,16 @@ class ItemPropertySync:
         return {"success": False, "action": action, "errors": [{"code": code, "message": message}]}
 
     @staticmethod
-    def _issn_values(value: object) -> set[str]:
-        """比较纸本/在线 ISSN 时忽略分隔符和连字符。"""
+    def _issn_sequence(value: object) -> list[str]:
+        """规范化 ISSN，同时保留重复项以便显式全量替换能清除重复值。"""
         text = clean(value)
         values = re.findall(r"(?<!\d)\d{4}-?[\dXx]{4}(?!\d)", text)
-        return {part.replace("-", "").upper() for part in values} or ({text.upper()} if text else set())
+        return [part.replace("-", "").upper() for part in values] or ([text.upper()] if text else [])
+
+    @staticmethod
+    def _issn_values(value: object) -> set[str]:
+        """比较纸本/在线 ISSN 时忽略分隔符、连字符和重复值。"""
+        return set(ItemPropertySync._issn_sequence(value))
 
     @staticmethod
     def _same_value(left: object, right: object) -> bool:
@@ -389,13 +394,16 @@ class ItemPropertySync:
             if source_field == "zotero_pmid" and not re.fullmatch(r"\d{1,10}", value):
                 return self._error("push", "invalid-pmid", "source 的 zotero_pmid 必须为 1-10 位纯数字")
             if source_field == "zotero_issn":
+                source_sequence = self._issn_sequence(value)
                 source_values = self._issn_values(value)
+                item_sequence = self._issn_sequence(data.get(item_field))
                 item_values = self._issn_values(data.get(item_field))
-                if source_values <= item_values:
+                if replace_issn:
+                    if source_values == item_values and len(source_sequence) == len(item_sequence):
+                        continue
+                elif source_values <= item_values:
                     continue
-                if len(item_values) > 1 and not item_values <= source_values and not (
-                    replace_issn and len(source_values) == len(item_values) and len(source_values) > 1
-                ):
+                elif len(item_values) > 1 and not item_values <= source_values:
                     conflicts.append({"field": source_field, "issue": "multivalue-issn-loss", "message": "source 的 ISSN 会删除 Zotero 中的其他编号；未写入"})
                     continue
             if not self._same_value(data.get(item_field), value):

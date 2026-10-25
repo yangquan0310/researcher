@@ -801,6 +801,38 @@ class ItemPropertySyncTests(unittest.TestCase):
         )
         self.manager.zotero_web_patch.assert_not_called()
 
+    def test_push_explicitly_replaces_duplicate_identical_issn_values(self):
+        self.source.write_text(
+            self.source.read_text(encoding="utf-8").replace(
+                "zotero_doi:", "zotero_issn: 2640-7922\nzotero_doi:"
+            ),
+            encoding="utf-8",
+        )
+        self.item["data"]["ISSN"] = "2640-7922, 2640-7922"
+
+        preview = self.manager.push(item_key="ABCDEFGH", replace_issn=True)
+
+        self.assertTrue(preview["success"])
+        self.assertEqual(
+            preview["items"][0]["changes"]["ISSN"]["after"], "2640-7922"
+        )
+        self.manager.zotero_web_patch.assert_not_called()
+
+    def test_push_does_not_replace_duplicate_issn_without_explicit_flag(self):
+        self.source.write_text(
+            self.source.read_text(encoding="utf-8").replace(
+                "zotero_doi:", "zotero_issn: 2640-7922\nzotero_doi:"
+            ),
+            encoding="utf-8",
+        )
+        self.item["data"]["ISSN"] = "2640-7922, 2640-7922"
+
+        preview = self.manager.push(item_key="ABCDEFGH")
+
+        self.assertTrue(preview["success"])
+        self.assertNotIn("ISSN", preview["items"][0]["changes"])
+        self.manager.zotero_web_patch.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
