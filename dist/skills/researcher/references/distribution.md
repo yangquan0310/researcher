@@ -32,6 +32,6 @@ PDF 摘要解析除支持 `Abstract: ...` 外，也兼容标题大小写的 `Abs
 
 来源文件提取的摘要若出现数字插入词内的疑似文本层损坏（如 `self2identity`、`char2acteristics`），不会作为模型证据；优先回退到干净的 Zotero 摘要，否则返回结构化错误。
 
-中文摘要的语言校验允许紧邻中文描述的实验条件标识 `go/no-go`、`go` 和 `no-go`，常用 R 接口包名 `rstan`（如“rstan链接”），以及中文句子中作为术语标签的必要英文词组（如 `new liberalism`、`neoliberalism`）；这些内容不得单独触发英文修正重试，普通英文句仍按未翻译行文处理。
+中文摘要的语言校验允许紧邻中文描述的实验条件标识 `go/no-go`、`go` 和 `no-go`，作为实验方法标签且紧邻“范式/任务”的 `oddball`，常用 R 接口包名 `rstan`（如“rstan链接”），以及中文句子中作为术语标签的必要英文词组（如 `new liberalism`、`neoliberalism`）；这些内容不得单独触发英文修正重试，普通英文句仍按未翻译行文处理。
 
 完整迁移和同步规则见 [`docs/researcher-distribution.md`](../../docs/researcher-distribution.md)。
