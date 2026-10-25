@@ -14,7 +14,7 @@ from scripts.summarize.summarizer import Summarizer
 class SummarizeCoreConclusionPromptTests(unittest.TestCase):
     def test_prompt_prioritizes_findings_over_topic_or_design(self):
         with tempfile.TemporaryDirectory() as wiki_root:
-            summarizer = Summarizer({"wiki_root": wiki_root, "deepseek": {"api_key": "test-key"}})
+            summarizer = Summarizer({"wiki_root": wiki_root, "deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
             response = MagicMock()
             response.__enter__.return_value = response
             response.read.return_value = json.dumps({
@@ -46,7 +46,7 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         self.assertIn("不得译为“自信”", system_prompt)
 
     def test_overlong_one_sentence_summary_is_compressed_without_truncation(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
         long_summary = "本研究的结果显示多个风险因素与学习倦怠之间存在显著关联，且相关心理变量可能发挥中介作用。" * 2
         expected = "累积生态风险可经消极自我图式和网络成瘾关联高职生学习倦怠。"
         responses = [
@@ -73,7 +73,7 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         self.assertNotEqual(result["one_sentence_summary"], long_summary[:80])
 
     def test_overlong_summary_recovers_after_two_unsuccessful_compression_retries(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
         long_summary = "本研究调查发现风险因素与心理健康结果之间存在广泛且复杂的关联。" * 3
         long_response = {"choices": [{"message": {"content": json.dumps({
             "one_sentence_summary": long_summary,
@@ -96,7 +96,7 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         self.assertEqual(result["one_sentence_summary"], expected)
 
     def test_overlong_summary_is_rejected_after_all_compression_retries(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
         long_summary = "本研究调查发现风险因素与心理健康结果之间存在广泛且复杂的关联。" * 3
         response = {"choices": [{"message": {"content": json.dumps({
             "one_sentence_summary": long_summary,

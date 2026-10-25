@@ -29,7 +29,7 @@ class SummarizerTerminologyTests(unittest.TestCase):
 
     def test_corrects_superego_mistranslated_as_id(self):
         with tempfile.TemporaryDirectory() as wiki_root:
-            summarizer = Summarizer({"wiki_root": wiki_root, "deepseek": {"api_key": "test-key"}})
+            summarizer = Summarizer({"wiki_root": wiki_root, "deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
             response = self._response(
                 "作者讨论自我与本我争夺人格主导。",
                 ["制度化延缓影响自我与本我争夺人格主导。"],
@@ -50,7 +50,7 @@ class SummarizerTerminologyTests(unittest.TestCase):
 
     def test_does_not_rewrite_id_when_source_does_not_mention_superego(self):
         with tempfile.TemporaryDirectory() as wiki_root:
-            summarizer = Summarizer({"wiki_root": wiki_root, "deepseek": {"api_key": "test-key"}})
+            summarizer = Summarizer({"wiki_root": wiki_root, "deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
             response = self._response("本我推动冲动。", ["本我属于人格结构。"])
 
             with patch("scripts.summarize.summarizer.urllib.request.urlopen", return_value=response):
