@@ -98,17 +98,7 @@ PDF 首页若先出现运行页眉中的重复题名，后出现正文题名，�
 | `manage publish` | `--source-file <路径>`，`--ris <文件>` 或 `--bibtex <文件>`，可选 `--dry-run`、`--yes` | 按 DOI、arXiv、PMID、ISBN 向 Zotero 定向查询并核验重复项后预览或新建 item；搜索失败或分页重复时阻止创建；RIS 页码合并起止页，标准号按 ISBN/ISSN 类型识别；成功创建后将唯一 item key 写入 source YAML，并按“公共基础字段 → Zotero key/type 与 raw_path → 扩展字段”顺序序列化，正文保持不变；返回候选 payload、冲突或新 item key |
 | `manage tag` | 可选 `--from-report`、`--dry-run`、`--yes` | 对 audit 发现的缺失反向 tag 预览或补写；返回 item key 与 tag |
 
-`manage summarize` 对扫描版 PDF 的 OCR 是尽力尝试：需要 `pypdfium2`、Tesseract 可执行文件及匹配文献语言的训练数据；可用 `chi_sim` 和/或 `eng`。文本层提取失败或未识别出摘要时才进入 OCR；找不到 Tesseract 时，结构化错误会明确提示缺少可执行文件及回退方式；其他 OCR 失败或无法从前 12 页识别摘要时，也返回结构化失败，不会根据题录猜写摘要。
-
-对 PDF 首页面有独立 `Abstract` 标记、但摘要后紧接引文或双栏正文而没有关键词/章节标题的排版，`summarize` 还会检查首页版面文本的双栏转换点；只有候选文本满足摘要长度、句数与内容线索校验时才在转换点截断，避免把诗歌引文或正文并入摘要。此版面回退不替代全文核读。
-
-`manage summarize` 生成的 `one_sentence_summary` 与 `key_points` 应为中文，可保留必要的专名、缩写和标识符。常见方法名中的 `N-back` 属于任务标识符，不应被误判为普通英文行文；软件包标识符紧邻“包”“库”“软件包”“程序包”等中文类别词时也按名称保留；常用 R 接口包名 `rstan` 即使直接接中文动词（如“rstan链接”）也视为专名。中文句子中作为术语标签使用的必要英文词组（如 `new liberalism`、`neoliberalism`）可保留，不应单独触发语言修正；完整英文句子或解释性短语仍须翻译。领域构念应依原文语境使用准确、统一的中文译名；例如社会评价语境中的 `assertiveness` 应译为“主张性”，不能误译为“自信”。若发现普通英文行文，命令最多尝试两次只修正语言、不改变事实的重试；若仍不符合要求，则返回结构化错误，不输出未经校正的混合语言摘要。
-
-一句话总结应突出摘要中最重要的结论或发现：实证研究优先概括主要结果及其含义，不应只重述研究主题、目的或比较设计；理论或方法论文则概括其核心主张或贡献。总结控制在 30–80 字且不得超过 80 字，生成时以不超过 60 字为压缩目标，不得堆叠背景、方法、工具、全部变量和一般倡议。超长时须基于同一摘要重新组织并校验，不能直接截断；最多进行三次内容压缩重试，仍超长则以结构化错误返回。摘要未提供结果时，不得推断或补造。
-
-模型响应的 JSON 内容为空时，`manage summarize` 对相同请求最多重试 2 次；连续 3 次为空则返回明确错误，不切换模型、不生成替代内容。
-
-生成关键内容时须保留摘要中的分类边界及数量修饰对象；不得把“研究工具共20种”改写成“20种量表”，除非摘要明确说明全部工具均为量表，也不得从摘要列举的例子推断总类别。
+`manage summarize` 的摘要证据、PDF/TXT/XML 提取、质量限制与输出字段见 [`summarize-tool-reference.md`](summarize-tool-reference.md)。
 
 `manage publish` 通过 Zotero `qmode=everything` 对每个强标识符定向查询，并逐页做规范化后的精确相等比较；搜索请求失败或分页重复时按失败关闭处理，不创建条目。解析 RIS/BibTeX 时按记录类型映射 Zotero 原生 `itemType`（例如 RIS `TY - BOOK` / BibTeX `@book` 映射为 `book`，RIS `TY - JOUR` / BibTeX `@article` 映射为 `journalArticle`）；无法识别的类型必须阻止创建，不能默认伪装成期刊论文。解析 RIS 时将 `PB`、`CY`、`ET` 映射为 Zotero 出版社、出版地和版次，将 `SP` 与可选 `EP` 合并为 `pages`；BibTeX 支持对应的 `publisher`、`address` 和 `edition` 字段。图书的 BibTeX `pages`/`pagetotal` 映射为 Zotero `numPages`，不写入不适用的 `pages` 字段；其他条目保留 `pages`/`SP`-`EP` 页码范围。BibTeX 的 `translator` 单独映射为 Zotero `translator` 创作者，不并入作者。`SN` 依 ISBN/ISSN 格式校验后分别映射至 `ISBN` 或 `ISSN`，不得将期刊 ISSN 当作 ISBN 写入。BibTeX 页码范围保留原字段值。
 
@@ -137,7 +127,7 @@ PDF 首页若先出现运行页眉中的重复题名，后出现正文题名，�
 | 命令 | 输入 | 主要输出 |
 |---|---|---|
 | `manage upload` | `--file-path <本地文件>`，可选 `--remote-path` 或 `--attachment-key`；附件 key 模式可用 `--attachment-filename <文件名>` 指定 Zotero 附件文件名；另有 `--dry-run`、`--yes` | 普通 WebDAV 文件返回远端路径；Zotero 附件返回附件 key、最终文件名、远端包路径及校验信息 |
-| `manage download` | `--target-path raw/<文件>`，二选一 `--remote-url` 或 `--attachment-key`；远程 URL 可选 `--referer <同源 HTTPS URL>` | 返回 `downloaded_path`，附件模式另返回 key、文件名和包路径；WebDAV 包缺失时返回结构化 `error` 和 `hint` |
+| `manage download` | `--target-path raw/<文件>`，二选一 `--remote-url` 或 `--attachment-key`；可选 `--expected-title <题名>`，远程 URL 还可用 `--referer <同源 HTTPS URL>` | 返回 `downloaded_path`，附件模式另返回 key、文件名和包路径；WebDAV 包缺失时返回结构化 `error` 和 `hint` |
 
 `manage download --attachment-key` 只读取 Zotero WebDAV 的 `.zip/.prop` 附件包，不访问 Zotero Desktop 或其本机 storage。缺包错误仅表示 WebDAV 未找到完整附件包，不代表 Zotero 条目或本机附件不存在；请检查附件包是否已同步至 WebDAV，或另行核验并归档可用的原文副本。
 
@@ -145,10 +135,10 @@ PDF 首页若先出现运行页眉中的重复题名，后出现正文题名，�
 
 当 `--target-path` 以 `.pdf` 结尾时，下载内容必须通过 `%PDF-` 文件头校验；以 `.xml` 结尾时，内容必须为可解析 XML 且不能被标记为 HTML。两种校验失败均返回 `invalid-download-content`，不得创建或覆盖目标文件。PDF 检查以文件签名为准，不依赖服务器是否正确返回 `Content-Type`，可拦截 HTTP 200 的 HTML 登录页、反爬页或错误页；XML 检查同时处理错误页面使用 HTTP 200 返回的情况。
 
+提供 `--expected-title` 时，还要在 PDF 前两页提取到相应题名才写入目标；无法提取或题名不符时返回错误，不覆盖已有文件。
+
 `manage download --remote-url` 访问普通 HTTPS 地址时不附加 WebDAV 凭据。只有 URL 与配置的 WebDAV 服务同源且路径位于配置的 WebDAV 根路径下时，才通过按该 URL 范围匹配的 HTTP Basic 认证处理器响应服务端质询；凭据不得预先写入请求头，也不得随跨源重定向转发。部分出版方可通过 `--referer` 提供来源页；该值必须为下载 URL 同源的 HTTPS URL，不接受用户信息或控制字符，并只发送到原始同源及其同源重定向目标。跨源重定向时剥离 Referer，附件 key 模式不接受该参数。
 
 普通 URL 下载遇到连接超时、连接中断或不完整响应时，最多自动重试 2 次；每次重试都会重新发起请求，内容校验通过前不会创建或覆盖目标文件。
-
-`manage summarize` 会检测 Zotero 与唯一绑定来源文件摘要中的疑似数字插入词损坏。来源文件摘要命中时，JSON 返回 `source_abstract_ocr_corrupted: true` 和 `source-abstract-ocr-corrupted` 错误；若 Zotero 摘要干净则回退使用，否则不调用生成模型。
 
 本手册描述已实现的 CLI 行为。外部检索是顶层 `search` 命令，写作指南是 SOP，二者都不属于 `manage` 的正文生成能力。

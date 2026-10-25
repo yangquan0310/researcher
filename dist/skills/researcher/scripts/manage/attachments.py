@@ -330,6 +330,40 @@ class AttachmentManager:
         return None
 
     @staticmethod
+    def _invalid_pdf_title(content: bytes, expected_title: str | None) -> dict | None:
+        if expected_title is None:
+            return None
+        if not isinstance(expected_title, str) or not expected_title.strip():
+            return {"success": False, "code": "invalid-expected-title", "error": "expected_title must be non-empty"}
+        normalize = lambda value: "".join(char.casefold() for char in value if char.isalnum())
+        expected = normalize(expected_title)
+        if not expected:
+            return {"success": False, "code": "invalid-expected-title", "error": "expected_title contains no letters or digits"}
+
+        extracted_text = []
+        extraction_errors = []
+        try:
+            from pypdf import PdfReader
+
+            reader = PdfReader(io.BytesIO(content), strict=False)
+            extracted_text.append(" ".join(page.extract_text() or "" for page in reader.pages[:2]))
+        except Exception as exc:
+            extraction_errors.append(str(exc))
+        try:
+            import pdfplumber
+
+            with pdfplumber.open(io.BytesIO(content)) as pdf:
+                extracted_text.append(" ".join(page.extract_text(x_tolerance=1.5) or "" for page in pdf.pages[:2]))
+        except Exception as exc:
+            extraction_errors.append(str(exc))
+
+        if any(expected in normalize(text) for text in extracted_text):
+            return None
+        if not any(text.strip() for text in extracted_text):
+            return {"success": False, "code": "pdf-title-validation-failed", "error": "could not extract PDF text to verify the expected title", "details": extraction_errors[:2]}
+        return {"success": False, "code": "pdf-title-mismatch", "error": "expected title was not found in the first two PDF pages", "expected_title": expected_title}
+
+    @staticmethod
     def _invalid_xml_download(dest: Path, content: bytes, content_type: str | None = None) -> dict | None:
         if dest.suffix.lower() != ".xml":
             return None
@@ -427,6 +461,7 @@ class AttachmentManager:
         target_path: str,
         attachment_key: str | None = None,
         referer: str | None = None,
+        expected_title: str | None = None,
     ) -> dict:
         dest = self._destination(target_path)
         if dest is None:
@@ -449,6 +484,9 @@ class AttachmentManager:
                 invalid = self._invalid_pdf_download(
                     dest, content, filename, attachment["data"].get("contentType")
                 )
+                if invalid:
+                    return invalid
+                invalid = self._invalid_pdf_title(content, expected_title)
                 if invalid:
                     return invalid
                 invalid = self._invalid_xml_download(
@@ -486,6 +524,9 @@ class AttachmentManager:
                         raise
                     time.sleep(0.5 * (attempt + 1))
             invalid = self._invalid_pdf_download(dest, content, content_type=content_type)
+            if invalid:
+                return invalid
+            invalid = self._invalid_pdf_title(content, expected_title)
             if invalid:
                 return invalid
             invalid = self._invalid_xml_download(dest, content, content_type=content_type)
