@@ -46,7 +46,8 @@
 
 ## 环境变量规则
 
-- 非敏感默认值放在技能根目录 `config.json`，按 `search`、`summarize`、`manage` 分组；私有凭据放在不提交的 `.env` 或由宿主进程注入，进程变量优先。
+- 非敏感默认值放在技能根目录 `config.json`，按 `search`、`summarize`、`manage` 分组；脚本不得另设重复的硬编码默认值。私有凭据放在不提交的 `.env` 或由宿主进程注入，进程变量优先。缺少 API key、Zotero library ID 或其他必需凭据时必须明确失败，不得静默改用匿名/旧凭据或错误目标。
+- 已声明支持的环境变量可覆盖对应公开配置；例外是摘要模型 `summarize.model`，它只由 `config.json` 决定，不读取 `SUMMARIZE_MODEL`。缺失的可选配置默认值应由 `config.json` 提供；关键配置缺失或无效时应明确失败，不得由模块内部的第二套默认值掩盖。
 - Researcher 可读取技能根目录 `.env`、用户 Codex `.env` 或 `RESEARCHER_ENV` 指向的文件；不读取 Codex `config.toml` 作为凭据文件。密钥不得存入仓库或发布包。
 - MCP 凭据由对应 MCP 服务管理，不写进 Researcher 的公开配置。
 - 文档和测试只能使用虚构凭据，不得输出真实环境变量值。
