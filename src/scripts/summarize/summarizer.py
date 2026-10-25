@@ -465,6 +465,7 @@ class Summarizer:
     @classmethod
     def _has_untranslated_english_prose(cls, values: list[str]) -> bool:
         text = "\n".join(values)
+        text = re.sub(r"(?<![A-Za-z0-9])\[18F\]\s*fallypride(?![A-Za-z0-9])", " ", text, flags=re.IGNORECASE)
         text = re.sub(
             r"(?<![A-Za-z0-9])new\s+liberalism(?![A-Za-z0-9])|(?<![A-Za-z0-9])neoliberalism(?![A-Za-z0-9])",
             " ",
