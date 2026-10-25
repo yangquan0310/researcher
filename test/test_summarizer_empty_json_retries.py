@@ -45,6 +45,26 @@ class SummarizerEmptyJsonRetriesTests(unittest.TestCase):
 
         self.assertEqual(call.call_count, 3)
 
+    def test_retries_invalid_json_then_returns_valid_json(self):
+        summarizer = self._summarizer()
+        with patch.object(
+            Summarizer,
+            "_deepseek_completion",
+            side_effect=[completion("{invalid"), valid_completion()],
+        ) as call:
+            result = summarizer._call_deepseek("摘要说明变量之间存在关联。")
+
+        self.assertEqual(result["one_sentence_summary"], "研究发现主要变量之间存在稳定关联。")
+        self.assertEqual(call.call_count, 2)
+
+    def test_fails_clearly_after_invalid_json_retry_limit(self):
+        summarizer = self._summarizer()
+        with patch.object(Summarizer, "_deepseek_completion", return_value=completion("{invalid")) as call:
+            with self.assertRaisesRegex(RuntimeError, "invalid JSON content after 3 attempts"):
+                summarizer._call_deepseek("摘要说明变量之间存在关联。")
+
+        self.assertEqual(call.call_count, 3)
+
 
 if __name__ == "__main__":
     unittest.main()
