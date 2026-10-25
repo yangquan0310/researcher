@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
 from scripts.manage.interoperability import InteroperabilityManager
+from scripts.main import build_parser
 
 
 class AuditScopeTests(unittest.TestCase):
@@ -39,7 +40,7 @@ class AuditScopeTests(unittest.TestCase):
         with patch.object(self.audit_manager, "binding_sources", return_value=[self.source]):
             with patch.object(self.audit_manager, "syntheses", side_effect=AssertionError("syntheses must not be read")):
                 with patch.object(self.audit_manager, "_metadata_conflicts", side_effect=AssertionError("content must not be compared")):
-                    result = self.audit_manager.audit()
+                    result = self.audit_manager.audit(detailed=True)
 
         self.assertTrue(result["success"])
         self.assertTrue(result["consistent"])
@@ -59,12 +60,40 @@ class AuditScopeTests(unittest.TestCase):
     def test_audit_reports_missing_source_without_synthesis(self):
         with patch.object(self.audit_manager, "binding_sources", return_value=[]):
             with patch.object(self.audit_manager, "syntheses", side_effect=AssertionError("syntheses must not be read")):
-                result = self.audit_manager.audit()
+                result = self.audit_manager.audit(detailed=True)
 
         self.assertFalse(result["consistent"])
         self.assertEqual(result["items"][0]["issue"], "zotero-item-without-source")
         self.assertNotIn("title", result["items"][0])
         self.assertNotIn("identifiers", result["items"][0])
+
+    def test_full_audit_compacts_missing_source_items_and_counts_them(self):
+        items = [dict(self.item, key=f"KEY{index:05d}", tags=[]) for index in range(1000)]
+        self.manager.zotero_inventory.return_value = (items, {"zotero_access": "web", "zotero_total": len(items)})
+        with patch.object(self.audit_manager, "binding_sources", return_value=[]):
+            compact = self.audit_manager.audit()
+            detailed = self.audit_manager.audit(detailed=True)
+
+        self.assertFalse(compact["consistent"])
+        self.assertEqual(compact["items"], [])
+        self.assertEqual(compact["stats"]["missing_source_count"], 1000)
+        self.assertFalse(detailed["consistent"])
+        self.assertEqual(len(detailed["items"]), 1000)
+
+    def test_full_audit_report_keeps_compacted_missing_source_details(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.manager.wiki_root = root
+            self.manager.reports_dir = root
+            self.manager.rel.side_effect = lambda path: Path(path).relative_to(root).as_posix()
+            self.manager.zotero_inventory.return_value = ([dict(self.item, key="ITEM0001", tags=[])], {})
+            with patch.object(self.audit_manager, "binding_sources", return_value=[]):
+                result = self.audit_manager.audit(report="missing-source-report.md")
+            content = (root / "missing-source-report.md").read_text(encoding="utf-8")
+
+        self.assertEqual(result["items"], [])
+        self.assertEqual(result["stats"]["missing_source_count"], 1)
+        self.assertIn("ITEM0001", content)
 
     def test_collection_audit_excludes_sources_outside_collection(self):
         outside = dict(self.source, file="sources/outside.md", zotero_item_key="ZZZZZZZZ")
@@ -134,7 +163,7 @@ class AuditScopeTests(unittest.TestCase):
         item = self.manager.zotero_inventory.return_value[0][0]
         self.manager.zotero_inventory.return_value = ([item, dict(item)], {})
         with patch.object(self.audit_manager, "binding_sources", return_value=[self.source]):
-            result = self.audit_manager.audit()
+            result = self.audit_manager.audit(detailed=True)
         self.assertFalse(result["consistent"])
         self.assertEqual(result["bindings"][0]["zotero_match_count"], 2)
         self.assertFalse(result["bindings"][0]["unique_in_zotero"])
@@ -170,7 +199,37 @@ class AuditScopeTests(unittest.TestCase):
         with patch.object(self.audit_manager, "binding_sources", return_value=[self.source]):
             result = self.audit_manager.audit()
         self.assertTrue(result["consistent"])
-        self.assertEqual(result["items"][0]["issue"], "missing-wiki-tag")
+        self.assertEqual(result["items"], [])
+        self.assertEqual(result["bindings"], [])
+        self.assertEqual(result["stats"]["missing_wiki_source_tags"], 1)
+
+    def test_full_audit_details_are_opt_in_but_subset_is_explicit(self):
+        sources = [dict(self.source, file=f"sources/{index}.md", id=f"source.item-{index}", zotero_item_key=f"KEY{index:05d}") for index in range(20)]
+        items = [dict(self.item, key=source["zotero_item_key"], tags=[]) for source in sources]
+        self.manager.zotero_inventory.return_value = (items, {"zotero_access": "web", "zotero_total": len(items)})
+        with patch.object(self.audit_manager, "binding_sources", return_value=sources):
+            compact = self.audit_manager.audit()
+            detailed = self.audit_manager.audit(detailed=True)
+
+        self.assertTrue(compact["consistent"])
+        self.assertEqual(compact["stats"]["missing_wiki_source_tags"], 20)
+        self.assertEqual(compact["bindings"], [])
+        self.assertEqual(compact["items"], [])
+        self.assertEqual(len(detailed["bindings"]), 20)
+        self.assertEqual(sum(row["issue"] == "missing-wiki-tag" for row in detailed["items"]), 20)
+
+    def test_tag_uses_detailed_audit_advisories(self):
+        item = dict(self.manager.zotero_inventory.return_value[0][0], tags=[])
+        self.manager.zotero_inventory.return_value = ([item], {})
+        with patch.object(self.audit_manager, "binding_sources", return_value=[self.source]):
+            with patch.object(self.audit_manager, "sources", return_value=[self.source]):
+                result = self.audit_manager.tag()
+        self.assertTrue(result["success"])
+        self.assertEqual(result["items"], [{"success": True, "key": "ABCDEFGH", "tag": "wiki:source.example"}])
+
+    def test_audit_details_flag_is_available(self):
+        args = build_parser().parse_args(["manage", "audit", "--details"])
+        self.assertTrue(args.details)
 
     def test_orphan_reverse_tag_is_conflict(self):
         with patch.object(self.audit_manager, "binding_sources", return_value=[]):
