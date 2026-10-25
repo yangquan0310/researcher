@@ -47,6 +47,14 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
         text = "The oddball task was used to study self-relevance."
         self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
 
+    def test_radiotracer_name_in_chinese_prose_is_allowed(self):
+        text = "受试者接受[18F]fallypride PET扫描以评估多巴胺受体可用性。"
+        self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_english_prose_with_radiotracer_name_is_still_rejected(self):
+        text = "The [18F]fallypride PET scan was used to examine receptor availability."
+        self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
     def test_bilingual_neoliberalism_terms_are_allowed_in_chinese_prose(self):
         text = "文章区分 new liberalism 与 neoliberalism，两者中文均称新自由主义。"
         self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
@@ -95,6 +103,24 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
 
         self.assertEqual(completion.call_count, 1)
         self.assertIn("go/no-go范式", result["key_points"][1])
+
+    def test_chinese_summary_with_radiotracer_name_does_not_trigger_retry(self):
+        content = json.dumps({
+            "one_sentence_summary": "研究未发现FTO基因影响多巴胺D2样受体可用性。",
+            "key_points": [
+                "研究考察肥胖易感基因与食物渴求的关系。",
+                "研究使用[18F]fallypride PET评估多巴胺D2样受体可用性。",
+                "结果未支持FTO基因影响该受体指标。",
+            ],
+        }, ensure_ascii=False)
+        response = {"choices": [{"message": {"content": content}}]}
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+
+        with patch.object(Summarizer, "_deepseek_completion", return_value=response) as completion:
+            result = summarizer._call_deepseek("source abstract")
+
+        self.assertEqual(completion.call_count, 1)
+        self.assertIn("[18F]fallypride PET", result["key_points"][1])
 
     def test_model_must_come_from_config(self):
         summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
