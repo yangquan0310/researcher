@@ -1,0 +1,92 @@
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
+
+from scripts.summarize.summarizer import Summarizer
+
+
+class SummarizerLanguageValidationTests(unittest.TestCase):
+    def test_allows_package_identifier_with_chinese_package_classifier(self):
+        text = "本书介绍如何在整洁数据框架中使用 tidytext 包开展文本分析。"
+        self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_does_not_allow_ordinary_english_prose(self):
+        text = "本书介绍如何在 tidy data framework 中开展 text analysis。"
+        self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_package_name_without_chinese_classifier_is_not_exempt(self):
+        text = "tidytext provides tools for text analysis."
+        self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_rstan_package_name_followed_by_chinese_verb_is_allowed(self):
+        text = "R软件包rstan链接R与Stan，使Stan可借助R的计算环境运行。"
+        self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_method_identifier_with_chinese_algorithm_classifier_is_allowed(self):
+        text = "网络分析方法主要以结合EBIC的glasso算法估计症状间的偏相关网络。"
+        self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_go_no_go_method_labels_in_chinese_prose_are_allowed(self):
+        text = "实验3采用go/no-go范式；600 ms间隔下no-go突现线索被抑制，go颜色奇异项线索的捕获效应随时间减弱。"
+        self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_go_no_go_english_prose_is_still_rejected(self):
+        text = "The no-go cue was suppressed while the go cue captured attention."
+        self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_bilingual_neoliberalism_terms_are_allowed_in_chinese_prose(self):
+        text = "文章区分 new liberalism 与 neoliberalism，两者中文均称新自由主义。"
+        self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_bilingual_neoliberalism_terms_adjacent_to_chinese_are_allowed(self):
+        text = "混淆new liberalism与neoliberalism两种新自由主义概念。"
+        self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_english_prose_about_bilingual_neoliberalism_terms_is_still_rejected(self):
+        text = "New liberalism and neoliberalism describe different traditions."
+        self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_chinese_summary_with_package_name_does_not_trigger_retry(self):
+        content = json.dumps({
+            "one_sentence_summary": "本书介绍如何在整洁数据框架中使用 tidytext 包开展文本分析。",
+            "key_points": [
+                "本书介绍整洁数据格式。",
+                "本书示范使用 tidytext 包进行文本分析。",
+                "本书还介绍其他整洁工具。",
+            ],
+        }, ensure_ascii=False)
+        response = {"choices": [{"message": {"content": content}}]}
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+
+        with patch.object(Summarizer, "_deepseek_completion", return_value=response) as completion:
+            result = summarizer._call_deepseek("English source abstract")
+
+        self.assertEqual(completion.call_count, 1)
+        self.assertIn("tidytext 包", result["one_sentence_summary"])
+
+    def test_chinese_summary_with_go_no_go_labels_does_not_trigger_retry(self):
+        content = json.dumps({
+            "one_sentence_summary": "结果支持注意转移解释，且不匹配突现线索比颜色奇异项线索更难抑制。",
+            "key_points": [
+                "实验采用三个前线索范式考察控制定势和线索类型。",
+                "实验3采用go/no-go范式；no-go突现线索在较长间隔下受到抑制。",
+                "go颜色奇异项线索的捕获效应随线索与目标间隔增加而减弱。",
+            ],
+        }, ensure_ascii=False)
+        response = {"choices": [{"message": {"content": content}}]}
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+
+        with patch.object(Summarizer, "_deepseek_completion", return_value=response) as completion:
+            result = summarizer._call_deepseek("source abstract")
+
+        self.assertEqual(completion.call_count, 1)
+        self.assertIn("go/no-go范式", result["key_points"][1])
+
+
+if __name__ == "__main__":
+    unittest.main()

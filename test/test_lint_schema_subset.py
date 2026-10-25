@@ -52,6 +52,24 @@ class LintSchemaSubsetTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "invalid-path")
 
+    def test_duplicate_frontmatter_keys_are_reported(self):
+        self.page(
+            "sources/duplicate.md",
+            "title: Paper\npageType: source\nid: source.paper\n"
+            "createdAt: 2026-10-18T10:00:00+08:00\n"
+            "updatedAt: 2026-10-18T10:00:00+08:00\n"
+            "zotero_item_key: ABCD1234\nzotero_type: paper\n"
+            "zotero_url: https://example.org/first\n"
+            "zotero_url: https://example.org/second",
+        )
+        result = self.manager.lint(paths=["sources/duplicate.md"])
+        self.assertFalse(result["consistent"])
+        self.assertEqual(
+            [row["issue"] for row in result["issues"]],
+            ["duplicate-frontmatter-key"],
+        )
+        self.assertEqual(result["issues"][0]["field"], "zotero_url")
+
     def test_explicit_nonacademic_source_can_omit_zotero_fields(self):
         self.page("sources/tool.md", "title: Tool\npageType: source\nid: source.tool\ncreatedAt: 2026-10-18T10:00:00+08:00\nupdatedAt: 2026-10-18T10:00:00+08:00", "来源性质：技术工具。\n")
         self.assertTrue(self.manager.lint()["consistent"])
@@ -59,6 +77,28 @@ class LintSchemaSubsetTests(unittest.TestCase):
     def test_partial_zotero_binding_requires_both_fields(self):
         self.page("sources/paper.md", "title: Paper\npageType: source\nid: source.paper\ncreatedAt: 2026-10-18T10:00:00+08:00\nupdatedAt: 2026-10-18T10:00:00+08:00\nzotero_item_key: ABCD1234")
         self.assertEqual([row["field"] for row in self.manager.lint()["issues"] if row["issue"] == "missing-required-field"], ["zotero_type"])
+
+    def test_zotero_computer_program_source_accepts_software_category(self):
+        self.page(
+            "sources/software.md",
+            "title: Example software\npageType: source\nid: source.software\ncreatedAt: 2026-10-18T10:00:00+08:00\nupdatedAt: 2026-10-18T10:00:00+08:00\nzotero_item_key: ABCD1234\nzotero_type: software\nzotero_item_type: computerProgram",
+            "来源性质：软件。\n",
+        )
+        result = self.manager.lint()
+        self.assertTrue(result["consistent"], result["issues"])
+        self.assertEqual(result["pages_scanned"], 1)
+
+    def test_zotero_dataset_source_accepts_dataset_category(self):
+        self.page(
+            "sources/dataset.md",
+            "title: Example dataset\npageType: source\nid: source.dataset\ncreatedAt: 2026-10-18T10:00:00+08:00\nupdatedAt: 2026-10-18T10:00:00+08:00\nzotero_item_key: ABCD1234\nzotero_type: dataset",
+            "来源性质：数据集。\n",
+        )
+        result = self.manager.lint()
+        self.assertTrue(result["consistent"], result["issues"])
+
+    def test_zotero_dataset_native_type_maps_to_dataset(self):
+        self.assertEqual(self.manager.kind("dataset"), "dataset")
 
     def test_link_existence_without_target_content_check(self):
         valid = "title: Example\npageType: entity\nid: entity.example\ncreatedAt: 2026-10-18T10:00:00+08:00\nupdatedAt: 2026-10-18T10:00:00+08:00\nentityType: person"

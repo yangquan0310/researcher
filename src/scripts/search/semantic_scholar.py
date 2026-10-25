@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import sys
 import time
 from typing import List
 
@@ -74,8 +73,7 @@ class SemanticScholarSearcher(BaseSearcher):
             resp.raise_for_status()
             data = resp.json()
         except Exception as e:
-            print(f"[semantic_scholar] 请求失败: {e}", file=sys.stderr)
-            return []
+            raise RuntimeError(f"Semantic Scholar API 请求失败: {e}") from e
 
         time.sleep(self.request_interval)
         papers = []

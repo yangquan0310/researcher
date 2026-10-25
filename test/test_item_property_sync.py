@@ -75,6 +75,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         result = self.manager.pull(source_file="sources/example.md")
         self.assertTrue(result["success"])
         self.assertTrue(result["dry_run"])
+        self.assertFalse(result["consistent"])
         self.assertEqual(result["items"][0]["changes"]["title"]["after"], "New title")
         self.assertEqual(result["items"][0]["changes"]["zotero_publication_title"]["after"], "Journal of Examples")
         self.assertEqual(result["items"][0]["changes"]["zotero_doi"]["after"], "10.1234/new")
@@ -91,6 +92,24 @@ class ItemPropertySyncTests(unittest.TestCase):
             result["items"][0]["changes"]["zotero_publication_title"]["after"],
             "Collected Memory Studies",
         )
+
+    def test_pull_does_not_classify_unsupported_zotero_type_as_paper(self):
+        self.item["data"].update({"itemType": "blogPost", "title": "ACT-R software"})
+
+        result = self.manager.pull(source_file="sources/example.md")
+
+        self.assertTrue(result["success"])
+        self.assertNotIn("zotero_type", result["items"][0]["changes"])
+
+    def test_pull_preserves_dataset_subtype_for_zotero_report_item(self):
+        text = self.source.read_text(encoding="utf-8").replace("zotero_type: review", "zotero_type: dataset")
+        self.source.write_text(text, encoding="utf-8")
+        self.item["data"].update({"itemType": "report", "title": "Old title"})
+
+        result = self.manager.pull(source_file="sources/example.md")
+
+        self.assertTrue(result["success"])
+        self.assertNotIn("zotero_type", result["items"][0]["changes"])
 
     def test_push_maps_book_section_container_title_to_book_title(self):
         self.item["data"].update({"itemType": "bookSection", "bookTitle": "Old Book Title"})
@@ -194,6 +213,23 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertEqual(result["items"][0]["changes"]["zotero_creators"]["after"], creators)
 
+    def test_pull_treats_single_name_api_shape_as_canonical_source_shape(self):
+        creator = {"creatorType": "author", "name": "章鹏程"}
+        expected = [{"creatorType": "author", "firstName": "", "lastName": "章鹏程"}]
+        self.item["data"]["creators"] = [creator]
+        self.source.write_text(
+            self.source.read_text(encoding="utf-8").replace(
+                "zotero_type: review",
+                'zotero_type: review\nzotero_creators:\n  - creatorType: author\n    firstName: ""\n    lastName: 章鹏程',
+            ),
+            encoding="utf-8",
+        )
+
+        result = self.manager.pull(source_file="sources/example.md")
+
+        self.assertTrue(result["success"], result)
+        self.assertNotIn("zotero_creators", result["items"][0]["changes"])
+
     def test_pull_writes_creator_list_as_yaml_and_preserves_body(self):
         creators = [{"creatorType": "editor", "firstName": "Jerome R.", "lastName": "Busemeyer"}]
         self.item["data"]["creators"] = creators
@@ -209,6 +245,22 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertTrue(result["success"], result)
         meta, body = frontmatter(self.source.read_text(encoding="utf-8"))
         self.assertEqual(meta["zotero_creators"], creators)
+        self.assertIn("保持正文不变。", body)
+
+    def test_pull_inserts_new_zotero_fields_before_extension_fields(self):
+        text = self.source.read_text(encoding="utf-8")
+        text = text.replace("zotero_doi: 10.1234/old\n", "aliases: [example]\n")
+        self.source.write_text(text, encoding="utf-8")
+
+        result = self.manager.pull(source_file="sources/example.md", yes=True, dry_run=False)
+
+        self.assertTrue(result["success"], result)
+        yaml_text = self.source.read_text(encoding="utf-8").split("---", 2)[1]
+        self.assertLess(yaml_text.index("zotero_doi:"), yaml_text.index("aliases:"))
+        self.assertLess(yaml_text.index("raw_path:"), yaml_text.index("aliases:"))
+        meta, body = frontmatter(self.source.read_text(encoding="utf-8"))
+        self.assertEqual(meta["zotero_doi"], "10.1234/new")
+        self.assertEqual(meta["aliases"], ["example"])
         self.assertIn("保持正文不变。", body)
 
     def test_push_previews_declared_creator_roles(self):
@@ -254,6 +306,57 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertEqual(args[1], {"creators": creators})
         self.assertEqual(kwargs["version"], 3)
 
+    def test_push_strips_field_mode_from_single_field_creator_payload(self):
+        source_creators = [{"creatorType": "author", "name": "郭永玉", "fieldMode": 1}]
+        api_creators = [{"creatorType": "author", "name": "郭永玉"}]
+        self.item["data"].update({
+            "itemType": "journalArticle", "creators": [], "title": "Old title",
+            "publicationTitle": "Old Journal", "DOI": "10.1234/old",
+        })
+        self.manager.zotero_web_get_root.return_value = [{"creatorType": "author"}]
+        self.source.write_text(
+            self.source.read_text(encoding="utf-8").replace(
+                "zotero_type: review", "zotero_type: review\nzotero_creators: " + json.dumps(source_creators, ensure_ascii=False)
+            ),
+            encoding="utf-8",
+        )
+        updated = {**self.item, "version": 4, "data": {**self.item["data"], "creators": api_creators, "version": 4}}
+        self.manager.zotero_web_get.side_effect = [self.item, updated]
+
+        result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
+
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["items"][0]["changes"]["creators"]["after"], api_creators)
+        self.assertEqual(self.manager.zotero_web_patch.call_args.args[1], {"creators": api_creators})
+
+    def test_push_treats_single_field_last_name_as_zotero_name(self):
+        api_creators = [{"creatorType": "author", "name": "章鹏程"}]
+        self.manager.zotero_web_get_root.return_value = [{"creatorType": "author"}]
+        self.item["data"].update({
+            "creators": api_creators,
+            "title": "New title",
+            "publicationTitle": "Journal of Examples",
+            "DOI": "10.1234/new",
+        })
+        self.source.write_text(
+            self.source.read_text(encoding="utf-8").replace(
+                "zotero_type: review", "zotero_type: review\nzotero_creators:\n  - creatorType: author\n    firstName: \"\"\n    lastName: 章鹏程"
+            ).replace(
+                "title: Old title", "title: New title"
+            ).replace(
+                "zotero_publication_title: Old Journal", "zotero_publication_title: Journal of Examples"
+            ).replace(
+                "zotero_doi: 10.1234/old", "zotero_doi: 10.1234/new"
+            ),
+            encoding="utf-8",
+        )
+
+        result = self.manager.push(source_file="sources/example.md")
+
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["items"][0]["changes"], {})
+        self.assertFalse(result["stats"]["written"])
+
     def test_push_rejects_creator_type_not_allowed_for_item_type(self):
         self.item["data"].update({"itemType": "book", "creators": []})
         self.manager.zotero_web_get_root.return_value = [{"creatorType": "author"}]
@@ -282,6 +385,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         result = self.manager.pull(source_file="sources/example.md", yes=True, dry_run=False)
         self.assertTrue(result["success"], result)
         self.assertFalse(result["dry_run"])
+        self.assertTrue(result["consistent"])
         meta, body = frontmatter(self.source.read_text(encoding="utf-8"))
         self.assertEqual(meta["title"], "New title")
         self.assertEqual(meta["zotero_publication_title"], "Journal of Examples")
@@ -290,6 +394,19 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertEqual(meta["raw_path"], "raw/papers/example.pdf")
         self.assertIn("保持正文不变。", body)
         self.manager.zotero_web_put.assert_not_called()
+
+    def test_pull_reports_consistent_when_no_fields_need_alignment(self):
+        text = self.source.read_text(encoding="utf-8")
+        text = text.replace("Old title", "New title")
+        text = text.replace("Old Journal", "Journal of Examples")
+        text = text.replace("10.1234/old", "10.1234/new")
+        self.source.write_text(text, encoding="utf-8")
+
+        result = self.manager.pull(source_file="sources/example.md")
+
+        self.assertTrue(result["success"], result)
+        self.assertTrue(result["consistent"])
+        self.assertEqual(result["items"][0]["changes"], {})
 
     def test_pull_does_not_clear_source_when_zotero_field_is_empty(self):
         self.item["data"]["DOI"] = ""
@@ -383,6 +500,51 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertEqual(changes["conferenceName"]["after"], "Example Conference")
         self.assertEqual(changes["eventPlace"]["after"], "Enna, Italy")
         self.assertNotIn("publicationTitle", changes)
+        self.manager.zotero_web_patch.assert_not_called()
+
+    def test_push_migrates_journal_article_to_book_section_and_preserves_creators(self):
+        creators = [
+            {"creatorType": "author", "firstName": "Vern L.", "lastName": "Bengtson"},
+            {"creatorType": "author", "firstName": "Joseph A.", "lastName": "Kuypers"},
+            {"creatorType": "editor", "firstName": "Joep M. A.", "lastName": "Munnichs"},
+        ]
+        text = self.source.read_text(encoding="utf-8").replace(
+            "zotero_type: review", "zotero_type: book-chapter"
+        ).replace(
+            "zotero_publication_title: Old Journal",
+            "zotero_publication_title: Life-Span and Change in a Gerontological Perspective",
+        ).replace(
+            "zotero_doi: 10.1234/old",
+            "zotero_doi: 10.1016/B978-0-12-510260-5.50020-7\n"
+            "zotero_item_type: bookSection\nzotero_isbn: 9780125102605\n"
+            "zotero_publisher: Academic Press\nzotero_creators: " + json.dumps(creators),
+        )
+        self.source.write_text(text, encoding="utf-8")
+        self.item["data"].update({
+            "publicationTitle": "Life-Span and Change in a Gerontological Perspective",
+            "DOI": "10.1086/308579",
+            "volume": "532",
+            "issue": "1",
+        })
+        self.manager.zotero_web_get_root.side_effect = [
+            [{"field": field} for field in ("title", "bookTitle", "DOI", "ISBN", "publisher", "pages", "url", "date", "edition")],
+            [{"field": field} for field in ("title", "publicationTitle", "volume", "issue", "DOI", "ISBN", "url", "pages")],
+            [{"creatorType": role} for role in ("author", "editor")],
+        ]
+
+        result = self.manager.push(
+            source_file="sources/example.md",
+            clear_fields=["zotero_volume", "zotero_issue"],
+        )
+
+        self.assertTrue(result["success"], result)
+        changes = result["items"][0]["changes"]
+        self.assertEqual(changes["itemType"]["after"], "bookSection")
+        self.assertEqual(changes["bookTitle"]["after"], "Life-Span and Change in a Gerontological Perspective")
+        self.assertEqual(changes["DOI"]["after"], "10.1016/b978-0-12-510260-5.50020-7")
+        self.assertEqual(changes["creators"]["after"], creators)
+        self.assertNotIn("publicationTitle", changes)
+        self.assertEqual(result["items"][0]["clear_fields"], ["zotero_volume", "zotero_issue"])
         self.manager.zotero_web_patch.assert_not_called()
 
     def test_push_writes_native_type_change_with_version_guard_and_readback(self):
@@ -482,6 +644,29 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertEqual(args[1], {"volume": ""})
         self.assertEqual(kwargs["version"], 3)
 
+    def test_push_clears_optional_field_not_declared_in_source(self):
+        self.item["data"].update({
+            "title": "Old title",
+            "publicationTitle": "Old Journal",
+            "DOI": "10.1234/old",
+            "abstractNote": "Misfiled author biography",
+        })
+        updated = {**self.item, "version": 4, "data": {**self.item["data"], "version": 4, "abstractNote": ""}}
+        self.manager.zotero_web_get.side_effect = [self.item, updated]
+
+        result = self.manager.push(
+            source_file="sources/example.md",
+            clear_fields=["zotero_abstract"],
+            yes=True,
+            dry_run=False,
+        )
+
+        self.assertTrue(result["success"], result)
+        self.assertTrue(result["stats"]["written"])
+        args, kwargs = self.manager.zotero_web_patch.call_args
+        self.assertEqual(args[1], {"abstractNote": ""})
+        self.assertEqual(kwargs["version"], 3)
+
     def test_push_rejects_clearing_nonempty_source_field(self):
         self.source.write_text(self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_volume: '5'\nzotero_doi:"), encoding="utf-8")
         result = self.manager.push(source_file="sources/example.md", clear_fields=["zotero_volume"])
@@ -542,6 +727,18 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "invalid-zotero-doi")
         self.assertIn("zotero_doi: 10.1234/old", self.source.read_text(encoding="utf-8"))
+
+    def test_pull_preserves_legacy_doi_suffix_with_angle_brackets(self):
+        doi = "10.1002/1098-1063(2000)10:4<352::aid-hipo2>3.0.co;2-d"
+        self.item["data"]["DOI"] = doi
+        original = self.source.read_text(encoding="utf-8")
+        self.source.write_text(original.replace("10.1234/old", doi), encoding="utf-8")
+
+        result = self.manager.pull(source_file="sources/example.md")
+
+        self.assertTrue(result["success"], result)
+        self.assertNotIn("zotero_doi", result["items"][0]["changes"])
+        self.assertEqual(self.source.read_text(encoding="utf-8").count(doi), 1)
 
     def test_pull_preserves_one_issn_already_in_zotero_multivalue(self):
         self.source.write_text(self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_issn: 0965-8211\nzotero_doi:"), encoding="utf-8")

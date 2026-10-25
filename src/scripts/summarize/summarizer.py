@@ -7,6 +7,7 @@ import os
 import re
 import urllib.error
 import urllib.request
+import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
 
@@ -19,6 +20,13 @@ class Summarizer:
 
     PDF_ABSTRACT_SCAN_PAGES = 12
     TEXT_ABSTRACT_SCAN_CHARS = 1_000_000
+    XML_ABSTRACT_MAX_BYTES = 10 * 1024 * 1024
+    BRIEF_ZOTERO_ABSTRACT_MAX_CHARS = 180
+    RICHER_SOURCE_ABSTRACT_MIN_CHARS = 160
+    SUMMARY_TARGET_CHARS = 60
+    SUMMARY_MAX_CHARS = 80
+    SUMMARY_COMPRESSION_RETRIES = 3
+    LANGUAGE_REPAIR_RETRIES = 2
     ENGLISH_NAME_PARTICLES = {"al", "da", "de", "del", "den", "der", "di", "du", "la", "le", "van", "von"}
 
     def __init__(self, cfg: dict | None = None):
@@ -70,7 +78,7 @@ class Summarizer:
         return match.group(0) if match else None
 
     @staticmethod
-    def _source_type(item_type: str, title: str = "", abstract: str = "") -> str:
+    def _source_type(item_type: str, title: str = "", abstract: str = "") -> str | None:
         mapping = {
             "journalArticle": "paper",
             "conferencePaper": "paper",
@@ -80,7 +88,9 @@ class Summarizer:
             "report": "report",
             "thesis": "thesis",
         }
-        source_type = mapping.get(item_type, "paper")
+        source_type = mapping.get(item_type)
+        if source_type is None:
+            return None
         if item_type != "journalArticle":
             return source_type
 
@@ -221,17 +231,22 @@ class Summarizer:
         settings = self.cfg.get("deepseek") or {}
         api_key = str(settings.get("api_key") or os.environ.get("DEEPSEEK_API_KEY") or "").strip()
         if not api_key or api_key.startswith("${"):
-            raise RuntimeError("DeepSeek API key is not configured; set DEEPSEEK_API_KEY in ~/.codex/.env")
+            raise RuntimeError("未检测到 DeepSeek API key；请将 DEEPSEEK_API_KEY 注入 researcher 宿主进程环境变量。")
 
         base_url = str(settings.get("api_base") or "https://api.deepseek.com").rstrip("/")
         system_prompt = (
             "你是严谨的科研助手。只能依据提供的摘要文本，不得补充文本中没有的事实。"
             "摘要文本可能来自用户参数、Zotero 条目或 source raw PDF 中明确标记的摘要段。"
             "必须返回 JSON 对象，且仅含 one_sentence_summary 和 key_points。"
-            "one_sentence_summary 为中文 1-2 句；key_points 为 3-7 条中文字符串。"
+            f"one_sentence_summary 为中文 1-2 句，控制在 30-{self.SUMMARY_TARGET_CHARS} 字为宜，硬上限 {self.SUMMARY_MAX_CHARS} 字；key_points 为 3-7 条中文字符串。"
+            "一句话总结只保留核心结论、必要对象和限定，不要罗列背景、方法、工具、全部变量或一般倡议。"
             "一句话总结必须突出摘要中最重要的结论或发现；实证研究如摘要包含结果，应优先概括主要结果及其含义，不能只复述研究主题、目的或比较设计。"
             "理论或方法论文应概括核心主张或贡献；摘要未提供结果时，不得推断或补造。"
             "说明性内容必须使用中文；只允许保留必要的人名、专名、模型名、缩写和标识符，不得夹杂英文连接词、副词或解释性短语。"
+            "必须保留原摘要的判断强度、范围、限定条件和不确定性；不得把‘关注不足’强化成‘严重缺乏’等更强结论。"
+            "列举分类和数量时必须保留原摘要的类别名称与数量修饰范围；例如原文为‘研究工具共20种’时，不得概括为‘20种量表’，除非摘要明确说明这20种均为量表。不得从代表性例子推断总类别。"
+            "不得将普通中文术语缩成非通用简称；例如 socio-cultural context 应完整译为‘社会文化情境’，不得写成‘社文背景’。"
+            "精神分析结构模型术语须准确区分：id=本我、ego=自我、superego=超我；原文并列 ego and superego 时必须译为‘自我与超我’，不得混译为‘自我与本我’。"
             "领域构念须按原文语境准确翻译并保持一致；在社会评价语境中，assertiveness 应译为“主张性”，不得译为“自信”。"
         )
         payload = {
@@ -247,24 +262,84 @@ class Summarizer:
         timeout = int(settings.get("timeout") or 60)
         raw = self._deepseek_completion(base_url, api_key, timeout, payload)
         summary, points = self._parse_deepseek_summary(raw)
-        if self._has_untranslated_english_prose([summary, *points]):
+        language_repair_attempts = 0
+        compression_repair_attempts = 0
+        while True:
+            needs_language_repair = self._has_untranslated_english_prose([summary, *points])
+            needs_compression = self._summary_character_count(summary) > self.SUMMARY_MAX_CHARS
+            if not needs_language_repair and not needs_compression:
+                break
+
+            corrections = []
+            if needs_language_repair and language_repair_attempts < self.LANGUAGE_REPAIR_RETRIES:
+                corrections.append(
+                    "只把 JSON 中夹杂的普通英文行文改为中文；保留人名、专名、模型名、缩写、数字和全部事实。"
+                )
+            if needs_compression and compression_repair_attempts < self.SUMMARY_COMPRESSION_RETRIES:
+                corrections.append(
+                    f"重新组织 one_sentence_summary，目标不超过 {self.SUMMARY_TARGET_CHARS} 个非空白字符，绝对不得超过 {self.SUMMARY_MAX_CHARS} 个；每个汉字、字母、数字和标点各计 1 个字符。优先保留核心结论和必要限定，删除背景、设计细节、工具及一般倡议；不得直接截断或加入摘要没有的内容。"
+                )
+            if not corrections:
+                break
             repair_payload = dict(payload)
             repair_payload["messages"] = [
-                {"role": "system", "content": system_prompt + "这次是语言修正：不得改变结论、范围或事实。"},
+                {
+                    "role": "system",
+                    "content": system_prompt + "这次是输出修正：不得改变结论、范围或事实。",
+                },
                 {
                     "role": "user",
                     "content": (
-                        "请只把下列 JSON 中夹杂的普通英文行文改为中文，保留人名、专名、模型名、缩写、数字及全部事实；"
-                        "仍只返回规定结构的 JSON，不要解释：\n\n"
+                        "请按要求修正下列 JSON，仍只返回规定结构的 JSON，不要解释：\n- "
+                        + "\n- ".join(corrections)
+                        + "\n\n"
                         + json.dumps({"one_sentence_summary": summary, "key_points": points}, ensure_ascii=False)
                     ),
                 },
             ]
             raw = self._deepseek_completion(base_url, api_key, timeout, repair_payload)
             summary, points = self._parse_deepseek_summary(raw)
-            if self._has_untranslated_english_prose([summary, *points]):
-                raise RuntimeError("DeepSeek summary still contains untranslated English prose after one language-only retry")
+            if needs_language_repair and language_repair_attempts < self.LANGUAGE_REPAIR_RETRIES:
+                language_repair_attempts += 1
+            if needs_compression and compression_repair_attempts < self.SUMMARY_COMPRESSION_RETRIES:
+                compression_repair_attempts += 1
+        if self._has_untranslated_english_prose([summary, *points]):
+            raise RuntimeError(
+                "DeepSeek summary still contains untranslated English prose after two language-only retries"
+            )
+        if self._summary_character_count(summary) > self.SUMMARY_MAX_CHARS:
+            raise RuntimeError(
+                f"DeepSeek one_sentence_summary still exceeds {self.SUMMARY_MAX_CHARS} characters after {self.SUMMARY_COMPRESSION_RETRIES} compression retries"
+            )
+        summary, points = self._correct_superego_translation(abstract, summary, points)
         return {"one_sentence_summary": summary, "key_points": [point.strip() for point in points][:7]}
+
+    @staticmethod
+    def _summary_character_count(summary: str) -> int:
+        return sum(not character.isspace() for character in summary)
+
+    @staticmethod
+    def _correct_superego_translation(evidence: str, summary: str, points: list[str]) -> tuple[str, list[str]]:
+        if not re.search(r"\bego\s+and\s+(?:the\s+)?superego\b", evidence, re.IGNORECASE):
+            return summary, points
+
+        replacements = {
+            "自我与本我": "自我与超我",
+            "自我和本我": "自我和超我",
+            "自我及本我": "自我及超我",
+            "自我/本我": "自我/超我",
+            "自我／本我": "自我／超我",
+            "本我与自我": "超我与自我",
+            "本我和自我": "超我和自我",
+            "本我及自我": "超我及自我",
+        }
+
+        def correct(text: str) -> str:
+            for incorrect, correct_term in replacements.items():
+                text = text.replace(incorrect, correct_term)
+            return text
+
+        return correct(summary), [correct(point) for point in points]
 
     @staticmethod
     def _deepseek_completion(base_url: str, api_key: str, timeout: int, payload: dict) -> dict:
@@ -301,6 +376,25 @@ class Summarizer:
     @classmethod
     def _has_untranslated_english_prose(cls, values: list[str]) -> bool:
         text = "\n".join(values)
+        text = re.sub(
+            r"(?<![A-Za-z0-9])new\s+liberalism(?![A-Za-z0-9])|(?<![A-Za-z0-9])neoliberalism(?![A-Za-z0-9])",
+            " ",
+            text,
+            flags=re.IGNORECASE,
+        )
+        text = re.sub(r"(?<![A-Za-z0-9])rstan(?![A-Za-z0-9])", " ", text, flags=re.IGNORECASE)
+        text = re.sub(r"(?<![A-Za-z0-9])n\s*[-‐‑‒–—]?\s*back(?![A-Za-z])", " ", text, flags=re.IGNORECASE)
+        text = re.sub(
+            r"(?<![A-Za-z])(?:go/no-go|no-go|go)(?=\s*[\u4e00-\u9fff])",
+            " ",
+            text,
+            flags=re.IGNORECASE,
+        )
+        text = re.sub(
+            r"(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9._+-]*(?=\s*(?:算法|模型|软件包|程序包|工具包|包|库))",
+            " ",
+            text,
+        )
         words = re.findall(r"(?<![A-Za-z])[a-z][a-z'-]{2,}(?![A-Za-z])", text)
         return any(word.casefold() not in cls.ENGLISH_NAME_PARTICLES for word in words)
 
@@ -393,9 +487,124 @@ class Summarizer:
     @staticmethod
     def _abstract_text_quality(text: str) -> tuple[int, int, int]:
         latin_tokens = re.findall(r"[A-Za-z]+(?:['’\-][A-Za-z]+)*|\d+", text)
+        cjk_characters = len(re.findall(r"[\u4e00-\u9fff]", text))
         long_token_penalty = sum(max(0, len(token) - 24) for token in latin_tokens)
         longest_token = max((len(token) for token in latin_tokens), default=0)
-        return len(latin_tokens) - long_token_penalty, len(text.split()), -longest_token
+        return len(latin_tokens) + cjk_characters - long_token_penalty, len(text.split()), -longest_token
+
+    @staticmethod
+    def _isolated_latin_letter_count(text: str) -> int:
+        return len(re.findall(r"(?<![A-Za-z])[A-Za-z](?![A-Za-z])", text))
+
+    @staticmethod
+    def _has_suspicious_latin_letter_spacing(text: str) -> bool:
+        return bool(re.search(r"(?<![A-Za-z])(?:[A-Za-z]\s+){4,}[A-Za-z](?![A-Za-z])", text))
+
+    @staticmethod
+    def _pdf_text_abstract_candidate(page_texts: list[str]) -> tuple[int, str] | None:
+        """Return the earliest valid page-local abstract candidate."""
+        for page_index, page_text in enumerate(page_texts):
+            candidate = Summarizer._abstract_section(page_text)
+            if candidate:
+                return page_index, candidate
+        return None
+
+    @staticmethod
+    def _pdf_text_abstract(page_texts: list[str]) -> str | None:
+        candidate = Summarizer._pdf_text_abstract_candidate(page_texts)
+        return candidate[1] if candidate else None
+
+    @classmethod
+    def _select_pdf_text_abstract(
+        cls,
+        text_pages: list[str],
+        layout_pages: list[str],
+    ) -> str | None:
+        text_result = cls._pdf_text_abstract_candidate(text_pages)
+        layout_result = cls._pdf_text_abstract_candidate(layout_pages)
+        if not text_result:
+            return layout_result[1] if layout_result else None
+        if not layout_result:
+            return text_result[1]
+        if text_result[0] < layout_result[0]:
+            return text_result[1]
+        if layout_result[0] < text_result[0]:
+            return layout_result[1]
+        text_candidate, layout_candidate = text_result[1], layout_result[1]
+
+        shorter_length = min(len(text_candidate), len(layout_candidate))
+        longer_length = max(len(text_candidate), len(layout_candidate))
+        text_isolated = cls._isolated_latin_letter_count(text_candidate)
+        layout_isolated = cls._isolated_latin_letter_count(layout_candidate)
+        if longer_length and shorter_length / longer_length >= 0.75:
+            noise_gap = abs(text_isolated - layout_isolated)
+            noise_threshold = max(8, int(shorter_length * 0.01))
+            if noise_gap >= noise_threshold:
+                return text_candidate if text_isolated < layout_isolated else layout_candidate
+
+        text_quality = cls._abstract_text_quality(text_candidate)
+        layout_quality = cls._abstract_text_quality(layout_candidate)
+        score_gap = text_quality[0] - layout_quality[0]
+        close_margin = max(4, int(abs(text_quality[0]) * 0.05))
+        if 0 <= score_gap <= close_margin:
+            return layout_candidate
+        return max(
+            (text_candidate, layout_candidate),
+            key=cls._abstract_text_quality,
+        )
+
+    @staticmethod
+    def _pdf_column_abstract(page) -> str | None:
+        """Extract a labeled abstract from its own column when page text interleaves columns."""
+        try:
+            words = page.extract_words(x_tolerance=1.5)
+        except Exception:
+            return None
+        midpoint = float(page.width) / 2
+        labels = [
+            word for word in words
+            if str(word.get("text", "")).strip().casefold() == "abstract"
+            and float(word.get("top", page.height)) < float(page.height) * 0.55
+        ]
+        for label in sorted(labels, key=lambda word: float(word.get("top", 0))):
+            is_left = float(label.get("x0", 0)) < midpoint
+            keyword_words = [
+                word for word in words
+                if (float(word.get("x0", 0)) < midpoint) == is_left
+                and float(word.get("top", 0)) > float(label.get("top", 0))
+                and re.fullmatch(
+                    r"(?:keywords?|key\s+words?|key\s+points?)",
+                    str(word.get("text", "")).strip().rstrip(":：").casefold(),
+                )
+            ]
+            if not keyword_words:
+                continue
+            boundary = min(keyword_words, key=lambda word: float(word.get("top", 0)))
+            x0, x1 = (0, midpoint) if is_left else (midpoint, float(page.width))
+            top = max(0, float(label.get("top", 0)) - 1)
+            bottom = min(float(page.height), float(boundary.get("bottom", boundary.get("top", 0))) + 1)
+            try:
+                text = page.crop((x0, top, x1, bottom)).extract_text(x_tolerance=1.5) or ""
+            except Exception:
+                continue
+            abstract = Summarizer._abstract_section(text)
+            if abstract:
+                return abstract
+        return None
+
+    @staticmethod
+    def _repair_pdf_glyph_artifacts(text: str) -> str:
+        marker = r"(?:\(cid:\d+\)|/?C\d{3,8}|\x01)"
+        text = re.sub(
+            rf"\b([A-Za-z]+)\s*{marker}\s*(s)\b",
+            r"\1'\2",
+            text,
+        )
+        return re.sub(
+            rf"\b([A-Za-z]*s)\s*{marker}\s*(?=[A-Za-z])",
+            r"\1' ",
+            text,
+        )
 
     def _extract_pdf(self, pdf_path: str, ocr: bool = False, max_pages: int | None = None) -> dict:
         p = Path(pdf_path)
@@ -414,6 +623,7 @@ class Summarizer:
                 "page_texts": page_texts,
                 "pdfplumber_page_texts": [],
                 "image_ocr": [],
+                "column_page_abstracts": [],
             }
             try:
                 import pdfplumber
@@ -426,9 +636,13 @@ class Summarizer:
                     result["layout_page_texts"] = [
                         page.extract_text(layout=True) or "" for page in layout_pages
                     ]
+                    result["column_page_abstracts"] = [
+                        self._pdf_column_abstract(page) for page in layout_pages
+                    ]
             except Exception:
                 result["pdfplumber_page_texts"] = []
                 result["layout_page_texts"] = []
+                result["column_page_abstracts"] = []
             if ocr and page_texts:
                 try:
                     import shutil
@@ -505,25 +719,65 @@ class Summarizer:
 
     @staticmethod
     def _abstract_section(text: str) -> str | None:
-        inline_start = re.search(
-            r"(?im)^[ \t]*(?:abstract|[\[［【(（]?[ \t]*摘[ \t\u3000]*要[\]］】)）]?)[ \t]*"
-            r"(?::|：|[ \t\u3000]+)(?P<inline>\S.*)$",
+        text = Summarizer._repair_pdf_glyph_artifacts(text)
+        text = re.sub(
+            r"(?m)^[ \t]*摘[ \t]*\r?\n(?:[ \t]*\r?\n)?[ \t]*要[^\r\n]{0,24}\r?$",
+            "摘要",
             text,
+            count=1,
         )
-        if inline_start:
-            body = inline_start.group("inline") + "\n" + text[inline_start.end():]
+        lines = text.splitlines()
+        for index, line in enumerate(lines):
+            label = line.strip().split()
+            if len(label) >= 6 and all(len(part) == 1 for part in label):
+                if "".join(label).casefold() == "abstract":
+                    lines[index] = line[:len(line) - len(line.lstrip())] + "Abstract"
+        text = "\n".join(lines)
+        annual_reviews_start = re.search(r"(?im)^[^\r\n]{0,240}\bAbstract[ \t]*$", text)
+        annual_reviews_context = (
+            text[max(0, annual_reviews_start.start() - 500):annual_reviews_start.start()]
+            if annual_reviews_start
+            else ""
+        )
+        if annual_reviews_start and re.search(
+            r"(?:\bdoi\b|10\.\d{4,9}/)",
+            annual_reviews_context + annual_reviews_start.group(0),
+            re.I,
+        ):
+            body = text[annual_reviews_start.end():]
+            body = re.sub(
+                r"(?im)^[ \t]*Copyright\s*©?\s*\d{4}\s+by\s+Annual Reviews\.\s*",
+                "",
+                body,
+            )
+            body = re.sub(r"(?im)^[ \t]*All rights reserved\.?[ \t]*$", "", body)
         else:
-            start = re.search(r"(?im)^[ \t]*(?:abstract|[\[［【(（]?[ \t]*摘[ \t\u3000]*要[\]］】)）]?)[ \t]*:?\s*$", text)
-            if not start:
-                return Summarizer._structured_abstract_section(text)
-            body = text[start.end():]
+            inline_start = re.search(
+                r"^[ \t]*(?:(?-i:Abstract)[ \t]+(?=(?-i:[A-Z])\S)|abstract[ \t]*[:：][ \t]*)"
+                r"(?P<english_inline>\S.*)$|"
+                r"^[ \t]*[\[［【(（]?[ \t]*摘[ \t\u3000]*要[\]］】)）]?[ \t]*"
+                r"(?::|：|[ \t\u3000]+)(?P<chinese_inline>\S.*)$",
+                text,
+                re.I | re.M,
+            )
+            if inline_start:
+                body = (inline_start.group("english_inline") or inline_start.group("chinese_inline")) + "\n" + text[inline_start.end():]
+            else:
+                start = re.search(r"(?im)^[ \t]*(?:abstract|[\[［【(（]?[ \t]*摘[ \t\u3000]*要[\]］】)）]?)[ \t]*:?\s*$", text)
+                if not start:
+                    return Summarizer._structured_abstract_section(text)
+                body = text[start.end():]
         end_pattern = re.compile(
             r"(?im)(?P<label>^\s*(?:keywords?|key\s+words?|key\s+points?)\b\s*:?.*$|"
             r"^\s*[\[［【(（]?\s*(?:关键词|关键字)\s*[\]］】)）]?\s*:?.*$|"
-            r"(?<=[。！？.!?])[ \t\u3000]+(?:关键词|关键字)\s*(?::|：)?[^\r\n]*|"
-            r"^\s*(?:/?C?\d{4,8}|(?:[©Ó]|\(C\)|\(c\))?\s*(?:19|20)\d{2})\s+"
+            r"(?<=[。！？.!?])[ \t\u3000]*[\[［【(（]?\s*(?:关键词|关键字)\s*[\]］】)）]?\s*(?::|：)?[^\r\n]*|"
+            r"^\s*Review\s+in\s+Advance\s+first\s+posted\s+on\b.*$|"
+            r"^\s*Review\s+in\s+Advance\s+first\s+posted\s+on\b.*$|"
+            r"^\s*(?:(?:[©Ó]|\(C\)|\(c\)|\(cid:\d+\)|\x01)\s*)?(?:19|20)\d{2}\s+"
+            r"The Authors?\.\s+Published by\b.*$|"
+            r"^\s*(?:/?C?\d{4,8}|(?:[©Ó]|\(C\)|\(c\)|\(cid:\d+\)|\x01)?\s*(?:19|20)\d{2})\s+"
             r"[^\r\n]{1,120}\ball rights reserved\.?\s*$|"
-            r"^\s*(?:\d+(?:\.\d+)*\s+)?introduction\b.*$|"
+            r"^\s*(?:\d+(?:\.\d+)*[.)]?\s+)?introduction\b.*$|"
             r"^\s*[一二三四五六七八九十]+[、.．]\s*引言.*$)|"
             r"(?P<pipe_keywords>^\s*[^|\r\n]{1,60}(?:\s*\|\s*[^|\r\n]{1,60}){2,8}\s*$)",
             re.I | re.M,
@@ -538,8 +792,24 @@ class Summarizer:
             end = match
             break
         if not end:
-            return None
-        abstract = body[:end.start()]
+            # Some extracted full-text files place the abstract in its own
+            # paragraph but omit keywords, copyright, and section headings.
+            paragraph_end = re.search(r"\n\s*\n", body)
+            if not paragraph_end:
+                return None
+            candidate = body[:paragraph_end.start()].strip()
+            words = re.findall(r"\b[A-Za-z]+\b", candidate)
+            cjk = re.findall(r"[\u4e00-\u9fff]", candidate)
+            sentences = re.findall(r"[.!?。！？](?:\s|$)", candidate)
+            if len(words) < 40 and len(cjk) < 40 or len(sentences) < 2:
+                return None
+            abstract = candidate
+        else:
+            abstract = body[:end.start()]
+        if end and re.match(r"(?i)^\s*Review\s+in\s+Advance\b", end.group(0)):
+            abstract = re.sub(r"(?m)(?:^|\n)[ \t]*\d+(?:\.\d+)?[ \t]*$", "", abstract)
+        if end and re.match(r"(?i)^\s*Review\s+in\s+Advance\b", end.group(0)):
+            abstract = re.sub(r"(?m)(?:^|\n)[ \t]*\d+(?:\.\d+)?[ \t]*$", "", abstract)
         abstract = re.sub(r"/?C?\d{4,8}\s+Elsevier Inc\.\s*All rights reserved\.?", "", abstract, flags=re.I)
         abstract = re.sub(
             r"(?im)^[ \t]*(?:硕士|博士)学位论文[ \t]*\n[ \t]*[IVXLCDM]+[ \t]*$",
@@ -547,6 +817,7 @@ class Summarizer:
             abstract,
         )
         abstract = re.sub(r"(?<=\w)-\s+(?=\w)", "", abstract)
+        abstract = re.sub(r"(?<=[,;:])(?=[A-Za-z])", " ", abstract)
         abstract = abstract.translate(str.maketrans({"ﬁ": "fi", "ﬂ": "fl", "ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl"}))
         abstract = re.sub(r"\s+", " ", abstract).strip()
         return abstract or None
@@ -555,11 +826,11 @@ class Summarizer:
     def _structured_abstract_section(text: str) -> str | None:
         """Extract a structured abstract whose section labels replace an Abstract heading."""
         headings = re.compile(
-            r"(?im)^\s*(?P<label>Introduction|Background|Objectives?|Purpose|Aims?|"
+            r"(?im)(?:^|(?<=[.!?])\s+)[ \t]*(?P<label>Introduction|Background|Objectives?|Purpose|Aims?|"
             r"Materials\s+and\s+Methods?|Methods?|Methodology|Design|Participants?|"
             r"Results?|Findings?|Discussion|Conclusions?|Implications?|Clinical\s+Relevance|"
             r"研究背景|背景|研究目的|目的|研究方法|材料与方法|对象与方法|方法|"
-            r"研究结果|结果|讨论|研究结论|结论)\s*[:：]\s*"
+            r"研究结果|结果|讨论|研究结论|结论)[ \t]*[:：][ \t]*"
         )
         keywords = re.search(r"(?im)^\s*(?:keywords?|key\s+words?|关键词)\s*[:：]?.*$", text)
         body = text[:keywords.start()] if keywords else text
@@ -598,6 +869,70 @@ class Summarizer:
         return abstract or None
 
     @staticmethod
+    def _labeled_layout_abstract(text_layer: str, layout_text: str) -> str | None:
+        """Extract a labeled abstract ending at the first clear two-column transition."""
+        layout_lines = (layout_text or "").splitlines()
+        start = next(
+            (
+                index for index, line in enumerate(layout_lines)
+                if re.fullmatch(r"\s*abstract\s*", line, re.I)
+            ),
+            None,
+        )
+        if start is None:
+            return None
+
+        layout_line_count = 0
+        for line in layout_lines[start + 1:]:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            columns = [part.strip() for part in re.split(r"\s{3,}", stripped) if part.strip()]
+            if len(columns) >= 2 and min(map(len, columns[:2])) >= 12:
+                break
+            if re.match(
+                r"(?i)^(?:keywords?|key\s+words?|introduction|background|methods?|results?|discussion|conclusions?)\b",
+                stripped,
+            ):
+                break
+            layout_line_count += 1
+        if layout_line_count == 0:
+            return None
+
+        text_lines = (text_layer or "").splitlines()
+        text_start = next(
+            (index for index, line in enumerate(text_lines) if re.fullmatch(r"\s*abstract\s*", line, re.I)),
+            None,
+        )
+        if text_start is None:
+            return None
+        body_lines = []
+        for line in text_lines[text_start + 1:]:
+            if line.strip():
+                body_lines.append(line.strip())
+            if len(body_lines) >= layout_line_count:
+                break
+        if len(body_lines) != layout_line_count:
+            return None
+
+        abstract = " ".join(body_lines)
+        abstract = re.sub(r"(?<=\w)-\s+(?=\w)", "", abstract)
+        abstract = re.sub(r"\s+", " ", abstract).strip()
+        words = re.findall(r"\b[A-Za-z]+\b", abstract)
+        cjk = re.findall(r"[\u4e00-\u9fff]", abstract)
+        sentences = re.findall(r"[.!?。！？](?:\s|$)", abstract)
+        adequate_length = 40 <= len(words) <= 250 or 80 <= len(cjk) <= 600
+        if not (adequate_length and len(sentences) >= 2):
+            return None
+        if not re.search(
+            r"\b(?:study|studies|participants?|results?|findings?|we\s+(?:show|find|found|report|argue|propose)|suggests?|indicates?)\b|研究|参与者|结果|发现|表明|提出",
+            abstract,
+            re.I,
+        ):
+            return None
+        return abstract
+
+    @staticmethod
     def _unlabelled_text_front_page_abstract(text: str, title: str) -> str | None:
         """Extract a front-page abstract bounded by the title and first body heading."""
         lines = (text or "").splitlines()
@@ -606,21 +941,195 @@ class Summarizer:
         if not normalized_title:
             return None
 
-        title_end = None
-        for start in range(len(lines)):
+        post_abstract_heading = re.compile(
+            r"(?i)^\s*(?:public\s+signi(?:fi|ﬁ)cance\s+statement|impact\s+statement|"
+            r"plain\s+language\s+summary)\b"
+        )
+        front_boundary = re.compile(
+            r"(?i)^\s*(?:(?:keywords?|key\s+words?|key\s+points?)\b|关键词|关键字|"
+            r"(?:public\s+signi(?:fi|ﬁ)cance\s+statement|impact\s+statement|plain\s+language\s+summary|"
+            r"introduction|background|literature\s+review|method(?:s|ology)?|results?|discussion|conclusions?)\b)"
+        )
+        keyword_line = re.compile(
+            r"(?i)^\s*(?:(?:keywords?|key\s+words?|key\s+points?)\b|关键词|关键字)\s*[:：]?.*$|"
+            r"^\s*[^|\r\n]{1,60}(?:\s*\|\s*[^|\r\n]{1,60}){2,8}\s*$"
+        )
+        front_page_end = min(len(lines), 100)
+        first_front_boundary = next(
+            (index for index, line in enumerate(lines[:front_page_end]) if front_boundary.match(line)),
+            None,
+        )
+        title_ends = []
+        for start in range(front_page_end):
             parts = []
-            for end in range(start, min(start + 12, len(lines))):
+            for end in range(start, min(start + 12, front_page_end)):
                 if lines[end].strip():
                     parts.append(lines[end].strip())
                 candidate = normalize(" ".join(parts))
                 if normalized_title in candidate:
-                    title_end = end
+                    title_ends.append(end)
                     break
                 if len(candidate) > len(normalized_title) + 40:
                     break
-            if title_end is not None:
+        if not title_ends:
+            return None
+        titles_before_boundary = (
+            [index for index in title_ends if index < first_front_boundary]
+            if first_front_boundary is not None
+            else title_ends
+        )
+        if titles_before_boundary:
+            # APA full-text exports may repeat the title after citation and copyright metadata.
+            title_end = max(titles_before_boundary)
+            if first_front_boundary is not None:
+                front_page_end = first_front_boundary + 1
+        elif first_front_boundary is not None:
+            # Some APA exports put an INTRODUCTION banner before the article title.
+            titles_after_boundary = [index for index in title_ends if index > first_front_boundary]
+            if not titles_after_boundary:
+                return None
+            title_end = min(titles_after_boundary)
+            front_page_end = next(
+                (
+                    index + 1
+                    for index in range(title_end + 1, front_page_end)
+                    if front_boundary.match(lines[index])
+                ),
+                front_page_end,
+            )
+        else:
+            title_end = max(title_ends)
+
+        non_abstract_heading = re.compile(
+            r"(?i)^\s*(?:glossary|contents|table\s+of\s+contents|further\s+reading|"
+            r"references?|reference\s+list|bibliography)\s*:?\s*$"
+        )
+        if any(
+            non_abstract_heading.fullmatch(lines[index].strip())
+            for index in range(title_end + 1, front_page_end)
+        ):
+            return None
+
+        affiliation = re.compile(
+            r"\b(?:university|department|school|institute|college|faculty|laboratory|ministry|"
+            r"research\s+cent(?:er|re)|email|orcid)\b|大学|学院|研究所|电子邮箱|通讯地址",
+            re.I,
+        )
+        location_line = re.compile(r"^[A-Z][A-Za-z.'’ -]{1,40},\s*[A-Z][A-Za-z.'’ -]{1,40}$")
+        author_line = re.compile(r"\b[A-Z][A-Za-z]+(?:[-'][A-Z][A-Za-z]+)*\d*\b")
+        individual_author = re.compile(
+            r"^[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'’.-]+(?:\s+(?:[A-Z]\.?|[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'’.-]+)){1,4}$"
+        )
+        front_matter = re.compile(
+            r"\b(?:doi|received|accepted|published|copyright|issn|volume|issue|"
+            r"corresponding\s+author|keywords?)\b",
+            re.I,
+        )
+
+        def looks_like_author_line(value: str) -> bool:
+            cleaned = re.sub(r"[\u2000-\u200f\u202a-\u202e\u2060\ufeff]", "", value)
+            compact_cjk = re.sub(r"\s+", "", cleaned)
+            spaced_cjk_name = (
+                2 <= len(compact_cjk) <= 4
+                and re.fullmatch(r"[\u4e00-\u9fff]+", compact_cjk)
+                and re.search(r"[\u4e00-\u9fff]\s+[\u4e00-\u9fff]", cleaned)
+            )
+            return (
+                len(cleaned) <= 300
+                and not re.search(r"[.!?。！？]$", cleaned)
+                and not affiliation.search(cleaned)
+                and (
+                    spaced_cjk_name
+                    or
+                    (
+                        len(author_line.findall(cleaned)) >= 4
+                        and ("," in cleaned or "&" in cleaned or re.search(r"\band\b", cleaned, re.I))
+                    )
+                    or individual_author.fullmatch(cleaned)
+                )
+            )
+
+        first_paragraph = []
+        paragraph_end = None
+        for index in range(title_end + 1, front_page_end):
+            line = lines[index].strip()
+            split_body_initial = (
+                bool(re.fullmatch(r"[A-Z]", line))
+                and index + 1 < front_page_end
+                and bool(re.match(r"^[a-z]", lines[index + 1].strip()))
+            )
+            if first_paragraph and (
+                front_boundary.match(line) or keyword_line.match(line) or split_body_initial
+            ):
+                paragraph_end = index
                 break
-        if title_end is None:
+            if not line:
+                if first_paragraph:
+                    paragraph_end = index
+                    break
+                continue
+            if not first_paragraph and (
+                looks_like_author_line(line)
+                or affiliation.search(line)
+                or location_line.fullmatch(line)
+                or front_matter.search(line)
+            ):
+                continue
+            first_paragraph.append(line)
+
+        if first_paragraph and paragraph_end is not None:
+            paragraph_text = " ".join(first_paragraph)
+            paragraph_text = re.sub(r"(?<=\w)-\s+(?=\w)", "", paragraph_text)
+            paragraph_text = re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", paragraph_text)
+            paragraph_text = re.sub(r"\s+", " ", paragraph_text).strip()
+            latin_words = re.findall(r"\b[A-Za-z]+\b", paragraph_text)
+            cjk_count = len(re.findall(r"[\u4e00-\u9fff]", paragraph_text))
+            sentences = len(re.findall(r"[.!?。！？](?:\s|$)", paragraph_text))
+            scope_signal = re.search(
+                r"\b(?:the\s+)?results?\s+of\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|several|multiple)\s+(?:experiments?|studies)\b|"
+                r"\b(?:participants?|volunteers?|sample|dataset|data|"
+                r"we\s+(?:present|use|used|train|trained|examin\w*|investigat\w*|"
+                r"propose|argue|review|report|show|find)|this\s+(?:study|research|article|paper))\b|"
+                r"参与者|志愿者|样本|数据|本研究|本文",
+                paragraph_text,
+                re.I,
+            )
+            outcome_signal = re.search(
+                r"\b(?:results?|findings?|correlat\w*|effect\s+sizes?|accuracy|"
+                r"predict\w*|demonstrat\w*|support\w*|indicat\w*|conclud\w*|"
+                r"we\s+(?:show|find|found|report|argue|propose)|propos\w*)\b|"
+                r"结果|发现|相关|效应|准确|预测|表明|指出|支持|提出|结论",
+                paragraph_text,
+                re.I,
+            )
+            review_signal = re.search(
+                r"\b(?:we\s+(?:review|outline|discuss|examine|describe|present|introduce|"
+                r"develop|propose|argue|illustrate|synthesize|organize|use)|"
+                r"(?:this|the\s+present)\s+(?:article|paper|review)\s+"
+                r"(?:reviews?|outlines?|discusses?|examines?|describes?|presents?|"
+                r"introduces?|develops?|proposes?|argues?|illustrates?|synthesizes?|organizes?|uses?))\b",
+                paragraph_text,
+                re.I,
+            )
+            adequate_length = 60 <= len(latin_words) <= 250 or 100 <= cjk_count <= 600
+            chinese_compound_abstract = (
+                cjk_count >= 100
+                and len(re.findall(r"[；;]", paragraph_text)) >= 2
+            )
+            next_body_text = any(
+                line.strip()
+                for line in lines[paragraph_end + 1:min(len(lines), paragraph_end + 20)]
+            )
+            if (
+                adequate_length
+                and (sentences >= 3 or chinese_compound_abstract)
+                and scope_signal
+                and (outcome_signal or review_signal)
+                and next_body_text
+            ):
+                return paragraph_text
+            # Do not fall back to a larger title-to-heading block when a clear
+            # first prose paragraph failed the stricter abstract checks.
             return None
 
         heading = re.compile(
@@ -630,13 +1139,33 @@ class Summarizer:
             r"引言|绪论|研究背景|研究方法|方法|研究结果|结果|讨论|结论)\s*\.?\s*$"
         )
         body_heading = next(
-            (index for index in range(title_end + 1, len(lines)) if heading.match(lines[index])),
+            (
+                index for index in range(title_end + 1, front_page_end)
+                if heading.match(lines[index]) or post_abstract_heading.match(lines[index])
+            ),
             None,
         )
-        keyword_line = re.compile(
-            r"(?i)^\s*(?:keywords?|key\s+words?|key\s+points?|关键词|关键字)\b\s*:?.*$|"
-            r"^\s*[^|\r\n]{1,60}(?:\s*\|\s*[^|\r\n]{1,60}){2,8}\s*$"
-        )
+        generic_body_heading_found = False
+        if body_heading is None:
+            preceding_words = 0
+            preceding_sentences = 0
+            for index in range(title_end + 1, front_page_end):
+                candidate_heading = lines[index].strip()
+                heading_words = re.findall(r"[A-Za-z]+|[\u4e00-\u9fff]+", candidate_heading)
+                if (
+                    2 <= len(heading_words) <= 12
+                    and len(candidate_heading) <= 100
+                    and not re.search(r"[0-9,;:!?。！？@]", candidate_heading)
+                    and not re.search(r"[.!?。！？]$", candidate_heading)
+                    and re.match(r"^[A-Z\u4e00-\u9fff]", candidate_heading)
+                    and preceding_words >= 60
+                    and preceding_sentences >= 2
+                ):
+                    body_heading = index
+                    generic_body_heading_found = True
+                    break
+                preceding_words += len(re.findall(r"\b[A-Za-z]+\b", lines[index]))
+                preceding_sentences += len(re.findall(r"[.!?。！？](?:\s|$)", lines[index]))
         keyword_end = next(
             (index for index in range(title_end + 1, len(lines)) if keyword_line.match(lines[index])),
             None,
@@ -647,17 +1176,13 @@ class Summarizer:
 
         block_end = min(boundaries)
         block = [line.strip() for line in lines[title_end + 1:block_end] if line.strip()]
-        affiliation = re.compile(
-            r"\b(?:university|department|school|institute|college|faculty|email|orcid)\b|"
-            r"大学|学院|研究所|电子邮箱|通讯地址",
-            re.I,
-        )
         while block:
             first = block[0]
             words = re.findall(r"[A-Za-z]+", first)
             author_tokens = [
-                token.strip(",;") for token in first.replace("&", " and ").split()
+                token.strip(",;*") for token in first.replace("&", " and ").split()
                 if token.casefold() != "and"
+                and not re.fullmatch(r"[0-9¹²³⁴⁵⁶⁷⁸⁹⁰]+", token.strip(",;*"))
             ]
             looks_like_author = (
                 2 <= len(author_tokens) <= 14
@@ -668,9 +1193,11 @@ class Summarizer:
                 )
             )
             looks_like_affiliation = (
-                len(first) < 180
-                and len(words) <= 20
-                and affiliation.search(first)
+                (len(first) < 500 and len(words) <= 80)
+                and (
+                    affiliation.search(first)
+                    or re.search(r"\bkey\s+laboratory\b", first, re.I)
+                )
                 and not re.search(r"[.!?。！？]$", first)
             )
             if looks_like_author or looks_like_affiliation:
@@ -689,13 +1216,13 @@ class Summarizer:
         sentence_count = len(re.findall(r"[.!?。！？](?:\s|$)", abstract))
         markers = re.search(
             r"\b(?:research|study|studies|article|paper|investigat\w*|examin\w*|"
-            r"we\s+(?:show|find|report|argue|propose|enumerate)|propos\w*|model|framework|results?)\b|"
+            r"we\s+(?:show|find|report|argue|propose|enumerate|discuss)|propos\w*|model|framework|results?)\b|"
             r"研究|实验|结果|发现|显示|提出|模型",
             abstract,
             re.I,
         )
         adequate_length = 60 <= len(words) <= 250 or 100 <= len(cjk_chars) <= 600
-        if not (adequate_length and sentence_count >= 2 and markers):
+        if not (adequate_length and sentence_count >= 2 and (markers or generic_body_heading_found)):
             return None
         return abstract
 
@@ -708,7 +1235,7 @@ class Summarizer:
         if not normalized_title:
             return None
 
-        title_end = None
+        title_ends = []
         for start in range(len(lines)):
             candidate_lines = []
             for end in range(start, min(start + 12, len(lines))):
@@ -716,15 +1243,20 @@ class Summarizer:
                     candidate_lines.append(lines[end].strip())
                 candidate = normalize(" ".join(candidate_lines))
                 if normalized_title in candidate:
-                    title_end = end
+                    title_ends.append(end)
                     break
                 if len(candidate) > len(normalized_title) + 40:
                     break
-            if title_end is not None:
-                break
-        if title_end is None:
+        if not title_ends:
             return None
+        # A running header may repeat the title before references carried over
+        # from the previous entry; use the later title block on the first page.
+        title_end = max(title_ends)
 
+        non_abstract_heading = re.compile(
+            r"(?i)^\s*(?:glossary|contents|table\s+of\s+contents|further\s+reading|"
+            r"references?|reference\s+list|bibliography)\s*:?\s*$"
+        )
         abstract_start = None
         abstract_markers = re.compile(
             r"\b(?:investigat\w*|examin\w*|stud(?:y|ies)|experiments?|participants?|results?|findings?|"
@@ -734,6 +1266,8 @@ class Summarizer:
         )
         for index in range(title_end + 1, len(lines)):
             line = lines[index].strip()
+            if non_abstract_heading.fullmatch(line):
+                return None
             words = re.findall(r"[A-Za-z]+", line)
             cjk_chars = re.findall(r"[\u4e00-\u9fff]", line)
             marker_line = next(
@@ -797,7 +1331,19 @@ class Summarizer:
         if body_start is None:
             return None
 
-        abstract = " ".join(line.strip() for line in lines[abstract_start:body_start] if line.strip())
+        candidate_lines = lines[abstract_start:body_start]
+        if any(
+            len([part for part in re.split(r"\s{3,}", line.strip()) if len(part) >= 20]) >= 2
+            for line in candidate_lines
+        ):
+            return None
+        if any(
+            line.strip()
+            and len(line) - len(line.lstrip()) > abstract_indent + 12
+            for line in candidate_lines
+        ):
+            return None
+        abstract = " ".join(line.strip() for line in candidate_lines if line.strip())
         abstract = re.sub(r"(?<=\w)-\s+(?=\w)", "", abstract)
         abstract = abstract.translate(str.maketrans({"ﬁ": "fi", "ﬂ": "fl", "ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl"}))
         abstract = re.sub(r"\s+", " ", abstract).strip()
@@ -816,7 +1362,216 @@ class Summarizer:
             return None
         return abstract
 
-    def _bound_source_abstract(self, manager: WikiSourceManager, item_key: str) -> dict[str, str | None] | None:
+    def _text_file_abstract(
+        self, text_path: Path, raw_path: str, titles: list[str], allow_unlabelled: bool = True
+    ) -> dict[str, str | None]:
+        try:
+            with text_path.open("rb") as source_file:
+                raw_text = source_file.read(self.TEXT_ABSTRACT_SCAN_CHARS)
+            text = None
+            for encoding in ("utf-8-sig", "utf-16", "gb18030"):
+                try:
+                    text = raw_text.decode(encoding)
+                    break
+                except (UnicodeError, LookupError):
+                    continue
+            if text is None:
+                text = raw_text.decode("utf-8", errors="replace")
+        except OSError as exc:
+            return {
+                "abstract": None,
+                "path": raw_path,
+                "error": str(exc),
+                "error_code": "source-text-extraction-failed",
+            }
+
+        abstract = self._abstract_section(text)
+        if not abstract and allow_unlabelled:
+            for title in titles:
+                abstract = self._unlabelled_text_front_page_abstract(text, title)
+                if abstract:
+                    break
+        if abstract:
+            if not self._abstract_meets_minimum(abstract):
+                abstract = None
+        if not abstract:
+            return {
+                "abstract": None,
+                "path": Path(raw_path).as_posix(),
+                "error": "全文 TXT 中没有找到满足边界与长度校验的摘要",
+                "error_code": "source-text-abstract-not-found",
+            }
+        return {
+            "abstract": abstract,
+            "path": Path(raw_path).as_posix(),
+            "error": None,
+            "source_type": "text",
+        }
+
+    @staticmethod
+    def _abstract_meets_minimum(abstract: str) -> bool:
+        word_count = len(re.findall(r"\b[A-Za-z]+\b", abstract))
+        cjk_count = len(re.findall(r"[\u4e00-\u9fff]", abstract))
+        sentence_count = len(re.findall(r"[.!?。！？]", abstract))
+        return (word_count >= 40 or cjk_count >= 40) and sentence_count >= 2
+
+    @staticmethod
+    def _xml_local_name(tag: object) -> str:
+        return str(tag or "").rsplit("}", 1)[-1].casefold()
+
+    def _xml_file_abstract(self, xml_path: Path, raw_path: str) -> dict[str, str | None]:
+        try:
+            with xml_path.open("rb") as source_file:
+                raw_xml = source_file.read(self.XML_ABSTRACT_MAX_BYTES + 1)
+        except OSError as exc:
+            return {
+                "abstract": None,
+                "path": raw_path,
+                "error": str(exc),
+                "error_code": "source-xml-extraction-failed",
+            }
+
+        if len(raw_xml) > self.XML_ABSTRACT_MAX_BYTES:
+            return {
+                "abstract": None,
+                "path": raw_path,
+                "error": f"XML 超过摘要解析大小上限（{self.XML_ABSTRACT_MAX_BYTES} 字节）",
+                "error_code": "source-xml-too-large",
+            }
+        try:
+            xml_text = raw_xml.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            return {
+                "abstract": None,
+                "path": raw_path,
+                "error": f"XML 仅接受有效 UTF-8 编码：{exc}",
+                "error_code": "source-xml-encoding-unsupported",
+            }
+        if re.search(r"<!\s*ENTITY\b", xml_text, re.IGNORECASE):
+            return {
+                "abstract": None,
+                "path": raw_path,
+                "error": "XML 含实体声明，已拒绝解析",
+                "error_code": "source-xml-unsafe-declaration",
+            }
+        safe_doctype = re.compile(
+            r"<!DOCTYPE\s+[\w:.-]+(?:\s+SYSTEM\s+(?:'[^']*'|\"[^\"]*\")"
+            r"|\s+PUBLIC\s+(?:'[^']*'|\"[^\"]*\")\s+(?:'[^']*'|\"[^\"]*\"))?\s*>",
+            re.IGNORECASE,
+        )
+        xml_text = safe_doctype.sub("", xml_text)
+        if re.search(r"<!\s*DOCTYPE\b", xml_text, re.IGNORECASE):
+            return {
+                "abstract": None,
+                "path": raw_path,
+                "error": "XML 含无法安全处理的 DTD 声明，已拒绝解析",
+                "error_code": "source-xml-unsafe-declaration",
+            }
+        try:
+            root = ET.fromstring(xml_text)
+        except ET.ParseError as exc:
+            return {
+                "abstract": None,
+                "path": raw_path,
+                "error": f"XML 格式无效：{exc}",
+                "error_code": "source-xml-parse-failed",
+            }
+
+        candidates: list[str] = []
+        bioc_passages = []
+        for element in root.iter():
+            if self._xml_local_name(element.tag) != "passage":
+                continue
+            infons = {
+                child.attrib.get("key", "").casefold(): " ".join("".join(child.itertext()).split())
+                for child in element
+                if self._xml_local_name(child.tag) == "infon"
+            }
+            if (
+                infons.get("type", "").casefold() == "abstract"
+                or infons.get("section_type", "").casefold() == "abstract"
+            ):
+                passage_text = next(
+                    (" ".join("".join(child.itertext()).split()) for child in element
+                     if self._xml_local_name(child.tag) == "text"),
+                    "",
+                )
+                if passage_text:
+                    bioc_passages.append(passage_text)
+        if bioc_passages:
+            candidates.append(" ".join(bioc_passages))
+
+        for element in root.iter():
+            if self._xml_local_name(element.tag) != "abstract":
+                continue
+            abstract_type = str(element.attrib.get("abstract-type") or "").casefold()
+            if abstract_type in {"graphical", "toc", "teaser"}:
+                continue
+            paragraphs = [
+                " ".join("".join(child.itertext()).split())
+                for child in element.iter()
+                if self._xml_local_name(child.tag) in {"title", "p"}
+            ]
+            abstract = " ".join(part for part in paragraphs if part)
+            if abstract:
+                candidates.append(abstract)
+
+        for abstract in candidates:
+            if self._abstract_meets_minimum(abstract):
+                return {
+                    "abstract": abstract,
+                    "path": Path(raw_path).as_posix(),
+                    "error": None,
+                    "source_type": "xml",
+                }
+        return {
+            "abstract": None,
+            "path": Path(raw_path).as_posix(),
+            "error": "XML 中没有找到通过长度和句数校验的明确摘要节点",
+            "error_code": "source-xml-abstract-not-found",
+        }
+
+    def _companion_source_text_abstract(
+        self,
+        source: dict,
+        metadata: dict,
+        root: Path,
+        titles: list[str],
+        allow_unlabelled: bool = True,
+    ) -> dict[str, str | None] | None:
+        source_id = str(metadata.get("id") or source.get("id") or "").strip()
+        if source_id.startswith("source."):
+            source_slug = source_id.removeprefix("source.")
+        else:
+            source_slug = Path(str(source.get("file") or "")).stem
+        if not source_slug:
+            return None
+
+        relative_paths = (
+            Path("raw") / f"{source_slug}-zotero-fulltext.txt",
+            Path("raw/papers") / f"{source_slug}-zotero-fulltext.txt",
+        )
+        for raw_path in relative_paths:
+            text_path = (root / raw_path).resolve()
+            try:
+                text_path.relative_to(root)
+            except ValueError:
+                continue
+            if not text_path.is_file():
+                continue
+            result = self._text_file_abstract(
+                text_path, raw_path.as_posix(), titles, allow_unlabelled=allow_unlabelled
+            )
+            if result.get("abstract"):
+                return result
+        return None
+
+    def _bound_source_abstract(
+        self,
+        manager: WikiSourceManager,
+        item_key: str,
+        allow_unlabelled: bool = True,
+    ) -> dict[str, str | None] | None:
         matches = [
             source for source in manager.list()
             if str(source.get("zotero_item_key") or "").upper() == item_key.upper()
@@ -834,101 +1589,95 @@ class Summarizer:
         ))
         raw_path = str(metadata.get("raw_path") or "").strip()
         suffix = Path(raw_path).suffix.lower()
-        if not raw_path or suffix not in {".pdf", ".txt"}:
+        if not raw_path or suffix not in {".pdf", ".txt", ".xml", ".nxml", ".jats"}:
             return None
 
         root = manager.wiki_root.resolve()
-        pdf_path = (root / raw_path).resolve()
+        source_file = (root / raw_path).resolve()
         try:
-            pdf_path.relative_to(root)
+            source_file.relative_to(root)
         except ValueError:
             return None
-        if not pdf_path.is_file():
+        if not source_file.is_file():
             return None
 
         if suffix == ".txt":
-            try:
-                with pdf_path.open("rb") as source_file:
-                    raw_text = source_file.read(self.TEXT_ABSTRACT_SCAN_CHARS)
-                text = None
-                for encoding in ("utf-8-sig", "utf-16", "gb18030"):
-                    try:
-                        text = raw_text.decode(encoding)
-                        break
-                    except (UnicodeError, LookupError):
-                        continue
-                if text is None:
-                    text = raw_text.decode("utf-8", errors="replace")
-            except OSError as exc:
-                return {
-                    "abstract": None,
-                    "path": raw_path,
-                    "error": str(exc),
-                    "error_code": "source-text-extraction-failed",
-                }
-
-            abstract = self._abstract_section(text)
-            if not abstract:
-                for title in titles:
-                    abstract = self._unlabelled_text_front_page_abstract(text, title)
-                    if abstract:
-                        break
-            if abstract:
-                word_count = len(re.findall(r"\b[A-Za-z]+\b", abstract))
-                cjk_count = len(re.findall(r"[\u4e00-\u9fff]", abstract))
-                sentence_count = len(re.findall(r"[.!?。！？]", abstract))
-                if (word_count < 40 and cjk_count < 40) or sentence_count < 2:
-                    abstract = None
-            if not abstract:
-                return {
-                    "abstract": None,
-                    "path": Path(raw_path).as_posix(),
-                    "error": "全文 TXT 中没有找到满足边界与长度校验的摘要",
-                    "error_code": "source-text-abstract-not-found",
-                }
-            return {
-                "abstract": abstract,
-                "path": Path(raw_path).as_posix(),
-                "error": None,
-                "source_type": "text",
-            }
+            return self._text_file_abstract(
+                source_file, raw_path, titles, allow_unlabelled=allow_unlabelled
+            )
+        if suffix in {".xml", ".nxml", ".jats"}:
+            return self._xml_file_abstract(source_file, raw_path)
 
         extracted = self._extract_pdf(
-            str(pdf_path), max_pages=self.PDF_ABSTRACT_SCAN_PAGES
+            str(source_file), max_pages=self.PDF_ABSTRACT_SCAN_PAGES
         )
         if not extracted.get("success"):
+            text_fallback = self._companion_source_text_abstract(
+                matches[0], metadata, root, titles, allow_unlabelled=allow_unlabelled
+            )
+            if text_fallback and text_fallback.get("abstract"):
+                return text_fallback
             return {
                 "abstract": None,
                 "path": raw_path,
                 "error": str(extracted.get("error") or "PDF 文本提取失败"),
                 "error_code": "source-pdf-extraction-failed",
             }
-        abstract_candidates = []
-        for page_texts in (
-            extracted.get("page_texts") or [],
-            extracted.get("pdfplumber_page_texts") or [],
-        ):
-            candidate = self._abstract_section("\n".join(page_texts))
-            if candidate and candidate not in abstract_candidates:
-                abstract_candidates.append(candidate)
-        abstract = max(abstract_candidates, key=self._abstract_text_quality) if abstract_candidates else None
+        column_abstract_candidates = [
+            str(candidate)
+            for candidate in extracted.get("column_page_abstracts") or []
+            if candidate
+        ]
+        spacing_corrupted = False
+        if column_abstract_candidates:
+            abstract = max(column_abstract_candidates, key=self._abstract_text_quality)
+        else:
+            abstract = self._select_pdf_text_abstract(
+                extracted.get("page_texts") or [],
+                extracted.get("pdfplumber_page_texts") or [],
+            )
+        if abstract and self._has_suspicious_latin_letter_spacing(abstract):
+            spacing_corrupted = True
+            abstract = None
         if not abstract:
+            layout_pages = extracted.get("layout_page_texts") or []
+            text_pages = extracted.get("pdfplumber_page_texts") or extracted.get("page_texts") or []
+            if layout_pages and text_pages:
+                abstract = self._labeled_layout_abstract(text_pages[0], layout_pages[0])
+        if abstract and self._has_suspicious_latin_letter_spacing(abstract):
+            spacing_corrupted = True
+            abstract = None
+        if not abstract and allow_unlabelled:
             page_texts = extracted.get("page_texts") or []
-            if page_texts:
+            for page_text in page_texts:
                 for title in titles:
-                    abstract = self._unlabelled_text_front_page_abstract(page_texts[0], title)
+                    abstract = self._unlabelled_text_front_page_abstract(page_text, title)
                     if abstract:
                         break
-        if not abstract:
+                if abstract:
+                    break
+        if abstract and self._has_suspicious_latin_letter_spacing(abstract):
+            spacing_corrupted = True
+            abstract = None
+        if not abstract and allow_unlabelled:
             layout_pages = extracted.get("layout_page_texts") or []
             if layout_pages:
                 for title in titles:
                     abstract = self._unlabelled_front_page_abstract(layout_pages[0], title)
                     if abstract:
                         break
+        if abstract and self._has_suspicious_latin_letter_spacing(abstract):
+            spacing_corrupted = True
+            abstract = None
         if not abstract:
+            text_fallback = self._companion_source_text_abstract(
+                matches[0], metadata, root, titles, allow_unlabelled=allow_unlabelled
+            )
+            if text_fallback and text_fallback.get("abstract"):
+                return text_fallback
+
             ocr_result = self._extract_pdf(
-                str(pdf_path), ocr=True, max_pages=self.PDF_ABSTRACT_SCAN_PAGES
+                str(source_file), ocr=True, max_pages=self.PDF_ABSTRACT_SCAN_PAGES
             )
             if not ocr_result.get("success"):
                 return {
@@ -937,11 +1686,25 @@ class Summarizer:
                     "error": str(ocr_result.get("error") or "PDF OCR 失败"),
                     "error_code": "source-pdf-ocr-failed",
                 }
-            ocr_text = "\n".join(
+            ocr_pages = [
                 str(page.get("text") or "") for page in ocr_result.get("image_ocr") or []
-            )
-            abstract = self._abstract_section(ocr_text)
+            ]
+            abstract = self._pdf_text_abstract(ocr_pages)
+            if abstract and self._has_suspicious_latin_letter_spacing(abstract):
+                spacing_corrupted = True
+                abstract = None
         if not abstract:
+            if spacing_corrupted:
+                ocr_note = str(ocr_result.get("image_ocr_error") or "")
+                message = "PDF 摘要文本存在连续孤立拉丁字母，疑似词内空格损坏；该候选未作为模型证据。"
+                if ocr_note:
+                    message = f"{message} OCR 回退不可用：{ocr_note}"
+                return {
+                    "abstract": None,
+                    "path": Path(raw_path).as_posix(),
+                    "error": message,
+                    "error_code": "source-pdf-text-spacing-corrupted",
+                }
             return {
                 "abstract": None,
                 "path": Path(raw_path).as_posix(),
@@ -1005,18 +1768,66 @@ class Summarizer:
             }
 
         bibliography = self._bibliography(item)
+        item_type = bibliography.get("zotero_item_type") or "unknown"
+        if self._source_type(str(item_type), bibliography.get("title") or "") is None:
+            return {
+                "success": False,
+                "action": "summarize",
+                "item_key": item["key"],
+                "bibliography": bibliography,
+                "error": f"unsupported Zotero item type for academic source summary: {item_type}",
+                "errors": [{"code": "unsupported-zotero-item-type", "message": "该 Zotero 原生类型不支持生成学术 source 摘要"}],
+            }
         attachment = manager.pdf(item["key"])
-        argument_abstract = str(abstract or "").strip()
-        zotero_abstract = str((item.get("data") or {}).get("abstractNote") or "").strip()
-        zotero_abstract_truncated = bool(zotero_abstract and re.search(r"(?:\.{3,}|…+|⋯+)\s*$", zotero_abstract))
+        argument_abstract = self._normalize_abstract(abstract)
+        raw_zotero_abstract = (item.get("data") or {}).get("abstractNote")
+        zotero_abstract_missing_sentinel = self._is_abstract_sentinel(raw_zotero_abstract)
+        zotero_abstract = self._normalize_abstract(raw_zotero_abstract)
+        zotero_abstract_truncated = self._abstract_appears_truncated(zotero_abstract)
+        zotero_abstract_ocr_corrupted = self._abstract_appears_ocr_corrupted(zotero_abstract)
+        zotero_abstract_non_substantive = self._is_non_substantive_abstract(
+            zotero_abstract,
+            title=bibliography.get("title"),
+        )
+        usable_zotero_abstract = (
+            zotero_abstract
+            if not zotero_abstract_truncated and not zotero_abstract_ocr_corrupted
+            and not zotero_abstract_non_substantive
+            else ""
+        )
+        zotero_abstract_brief = self._is_brief_abstract(usable_zotero_abstract)
         source_evidence = None
-        if not argument_abstract and (not zotero_abstract or zotero_abstract_truncated):
-            source_evidence = self._bound_source_abstract(manager, item["key"])
+        if not argument_abstract and (
+            not zotero_abstract or zotero_abstract_truncated or zotero_abstract_ocr_corrupted
+            or zotero_abstract_non_substantive or zotero_abstract_brief
+        ):
+            source_evidence = self._bound_source_abstract(
+                manager,
+                item["key"],
+                allow_unlabelled=not zotero_abstract_non_substantive,
+            )
         source_abstract = source_evidence.get("abstract") if source_evidence else None
-        usable_zotero_abstract = zotero_abstract if not zotero_abstract_truncated else ""
-        evidence = argument_abstract or usable_zotero_abstract or source_abstract or ""
+        source_abstract_ocr_corrupted = self._abstract_appears_ocr_corrupted(source_abstract or "")
+        if source_abstract_ocr_corrupted and source_evidence:
+            source_evidence = {
+                **source_evidence,
+                "abstract": None,
+                "error": "绑定来源文件中的摘要文本疑似含有 PDF 提取损坏，未将其用于生成摘要",
+                "error_code": "source-abstract-ocr-corrupted",
+            }
+            source_abstract = None
+        zotero_abstract_incomplete_vs_source = bool(
+            not argument_abstract
+            and usable_zotero_abstract
+            and zotero_abstract_brief
+            and source_abstract
+            and self._source_abstract_is_materially_richer(source_abstract, usable_zotero_abstract)
+        )
+        use_source_abstract = bool(source_abstract and (not usable_zotero_abstract or zotero_abstract_incomplete_vs_source))
+        evidence = argument_abstract or (source_abstract if use_source_abstract else usable_zotero_abstract) or ""
         abstract_source = (
             "argument_abstract" if argument_abstract else
+            f"source_{source_evidence.get('source_type', 'pdf')}_abstract" if use_source_abstract and source_evidence else
             "zotero_abstract" if usable_zotero_abstract else
             f"source_{source_evidence.get('source_type', 'pdf')}_abstract" if source_abstract and source_evidence else None
         )
@@ -1024,11 +1835,15 @@ class Summarizer:
             "success": False,
             "action": "summarize",
             "item_key": item["key"],
-            "input_priority": ["argument_abstract", "zotero_abstract", "bound_source_pdf_or_text_abstract"],
+            "input_priority": ["argument_abstract", "zotero_abstract", "bound_source_pdf_text_or_xml_abstract"],
             "abstract_source": abstract_source,
             "zotero_abstract": zotero_abstract or None,
             "zotero_abstract_truncated": zotero_abstract_truncated,
-            "abstract_evidence_path": source_evidence.get("path") if source_abstract and source_evidence else None,
+            "zotero_abstract_ocr_corrupted": zotero_abstract_ocr_corrupted,
+            "source_abstract_ocr_corrupted": source_abstract_ocr_corrupted,
+            "zotero_abstract_non_substantive": zotero_abstract_non_substantive,
+            "zotero_abstract_incomplete_vs_source": zotero_abstract_incomplete_vs_source,
+            "abstract_evidence_path": source_evidence.get("path") if use_source_abstract and source_evidence else None,
             "yaml": self._yaml(item, bibliography, attachment, evidence),
             "bibliography": bibliography,
             "abstract": evidence or None,
@@ -1039,16 +1854,40 @@ class Summarizer:
             "errors": [],
         }
         if not evidence:
-            result["error"] = (
-                "Zotero abstract appears truncated and no complete abstract was found in the uniquely bound source PDF or TXT; provide a verified --abstract"
-                if zotero_abstract_truncated else
-                "No abstract found in Zotero or the uniquely bound source PDF/TXT; provide --abstract to summarize"
-            )
+            if zotero_abstract_truncated:
+                result["error"] = (
+                    "Zotero abstract appears truncated and no complete abstract was found in the uniquely bound source PDF, TXT, or XML; provide a verified --abstract"
+                )
+            elif zotero_abstract_ocr_corrupted:
+                result["error"] = (
+                    "Zotero abstract appears OCR-corrupted and no clean abstract was found in the uniquely bound source PDF, TXT, or XML; provide a verified --abstract"
+                )
+            elif zotero_abstract_non_substantive:
+                result["error"] = (
+                    "Zotero abstract contains only a section listing and no substantive abstract was found in the uniquely bound source PDF, TXT, or XML; provide a verified --abstract"
+                )
+            else:
+                result["error"] = "No abstract found in Zotero or the uniquely bound source PDF/TXT/XML; provide --abstract to summarize"
             result["errors"].append(result["error"])
             if zotero_abstract_truncated:
                 result["errors"].append({
                     "code": "zotero-abstract-truncated",
-                    "message": "Zotero abstract ends with an ellipsis; it was not used as complete evidence.",
+                    "message": "Zotero abstract appears truncated; it was not used as complete evidence.",
+                })
+            if zotero_abstract_ocr_corrupted:
+                result["errors"].append({
+                    "code": "zotero-abstract-ocr-corrupted",
+                    "message": "Zotero abstract appears OCR-corrupted; it was not used as complete evidence.",
+                })
+            if zotero_abstract_non_substantive:
+                result["errors"].append({
+                    "code": "zotero-abstract-non-substantive",
+                    "message": "Zotero abstract is a section listing rather than substantive summary evidence.",
+                })
+            if zotero_abstract_missing_sentinel:
+                result["errors"].append({
+                    "code": "zotero-abstract-missing-sentinel",
+                    "message": "Zotero abstract contains a null-like sentinel rather than summary text.",
                 })
             if source_evidence and source_evidence.get("error"):
                 result["errors"].append({
@@ -1068,6 +1907,105 @@ class Summarizer:
         result["deepseek"]["success"] = True
         result["success"] = True
         return result
+
+    @staticmethod
+    def _normalize_abstract(value: object) -> str:
+        """Treat common serialized null markers as missing abstract values."""
+        text = str(value or "").strip()
+        if Summarizer._is_abstract_sentinel(text):
+            return ""
+        return text
+
+    @staticmethod
+    def _abstract_appears_truncated(text: str) -> bool:
+        if not text:
+            return False
+        if re.search(r"(?:展开全部|显示全部|阅读全文|继续阅读)", text, re.IGNORECASE):
+            return True
+        if re.search(r"(?:\.{3,}|…+|⋯+)\s*$", text):
+            return True
+
+        pairs = {"(": ")", "[": "]", "{": "}", "（": "）", "［": "］", "【": "】"}
+        reverse_pairs = {closer: opener for opener, closer in pairs.items()}
+        openers = []
+        for char in text:
+            if char in pairs:
+                openers.append(char)
+            elif char in reverse_pairs and openers and openers[-1] == reverse_pairs[char]:
+                openers.pop()
+        if openers:
+            return True
+
+        # A one-letter suffix after a hyphen is a common mid-word truncation.
+        if re.search(r"\b[A-Za-z]{2,}[-‐‑–][A-Za-z]\s*$", text):
+            return True
+
+        # Common Chinese conjunctions and unfinished phrase heads signal a cut-off abstract.
+        return bool(re.search(r"(?:共同|并且|以及|包括|例如|其中|及其|或者|和|与|及|或|但|而|当|在|对|为|是|的)\s*$", text))
+
+    @staticmethod
+    def _is_abstract_sentinel(value: object) -> bool:
+        return str(value or "").strip().casefold() in {"null", "none", "undefined", "n/a", "na", "nil"}
+
+    @staticmethod
+    def _is_non_substantive_abstract(text: str, title: str | None = None) -> bool:
+        normalized = " ".join(str(text or "").split())
+        if re.match(
+            r"^(?:this\s+)?(?:chapter|book|article|report)\s+contains\s+(?:sections?|chapters?)\s+titled\s*:",
+            normalized,
+            re.IGNORECASE,
+        ):
+            return True
+
+        title_text = " ".join(str(title or "").casefold().split())
+        if any(term in title_text for term in ("biography", "autobiography", "memoir", "传记", "自传", "回忆录")):
+            return False
+
+        chinese_biography_markers = (
+            r"(?:出生于|生于)",
+            r"毕业于",
+            r"获[^。；]{0,24}(?:博士|硕士)学位",
+            r"(?:曾任|现任|任)[^。；]{0,32}(?:教授|研究员|主席|主任|院长)",
+            r"\b\d{4}\s*[—–-]\s*\d{4}\b",
+            r"(?:社会学家|心理学家|历史学家|教育学家|作家)",
+        )
+        if sum(bool(re.search(pattern, normalized)) for pattern in chinese_biography_markers) >= 3:
+            return True
+
+        english_biography_markers = (
+            r"\bborn\s+(?:in|on)\b",
+            r"\bgraduated\s+from\b",
+            r"\b(?:received|earned)\s+(?:his|her|their)\s+(?:ph\.?d\.?|doctorate|master'?s degree)\b",
+            r"\b(?:served|worked)\s+as\s+(?:a|an)\s+(?:professor|researcher|chair|president)\b",
+            r"\bprofessor\s+at\b",
+            r"\b\d{4}\s*[—–-]\s*\d{4}\b",
+        )
+        return sum(bool(re.search(pattern, normalized, re.IGNORECASE)) for pattern in english_biography_markers) >= 3
+
+    @staticmethod
+    def _abstract_sentence_count(text: str) -> int:
+        return len(re.findall(r"[.!?。！？](?:\s|$)", str(text or "").strip()))
+
+    @classmethod
+    def _is_brief_abstract(cls, text: str) -> bool:
+        return bool(text) and len(text) <= cls.BRIEF_ZOTERO_ABSTRACT_MAX_CHARS and cls._abstract_sentence_count(text) <= 2
+
+    @classmethod
+    def _source_abstract_is_materially_richer(cls, candidate: str, zotero_abstract: str) -> bool:
+        if len(candidate) < cls.RICHER_SOURCE_ABSTRACT_MIN_CHARS:
+            return False
+        if len(candidate) < len(zotero_abstract) * 2:
+            return False
+        return cls._abstract_sentence_count(candidate) >= cls._abstract_sentence_count(zotero_abstract) + 2
+
+    @staticmethod
+    def _abstract_appears_ocr_corrupted(text: str) -> bool:
+        normalized = " ".join(str(text or "").split())
+        if len(normalized) < 80:
+            return False
+        known_compounds = {"alpha", "beta", "covid", "delta", "gamma", "model", "phase", "study", "version"}
+        candidates = re.findall(r"\b([a-z]{3,})\d+([a-z]{2,})\b", normalized)
+        return any(prefix.casefold() not in known_compounds for prefix, _suffix in candidates)
 
 
 def _first(content: str, key: str) -> str | None:

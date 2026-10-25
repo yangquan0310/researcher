@@ -39,9 +39,79 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         system_prompt = payload["messages"][0]["content"]
         self.assertIn("最重要的结论或发现", system_prompt)
         self.assertIn("不能只复述研究主题、目的或比较设计", system_prompt)
+        self.assertIn("硬上限 80 字", system_prompt)
         self.assertIn("摘要未提供结果时，不得推断或补造", system_prompt)
+        self.assertIn("不得概括为‘20种量表’", system_prompt)
         self.assertIn("assertiveness 应译为“主张性”", system_prompt)
         self.assertIn("不得译为“自信”", system_prompt)
+
+    def test_overlong_one_sentence_summary_is_compressed_without_truncation(self):
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+        long_summary = "本研究的结果显示多个风险因素与学习倦怠之间存在显著关联，且相关心理变量可能发挥中介作用。" * 2
+        expected = "累积生态风险可经消极自我图式和网络成瘾关联高职生学习倦怠。"
+        responses = [
+            {"choices": [{"message": {"content": json.dumps({
+                "one_sentence_summary": long_summary,
+                "key_points": ["研究发现风险与学习倦怠相关。"],
+            }, ensure_ascii=False)}}]},
+            {"choices": [{"message": {"content": json.dumps({
+                "one_sentence_summary": expected,
+                "key_points": ["研究发现风险与学习倦怠相关。"],
+            }, ensure_ascii=False)}}]},
+        ]
+
+        with patch.object(Summarizer, "_deepseek_completion", side_effect=responses) as complete:
+            result = summarizer._call_deepseek("已核验摘要")
+
+        self.assertEqual(complete.call_count, 2)
+        self.assertEqual(result["one_sentence_summary"], expected)
+        self.assertLessEqual(Summarizer._summary_character_count(result["one_sentence_summary"]), 80)
+        repair_request = complete.call_args_list[1].args[3]
+        repair_prompt = "\n".join(message["content"] for message in repair_request["messages"])
+        self.assertIn("目标不超过 60 个非空白字符", repair_prompt)
+        self.assertIn("不得超过 80 个", repair_prompt)
+        self.assertNotEqual(result["one_sentence_summary"], long_summary[:80])
+
+    def test_overlong_summary_recovers_after_two_unsuccessful_compression_retries(self):
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+        long_summary = "本研究调查发现风险因素与心理健康结果之间存在广泛且复杂的关联。" * 3
+        long_response = {"choices": [{"message": {"content": json.dumps({
+            "one_sentence_summary": long_summary,
+            "key_points": ["研究发现变量之间存在关联。"],
+        }, ensure_ascii=False)}}]}
+        expected = "累积生态风险通过消极自我图式与网络成瘾增加高职生学习倦怠风险。"
+        valid_response = {"choices": [{"message": {"content": json.dumps({
+            "one_sentence_summary": expected,
+            "key_points": ["研究发现变量之间存在关联。"],
+        }, ensure_ascii=False)}}]}
+
+        with patch.object(
+            Summarizer,
+            "_deepseek_completion",
+            side_effect=[long_response, long_response, long_response, valid_response],
+        ) as complete:
+            result = summarizer._call_deepseek("已核验摘要")
+
+        self.assertEqual(complete.call_count, 4)
+        self.assertEqual(result["one_sentence_summary"], expected)
+
+    def test_overlong_summary_is_rejected_after_three_compression_retries(self):
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
+        long_summary = "本研究调查发现风险因素与心理健康结果之间存在广泛且复杂的关联。" * 3
+        response = {"choices": [{"message": {"content": json.dumps({
+            "one_sentence_summary": long_summary,
+            "key_points": ["研究发现变量之间存在关联。"],
+        }, ensure_ascii=False)}}]}
+
+        with patch.object(
+            Summarizer,
+            "_deepseek_completion",
+            side_effect=[response, response, response, response],
+        ) as complete:
+            with self.assertRaisesRegex(RuntimeError, "after 3 compression retries"):
+                summarizer._call_deepseek("已核验摘要")
+
+        self.assertEqual(complete.call_count, 4)
 
 
 if __name__ == "__main__":
