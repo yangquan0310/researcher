@@ -969,7 +969,7 @@ class WikiSourceManager:
 
     def zotero_inventory(self, collection_key: str | None = None) -> tuple[list[dict], dict]:
         """通过 Zotero Web API 分页读取全部顶层书目。"""
-        base_path = f"/collections/{urllib.parse.quote(collection_key)}/items" if collection_key else "/items"
+        base_path = f"/collections/{urllib.parse.quote(collection_key)}/items/top" if collection_key else "/items/top"
         failures: list[str] = []
         try:
             records: list[dict] = []
