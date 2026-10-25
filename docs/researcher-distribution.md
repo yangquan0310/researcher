@@ -12,6 +12,7 @@
 - `dist/skills/researcher/` 只保留安装所需的 `SKILL.md`、`config.json`、`references/`、`assets/` 与 `scripts/`，不包含凭据文件、缓存字节码或平台专属内容。
 - 建议本地安装副本为 `~/.agents/skills/researcher/`，与 `dist/skills/researcher/` 同步。
 - `config.json` 保存公开默认值，私有凭据由进程环境变量或本地 `.env` 提供，进程变量优先；MCP 凭据由相应 MCP 服务管理。
+- 已声明支持的环境变量可覆盖相应公开默认值；`summarize.model` 是例外，只从 `config.json` 读取，不读取 `SUMMARIZE_MODEL`。摘要模型缺失时应明确报错。
 - 发布包不包含 `.env`；安装时保留用户已有 `.env`。
 - 公开文档不写真实密钥和机器绑定绝对路径。
 - `manage.wiki_root` 是管理模块的知识库路径，进程中的 `WIKI_ROOT` 可覆盖；检索模块不读取或写入 wiki。
