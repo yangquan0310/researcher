@@ -5,43 +5,43 @@ metadata:
   dependencies:
     environment:
       - name: JINA_API_KEY
-        required: true
+        required: false
         used_by: Jina MCP 的网页阅读、搜索与内容提取
         value_from: Jina MCP 宿主进程环境变量
       - name: EXA_API_KEY
-        required: true
+        required: false
         used_by: Exa MCP 的语义网页检索与研究型发现
         value_from: Exa MCP 宿主进程环境变量
       - name: TAVILY_API_KEY
-        required: true
+        required: false
         used_by: Tavily MCP 的联网检索与结果补充
         value_from: Tavily MCP 宿主进程环境变量
       - name: SEMANTIC_SCHOLAR_API_KEY
-        required: true
+        required: false
         used_by: "scripts/main.py search --source semantic_scholar"
-        value_from: researcher 宿主进程环境变量
+        value_from: 私有 .env 或 researcher 宿主进程环境变量
       - name: ZOTERO_USER_ID
-        required: true
+        required: false
         used_by: "scripts/main.py manage push --yes"
-        value_from: researcher 宿主进程环境变量
+        value_from: 私有 .env 或 researcher 宿主进程环境变量
       - name: ZOTERO_API_KEY
-        required: true
+        required: false
         used_by: Zotero Web API 的条目、笔记、全文索引与标签同步
-        value_from: researcher 宿主进程环境变量
+        value_from: 私有 .env 或 researcher 宿主进程环境变量
       - name: SUMMARIZE_API_KEY
-        required: true
+        required: false
         used_by: "scripts/main.py manage summarize"
         value_from: 私有 .env 或 researcher 宿主进程环境变量
       - name: RESEARCHER_WEBDAV_URL
-        required: true
+        required: false
         used_by: Zotero WebDAV 文件夹地址
         value_from: 私有 .env 或 researcher 宿主进程环境变量
       - name: RESEARCHER_WEBDAV_USER
-        required: true
+        required: false
         used_by: WebDAV 文件传输用户名
         value_from: 私有 .env 或 researcher 宿主进程环境变量
       - name: RESEARCHER_WEBDAV_PASSWORD
-        required: true
+        required: false
         used_by: WebDAV 文件传输凭据
         value_from: 私有 .env 或 researcher 宿主进程环境变量
     local_paths:
@@ -102,7 +102,7 @@ metadata:
 - Zotero Web API 负责条目、子笔记、全文索引、标签和元数据同步。
 - 从 Zotero 创建一对一 `sources/` 页面，并对齐已绑定的 Zotero item 与来源页属性；多来源 `syntheses/` 由本地 source 链接组成。
 - 维护 wiki 的 `sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/` 与 `raw/` 结构，检查本地链接、YAML 及 Zotero 与 source 的绑定。
-- 坚果云通过 HTTPS WebDAV 传递普通附件，并保存 Zotero 存储型附件的 `.zip/.prop` 包；下载必须指定并落入 `raw/`。
+- 通过 HTTPS WebDAV 传递普通附件，并保存 Zotero 存储型附件的 `.zip/.prop` 包；下载必须指定并落入 `raw/`。
 - 下载目标为 PDF 时，Researcher 会校验 `%PDF-` 文件头；遇到 HTML 防护页或其他非 PDF 响应会失败关闭，不写入或覆盖目标文件。
 - 普通 URL 下载遇到连接中断或不完整响应时，最多自动重试 2 次；验证内容前不会写入目标文件。
 - 使用 Obsidian CLI 读取、编辑、追加笔记内容，维护属性、标签、任务和反向链接。
@@ -158,58 +158,16 @@ python skills/scripts/main.py manage summarize --item-key RM4V9XK8
 - 只接受边界清楚、内容充分的摘要；不把引言、页眉、版权文字或正文片段当作摘要。无法核验时返回结构化错误，不调用模型猜补。
 - 一句话总结用中文概括核心发现或主张，控制在 30–80 字；关键内容列 3–7 条。不得超出摘要证据或夸大判断。超长时先常规压缩、再最终压缩，仍不合格则报错，不直接截断。
 - 保留已核验且与 Zotero 原生类型兼容的 `zotero_type`；新建候选类型只作线索。不支持的条目类型返回 `unsupported-zotero-item-type`。
-- PDF/TXT/XML 提取细则和异常案例见 `references/distribution.md` 与命令手册；本节只列使用边界。
+- 输入输出、证据选择、文件提取和错误边界见 [`references/summarize-tool-reference.md`](references/summarize-tool-reference.md)。
 
 
 ### manager 与 Zotero 同步
 
-source YAML 可显式声明 `zotero_abstract`，与 Zotero `abstractNote` 双向对齐；只写入从原文核验过的完整摘要，`push` 先预览并在 `--yes` 后执行回读验证。
-
-需要同步 Zotero 日期时，可在 source YAML 显式声明 `zotero_date`；它与 Zotero `date` 字段双向对齐，原样传递日期字符串，不推断年份。更改前须依据题名页或正式出版记录核验，并先预览 push。
-
-`manager` 负责 wiki 结构检查、source 管理、Zotero item 属性对齐与 WebDAV 附件传递。各命令的输入、输出字段和检查边界见 [`references/manage-tool-reference.md`](references/manage-tool-reference.md)：
-
-```powershell
-python skills/scripts/main.py manage stats
-python skills/scripts/main.py manage validate
-python skills/scripts/main.py manage lint
-python skills/scripts/main.py manage list
-python skills/scripts/main.py manage get --source-id source.example
-python skills/scripts/main.py manage filter --has-zotero-key true
-python skills/scripts/main.py manage add --item-key TSGZHJMK --dry-run
-python skills/scripts/main.py manage pull --source-file sources/example.md
-python skills/scripts/main.py manage pull --source-file sources/example.md --yes
-python skills/scripts/main.py manage push --item-key TSGZHJMK
-python skills/scripts/main.py manage push --item-key TSGZHJMK --yes
-python skills/scripts/main.py manage upload --file-path <pdf-path>
-python skills/scripts/main.py manage upload --file-path <pdf-path> --remote-path raw/<filename>.pdf
-python skills/scripts/main.py manage upload --file-path <pdf-path> --attachment-key ABCD1234 --yes
-python skills/scripts/main.py manage download --remote-url <webdav-url> --target-path raw/<filename>.pdf
-python skills/scripts/main.py manage download --remote-url <publisher-download-url> --referer <same-origin-article-url> --target-path raw/<filename>.pdf
-python skills/scripts/main.py manage download --attachment-key ABCD1234 --target-path raw/<filename>.pdf
-python skills/scripts/main.py manage audit --scope all
-python skills/scripts/main.py manage remove --keep-item-key ABCD2345 --remove-item-key EFGH6789 --dry-run
-python skills/scripts/main.py manage merge --keep-item-key ABCD2345 --remove-item-key EFGH6789 --dry-run
-python skills/scripts/main.py manage reparent --attachment-key ABCD1234 --from-parent-item-key EFGH5678 --parent-item-key IJKL9012 --dry-run
-python skills/scripts/main.py manage detach --attachment-key ABCD1234 --from-parent-item-key EFGH5678 --dry-run
-python skills/scripts/main.py manage backfill --scope all --dry-run
-python skills/scripts/main.py manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
-python skills/scripts/main.py manage refresh --source-file sources/example.md --dry-run
-python skills/scripts/main.py manage publish --source-file sources/example.md --ris metadata.ris --dry-run
-python skills/scripts/main.py manage tag --dry-run
-```
-
-`manage pull` 从 Zotero 顶层 item 拉取属性到唯一绑定的 source YAML；`manage push` 从该 source YAML 更新 Zotero item 的对应字段。两者默认只预览，`--yes` 才写入；不传输笔记正文、Zotero 子笔记或附件。映射包含可选的 `zotero_pmid` ↔ Zotero `PMID`，其值须为纯数字；需要明确对齐作者、编者、译者等角色时，可在 source 中显式声明 `zotero_creators`，按 Zotero creator 对象格式保留 `creatorType`、姓名字段、角色与顺序。source YAML 的单字段姓名使用 `firstName: ""` 与完整 `lastName`；pull/push 会分别与 Web API 的 `name` 形式转换，并按姓名语义比较，避免等价值反复产生差异。旧 YAML 中的 `name` 和 `fieldMode` 可读入兼容。需要对齐原生类型或会议论文元数据时，可在 source 中显式声明 `zotero_item_type`、`zotero_proceedings_title`、`zotero_conference_name` 和 `zotero_event_place`；`zotero_type` 仍仅表示 source 内容分类。新增的可选字段只对已声明它们的 source 执行 pull。push 对原生类型变更先校验目标类型字段兼容性，对 creators 按当前 Zotero item 类型校验角色；随后使用带版本条件的局部更新，只发送变更字段并回读。空字段默认跳过，确需清除 Zotero 映射属性时，必须显式指定 `manage push --clear-field <source YAML 字段>`，且 source 对应字段为空，先检查预览再加 `--yes`。Zotero 多值 ISSN 默认冲突阻断；只有核实 source 保存完整权威 ISSN 列表后，才可用 `--replace-issn` 显式替换整组值，并先预览再与 `--yes` 一起执行。
-
-`audit` 只读核对 Zotero 条目与 `sources/` 的双向绑定；`syntheses/` 是本地 source 的整合，其 wikilink 由 `lint` 检查。Zotero 不可访问时返回 `blocked`，不得视为一致。所有 `manage` 命令均返回标准 JSON 信封；`success` 只表示命令执行状态，`consistent` 表示一致性。`lint` 与 `validate` 的问题记录在 `consistent`，仅 `--strict` 会因一致性问题返回非零退出码。`backfill`、`bind`、`refresh`、`publish` 和 `tag` 默认不写入，必须先 `--dry-run` 预览，再用 `--yes` 确认。
-
-`manage remove` 是显式、单条的 Zotero 去重删除操作，不属于 `audit`。只有两条记录除 key、version 和系统创建/修改时间外的全部字段相同、强标识符一致、待移除条目无子项且未绑定 source 时，才能通过 `--yes` 按版本条件删除；随后核对活动列表与 Zotero 删除记录。它不自动合并字段、不迁移附件/子笔记、不修改 wiki 页面，也不提供按 DOI 批量删除。
-
-`manage merge` 用于处理强标识符确认相同、但元数据不完全相同的两条顶层记录。先 dry-run 查看字段合并预览；未显式选择保留方的非空冲突字段会阻止写入。待移除项有附件/子项或绑定 source 时失败关闭。确认后以 `--yes` 先合并字段并回读，再按版本条件删除重复项并回读验证；不迁移子项、不修改 source、不批量按 DOI 合并。
-
-`manage reparent` 只更改单个 Zotero 附件的父书目项。必须精确提供当前父项和目标父项 key；默认预览，使用 `--yes` 后只按附件版本条件更新 `parentItem` 并回读。它不覆盖、传输或删除附件文件。
-
-`manage detach` 用于把错挂在书目项下的存储型文件附件解除父子关系，使其成为 Zotero 顶层附件。必须精确提供附件 key 和预期当前父项 key；仅接受 Zotero 支持作为顶层项的文件附件类型。默认预览，使用 `--yes` 后按附件版本条件将 `parentItem` 设为 `false` 并回读验证；不传输、覆盖或删除附件文件。只有确认附件身份和当前父项后才执行。
+- `manage validate` 查核心结构，`manage lint` 查 YAML 和链接，`manage audit --scope all` 查 Zotero item 与 source 的绑定；`success` 不等于 `consistent`。
+- `manage pull` 从已唯一绑定的 Zotero item 对齐 source YAML，`manage push` 反向更新已核实字段；默认预览，写入须 `--yes`。两者不传输正文、Zotero 子笔记或附件。
+- `manage add/backfill/bind/refresh/publish/tag` 处理来源页和 Zotero 互通；先按各命令的预览选项核查，再确认写入。
+- `manage remove/merge/reparent/detach` 只对明确指定的 Zotero 条目或附件执行受控操作；核对身份、依赖和版本后再 `--yes`，不做模糊匹配或批量删除。
+- `manage upload/download` 处理 WebDAV 文件与附件；下载到 wiki 的 `raw/`。完整参数、返回字段和安全限制见 [`references/manage-tool-reference.md`](references/manage-tool-reference.md)。
 
 ### Obsidian 笔记操作
 
