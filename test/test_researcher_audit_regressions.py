@@ -335,7 +335,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             }
             manager.zotero_inventory = lambda collection_key=None: ([item, {**item, "key": "ITEM0002", "title": "orphan", "data": {"itemType": "book", "title": "orphan", "tags": []}}], {"zotero_access": "mock", "zotero_total": 2})
 
-            result = InteroperabilityManager(manager).audit()
+            result = InteroperabilityManager(manager).audit(detailed=True)
 
             self.assertTrue(result["success"])
             self.assertFalse(result["consistent"])
@@ -359,7 +359,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             )
             manager.zotero_inventory = lambda collection_key=None: ([], {"zotero_access": "mock", "zotero_total": 0})
 
-            result = InteroperabilityManager(manager).audit()
+            result = InteroperabilityManager(manager).audit(detailed=True)
 
             self.assertFalse(result["consistent"])
             self.assertEqual(
