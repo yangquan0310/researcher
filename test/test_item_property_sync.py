@@ -156,6 +156,27 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertEqual(result["items"][0]["changes"]["zotero_pmid"]["after"], "9248053")
 
+    def test_pull_accepts_short_numeric_pubmed_id(self):
+        self.item["data"]["PMID"] = "14"
+
+        result = self.manager.pull(source_file="sources/example.md")
+
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["items"][0]["changes"]["zotero_pmid"]["after"], "14")
+
+    def test_push_accepts_short_numeric_pubmed_id(self):
+        self.source.write_text(
+            self.source.read_text(encoding="utf-8").replace(
+                "zotero_doi:", "zotero_pmid: '14'\nzotero_doi:"
+            ),
+            encoding="utf-8",
+        )
+
+        result = self.manager.push(source_file="sources/example.md")
+
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["items"][0]["changes"]["PMID"]["after"], "14")
+
     def test_pull_previews_zotero_date_only_when_declared(self):
         self.item["data"]["date"] = "2021"
         self.source.write_text(

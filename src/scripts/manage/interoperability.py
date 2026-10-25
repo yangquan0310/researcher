@@ -18,11 +18,11 @@ CHILD_TYPES = {"attachment", "note", "annotation"}
 KEY_RE = re.compile(r"^[A-Z0-9]{8}$")
 DOI_RE = re.compile(r"(?:doi:\s*|https?://(?:dx\.)?doi\.org/)?(10\.\d{4,9}/[-._;()/:<>a-z0-9]+)", re.I)
 ARXIV_RE = re.compile(r"(?:arxiv:\s*)?((?:\d{4}\.\d{4,5}|[a-z-]+/\d{7})(?:v\d+)?)", re.I)
-PMID_RE = re.compile(r"(?:pmid:\s*)?(\d{4,10})", re.I)
+PMID_RE = re.compile(r"(?:pmid:\s*)?(\d{1,10})", re.I)
 ISBN_RE = re.compile(r"(?:isbn(?:-1[03])?:?\s*)?([0-9Xx][0-9Xx -]{8,20}[0-9Xx])")
 WIKILINK_RE = re.compile(r"!?(?:\[\[)([^\]|#]+)")
 ARXIV_CANDIDATE_RE = re.compile(r"\barxiv:\s*([^\s,;]+)", re.I)
-PMID_CANDIDATE_RE = re.compile(r"\bpmid:\s*(\d{4,10})", re.I)
+PMID_CANDIDATE_RE = re.compile(r"\bpmid:\s*(\d{1,10})", re.I)
 ISBN_CANDIDATE_RE = re.compile(r"\bisbn(?:-1[03])?:?\s*([0-9Xx][0-9Xx -]{8,20}[0-9Xx])", re.I)
 
 

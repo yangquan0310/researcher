@@ -575,7 +575,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             manager = self.manager(root)
             (root / "syntheses" / "review.md").write_text(
                 "---\npageType: synthesis\nid: synthesis.review\ntitle: review\n---\n"
-                "arXiv: 2401.12345\nPMID: 12345678\nISBN: 0-306-40615-2\n",
+                "arXiv: 2401.12345\nPMID: 12345678\nISBN: 0-306-40615-2\nPMID: 14\n",
                 encoding="utf-8",
             )
 
@@ -583,7 +583,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
             self.assertEqual(
                 {(row["kind"], row["line"]) for row in citations},
-                {("arxiv", 6), ("pmid", 7), ("isbn", 8)},
+                {("arxiv", 6), ("pmid", 7), ("isbn", 8), ("pmid", 9)},
             )
 
     def test_add_uses_inventory_compatible_item_reader(self):
