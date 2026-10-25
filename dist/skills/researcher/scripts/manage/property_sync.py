@@ -249,8 +249,8 @@ class ItemPropertySync:
                     value = normalize_doi(value)
                     if not value:
                         return self._error("pull", "invalid-zotero-doi", "Zotero item 的 DOI 不是有效 DOI；未更新 source")
-                if source_field == "zotero_pmid" and not re.fullmatch(r"\d{4,10}", value):
-                    return self._error("pull", "invalid-zotero-pmid", "Zotero item 的 PMID 必须为 4-10 位纯数字；未更新 source")
+                if source_field == "zotero_pmid" and not re.fullmatch(r"\d{1,10}", value):
+                    return self._error("pull", "invalid-zotero-pmid", "Zotero item 的 PMID 必须为 1-10 位纯数字；未更新 source")
                 if source_field == "zotero_issn":
                     existing = clean(meta.get(source_field))
                     if existing and self._issn_values(existing) <= self._issn_values(value):
@@ -386,8 +386,8 @@ class ItemPropertySync:
                 if not normalized:
                     return self._error("push", "invalid-doi", "source 的 zotero_doi 不是有效 DOI")
                 value = normalized
-            if source_field == "zotero_pmid" and not re.fullmatch(r"\d{4,10}", value):
-                return self._error("push", "invalid-pmid", "source 的 zotero_pmid 必须为 4-10 位纯数字")
+            if source_field == "zotero_pmid" and not re.fullmatch(r"\d{1,10}", value):
+                return self._error("push", "invalid-pmid", "source 的 zotero_pmid 必须为 1-10 位纯数字")
             if source_field == "zotero_issn":
                 source_values = self._issn_values(value)
                 item_values = self._issn_values(data.get(item_field))
