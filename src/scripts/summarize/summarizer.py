@@ -716,31 +716,74 @@ class Summarizer:
         midpoint = float(page.width) / 2
         labels = [
             word for word in words
-            if str(word.get("text", "")).strip().casefold() == "abstract"
+            if re.match(r"(?i)^abstract(?:[—–-].*)?$", str(word.get("text", "")).strip())
             and float(word.get("top", page.height)) < float(page.height) * 0.55
         ]
         for label in sorted(labels, key=lambda word: float(word.get("top", 0))):
             is_left = float(label.get("x0", 0)) < midpoint
-            keyword_words = [
+            column_words = [
                 word for word in words
                 if (float(word.get("x0", 0)) < midpoint) == is_left
-                and float(word.get("top", 0)) > float(label.get("top", 0))
+                and float(word.get("top", 0)) >= float(label.get("top", 0))
+            ]
+            keyword_words = [
+                word for word in column_words
+                if float(word.get("top", 0)) > float(label.get("top", 0))
                 and re.fullmatch(
                     r"(?:keywords?|key\s+words?|key\s+points?)",
                     str(word.get("text", "")).strip().rstrip(":：").casefold(),
                 )
             ]
             if not keyword_words:
-                continue
-            boundary = min(keyword_words, key=lambda word: float(word.get("top", 0)))
+                boundary = None
+            else:
+                boundary = min(keyword_words, key=lambda word: float(word.get("top", 0)))
+
+            end_top = float(boundary.get("top", 0)) if boundary else float(page.height)
+            abstract_words = [word for word in column_words if float(word.get("top", 0)) < end_top]
+            line_tops: list[float] = []
+            for word in sorted(abstract_words, key=lambda item: float(item.get("top", 0))):
+                top = float(word.get("top", 0))
+                if not line_tops or top - line_tops[-1] > 2.5:
+                    line_tops.append(top)
+            line_gaps = [
+                current - previous
+                for previous, current in zip(line_tops, line_tops[1:])
+                if 2.5 < current - previous <= 24
+            ]
+            paragraph_top = None
+            if line_gaps:
+                typical_gap = sorted(line_gaps)[len(line_gaps) // 2]
+                gap_threshold = max(16.0, typical_gap * 1.8)
+                for previous, current in zip(line_tops, line_tops[1:]):
+                    if current - previous <= gap_threshold:
+                        continue
+                    preceding = " ".join(
+                        str(word.get("text", ""))
+                        for word in abstract_words
+                        if float(word.get("top", 0)) < current
+                    )
+                    word_count = len(re.findall(r"[A-Za-z]+", preceding))
+                    sentence_count = len(re.findall(r"[.!?](?:\s|$)", preceding))
+                    if word_count >= 40 and sentence_count >= 2:
+                        paragraph_top = current
+                        break
+
             x0, x1 = (0, midpoint) if is_left else (midpoint, float(page.width))
             top = max(0, float(label.get("top", 0)) - 1)
-            bottom = min(float(page.height), float(boundary.get("bottom", boundary.get("top", 0))) + 1)
+            if paragraph_top is not None:
+                bottom = max(top + 1, paragraph_top - 1)
+            elif boundary:
+                bottom = min(float(page.height), float(boundary.get("bottom", boundary.get("top", 0))) + 1)
+            else:
+                continue
             try:
                 text = page.crop((x0, top, x1, bottom)).extract_text(x_tolerance=1.5) or ""
             except Exception:
                 continue
-            abstract = Summarizer._abstract_section(text)
+            abstract = Summarizer._abstract_section(
+                text + ("\nKeywords:" if paragraph_top is not None else "")
+            )
             if abstract:
                 return abstract
         return None
@@ -906,7 +949,8 @@ class Summarizer:
             body = re.sub(r"(?im)^[ \t]*All rights reserved\.?[ \t]*$", "", body)
         else:
             inline_start = re.search(
-                r"^[ \t]*(?:(?-i:Abstract)[ \t]+(?=(?-i:[A-Z])\S)|abstract[ \t]*[:：][ \t]*)"
+                r"^[ \t]*(?:(?-i:Abstract)[—–-][ \t]*|"
+                r"(?:(?-i:Abstract)[ \t]+(?=(?-i:[A-Z])\S)|abstract[ \t]*[:：][ \t]*))"
                 r"(?P<english_inline>\S.*)$|"
                 r"^[ \t]*[\[［【(（]?[ \t]*摘[ \t\u3000]*要[\]］】)）]?[ \t]*"
                 r"(?::|：|[ \t\u3000]+)(?P<chinese_inline>\S.*)$",

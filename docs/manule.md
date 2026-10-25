@@ -66,7 +66,7 @@ python src/scripts/main.py search --keyword "认知负荷" --sources cnki,semant
 
 Annual Reviews 等期刊的 PDF 可能在摘要后附有 “Review in Advance first posted on” 页脚和独立文章页码。解析器将该页脚作为摘要终止边界，并清除其前的独立页码，避免把出版信息、页眉或目录标题交给摘要模型。
 
-只读单篇来源摘要入口。输入 Zotero 顶层条目的 item key，读取题录、`abstractNote` 和 PDF 附件元数据；摘要缺失时从唯一绑定 source 的 `raw_path` PDF 前 12 页、全文 TXT 或明确摘要节点的 BioC/JATS XML 提取。PDF 解析兼容标题大小写的 `Abstract` 与大写句首同一行且无冒号的期刊摘要版式，但仍校验摘要长度、句数和结束边界；小写正文词 `abstract` 不会单独被当作标签。XML 不使用正文开头作为摘要回退，限制大小，仅剥离简单外部 DOCTYPE 引用，并拒绝实体声明和无法安全处理的 DTD。PDF/TXT/XML 摘要候选按各自边界规则通过长度与句数校验后，才交给 DeepSeek 生成结构化 JSON；返回 `abstract_evidence_path` 标明实际使用的文件。此命令不会创建或改写 source 页面。若 item key 唯一绑定既有 source，返回的 YAML 候选保留该页稳定 `id`、`createdAt`、别名、有效 `raw_path` 和其他扩展字段（弃用的 `sourceIds` 除外）；未唯一绑定时不得从重复页面中任意选择。
+只读单篇来源摘要入口。输入 Zotero 顶层条目的 item key，读取题录、`abstractNote` 和 PDF 附件元数据；摘要缺失时从唯一绑定 source 的 `raw_path` PDF 前 12 页、全文 TXT 或明确摘要节点的 BioC/JATS XML 提取。PDF 解析兼容标题大小写的 `Abstract`、连字符/破折号连接首词的 `Abstract—First`，以及大写句首同一行且无冒号的期刊摘要版式；双栏版面可按同一栏的行距和段落间隔识别摘要结束位置，避免相邻栏正文混入。候选仍须通过摘要长度、句数和结束边界校验；小写正文词 `abstract` 不会单独被当作标签。XML 不使用正文开头作为摘要回退，限制大小，仅剥离简单外部 DOCTYPE 引用，并拒绝实体声明和无法安全处理的 DTD。PDF/TXT/XML 摘要候选按各自边界规则通过长度与句数校验后，才交给 DeepSeek 生成结构化 JSON；返回 `abstract_evidence_path` 标明实际使用的文件。此命令不会创建或改写 source 页面。若 item key 唯一绑定既有 source，返回的 YAML 候选保留该页稳定 `id`、`createdAt`、别名、有效 `raw_path` 和其他扩展字段（弃用的 `sourceIds` 除外）；未唯一绑定时不得从重复页面中任意选择。
 
 ### 用法
 
