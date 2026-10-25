@@ -457,6 +457,31 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
 
         self.assertEqual(extracted, abstract)
 
+    def test_extracts_unlabelled_review_abstract_describing_a_comprehensive_survey(self):
+        title = "The state of research on ego identity: A review and appraisal: Part II"
+        abstract = (
+            "In the first part of this review (see Volume 7, Number 3 of this journal), a comprehensive survey of empirical research on ego identity was presented. "
+            "Special emphasis was given to the large number of studies employing James Marcia's identity status paradigm. "
+            "Research within this paradigm is recapitulated here by presenting empirical results which typify each of the four identity statuses: achievement, moratorium, foreclosure, and diffusion. "
+            "A detailed evaluation of the identity status paradigm itself follows. "
+            "Topics include the construct and external validity of the approach as a whole, the rationale and discriminant validity of the identity statuses, and the reliability of the Identity Status Interview. "
+            "Part II concludes by considering problems for future research and persisting methodological and substantive issues. "
+            "Finally, investigators are encouraged to study processes mediating identity formation; contemporary psychoanalytic conceptions of adolescent development are presented as one possible theoretical framework."
+        )
+        wrapped_abstract = abstract.replace("a comprehensive survey", "a com-\nprehensive survey", 1)
+        text = (
+            "Journal of Youth and Adolescence, Vol. 7, No. 4, 1978\n"
+            "The State of Research on Ego Identity: A Review\n"
+            "and Appraisal. Part II\n"
+            "Edmund Bourne 1\nReceived March 20, 1978\n\n"
+            f"{wrapped_abstract}\n"
+            "INTRODUCTION\nIn recent years empirical research on ego identity has been dominated by Marcia's concept.\n"
+        )
+
+        extracted = Summarizer._unlabelled_text_front_page_abstract(text, title)
+
+        self.assertEqual(extracted, abstract)
+
     def test_extracts_unlabelled_chinese_abstract_with_compound_sentences(self):
         title = "社会心理学的演化：一种学科制度视角"
         abstract = (

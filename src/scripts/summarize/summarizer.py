@@ -1141,14 +1141,16 @@ class Summarizer:
             r"^[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'’.-]+(?:\s+(?:[A-Z]\.?|[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'’.-]+)){1,4}$"
         )
         front_matter = re.compile(
-            r"\b(?:doi|received|accepted|published|copyright|issn|volume|issue|"
-            r"corresponding\s+author|keywords?)\b",
-            re.I,
+            r"(?i)^\s*(?:doi\b|received\b|accepted\b|published\b|copyright\b|issn\b|"
+            r"volume\b|issue\b|corresponding\s+author\b|keywords?\b)",
         )
 
         def looks_like_author_line(value: str) -> bool:
             cleaned = re.sub(r"[\u2000-\u200f\u202a-\u202e\u2060\ufeff]", "", value)
+            author_name = re.sub(r"\s+\d{1,2}\s*$", "", cleaned)
             compact_cjk = re.sub(r"\s+", "", cleaned)
+            author_tokens = author_line.findall(cleaned)
+            word_tokens = re.findall(r"\b[A-Za-z]+\b", cleaned)
             spaced_cjk_name = (
                 2 <= len(compact_cjk) <= 4
                 and re.fullmatch(r"[\u4e00-\u9fff]+", compact_cjk)
@@ -1162,10 +1164,11 @@ class Summarizer:
                     spaced_cjk_name
                     or
                     (
-                        len(author_line.findall(cleaned)) >= 4
+                        len(author_tokens) >= 4
+                        and len(author_tokens) / max(1, len(word_tokens)) >= 0.6
                         and ("," in cleaned or "&" in cleaned or re.search(r"\band\b", cleaned, re.I))
                     )
-                    or individual_author.fullmatch(cleaned)
+                    or individual_author.fullmatch(author_name)
                 )
             )
 
@@ -1206,6 +1209,7 @@ class Summarizer:
             cjk_count = len(re.findall(r"[\u4e00-\u9fff]", paragraph_text))
             sentences = len(re.findall(r"[.!?。！？](?:\s|$)", paragraph_text))
             scope_signal = re.search(
+                r"\b(?:comprehensive\s+)?survey\s+of\s+(?:empirical\s+)?research\b|"
                 r"\b(?:the\s+)?results?\s+of\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|several|multiple)\s+(?:experiments?|studies)\b|"
                 r"\b(?:participants?|volunteers?|sample|dataset|data|"
                 r"we\s+(?:present|use|used|train|trained|examin\w*|investigat\w*|"
