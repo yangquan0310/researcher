@@ -28,6 +28,7 @@ class Summarizer:
     SUMMARY_COMPRESSION_RETRIES = 3
     SUMMARY_FINAL_COMPRESSION_RETRIES = 3
     LANGUAGE_REPAIR_RETRIES = 2
+    LANGUAGE_FINAL_REPAIR_RETRIES = 1
     ENGLISH_NAME_PARTICLES = {"al", "da", "de", "del", "den", "der", "di", "du", "la", "le", "van", "von"}
 
     def __init__(self, cfg: dict | None = None):
@@ -234,6 +235,9 @@ class Summarizer:
         api_key = str(settings.get("api_key") or os.environ.get("SUMMARIZE_API_KEY") or "").strip()
         if not api_key or api_key.startswith("${"):
             raise RuntimeError("未检测到摘要服务 API key；请配置 SUMMARIZE_API_KEY。")
+        model = str(settings.get("model") or "").strip()
+        if not model:
+            raise RuntimeError("摘要模型未配置；请在 config.json 的 summarize.model 中设置模型名称。")
 
         base_url = str(settings.get("api_base") or "https://api.deepseek.com").rstrip("/")
         system_prompt = (
@@ -252,7 +256,7 @@ class Summarizer:
             "领域构念须按原文语境准确翻译并保持一致；在社会评价语境中，assertiveness 应译为“主张性”，不得译为“自信”。"
         )
         payload = {
-            "model": settings.get("model") or "deepseek-chat",
+            "model": model,
             "temperature": 0.2,
             "max_tokens": 800,
             "response_format": {"type": "json_object"},
@@ -265,6 +269,7 @@ class Summarizer:
         raw = self._deepseek_completion(base_url, api_key, timeout, payload)
         summary, points = self._parse_deepseek_summary(raw)
         language_repair_attempts = 0
+        final_language_repair_attempts = 0
         compression_repair_attempts = 0
         final_compression_attempts = 0
         while True:
@@ -277,6 +282,13 @@ class Summarizer:
             if needs_language_repair and language_repair_attempts < self.LANGUAGE_REPAIR_RETRIES:
                 corrections.append(
                     "只把 JSON 中夹杂的普通英文行文改为中文；保留人名、专名、模型名、缩写、数字和全部事实。"
+                )
+            elif (
+                needs_language_repair
+                and final_language_repair_attempts < self.LANGUAGE_FINAL_REPAIR_RETRIES
+            ):
+                corrections.append(
+                    "这是最后一次语言修正。逐项检查 one_sentence_summary 和 key_points，把所有普通英文句子及解释性短语译为自然中文；只保留确有必要的人名、专名、模型名、缩写、方法标签和标识符。不得改变事实、结论、范围、数字或要点数量，也不得增加内容。"
                 )
             if needs_compression and compression_repair_attempts < self.SUMMARY_COMPRESSION_RETRIES:
                 corrections.append(
@@ -308,6 +320,8 @@ class Summarizer:
             summary, points = self._parse_deepseek_summary(raw)
             if needs_language_repair and language_repair_attempts < self.LANGUAGE_REPAIR_RETRIES:
                 language_repair_attempts += 1
+            elif needs_language_repair and final_language_repair_attempts < self.LANGUAGE_FINAL_REPAIR_RETRIES:
+                final_language_repair_attempts += 1
             if needs_compression:
                 if compression_repair_attempts < self.SUMMARY_COMPRESSION_RETRIES:
                     compression_repair_attempts += 1
@@ -315,7 +329,7 @@ class Summarizer:
                     final_compression_attempts += 1
         if self._has_untranslated_english_prose([summary, *points]):
             raise RuntimeError(
-                "DeepSeek summary still contains untranslated English prose after two language-only retries"
+                "DeepSeek summary still contains untranslated English prose after two regular and one final language-only retry"
             )
         if self._summary_character_count(summary) > self.SUMMARY_MAX_CHARS:
             last_count = self._summary_character_count(summary)
@@ -1861,7 +1875,7 @@ class Summarizer:
             "bibliography": bibliography,
             "abstract": evidence or None,
             "zotero_attachment": attachment,
-            "deepseek": {"model": (self.cfg.get("summarize") or self.cfg.get("deepseek") or {}).get("model") or "deepseek-chat", "success": False},
+            "deepseek": {"model": (self.cfg.get("summarize") or self.cfg.get("deepseek") or {}).get("model"), "success": False},
             "one_sentence_summary": None,
             "key_points": [],
             "errors": [],
