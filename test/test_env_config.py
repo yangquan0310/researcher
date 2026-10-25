@@ -30,6 +30,7 @@ class EnvConfigTests(unittest.TestCase):
                 "ZOTERO_USER_ID": "12345",
                 "ZOTERO_API_KEY": "process-secret",
                 "DEEPSEEK_API_KEY": "process-deepseek-secret",
+                "SUMMARIZE_MODEL": "must-not-override-config",
                 "ZOTERO_PULL_EXCLUDED_PARENT_TITLES": "Addon Item,Other",
             }
             with patch.dict(os.environ, environ, clear=True):
@@ -38,6 +39,7 @@ class EnvConfigTests(unittest.TestCase):
         self.assertEqual(settings["manage"]["zotero"]["library_id"], "12345")
         self.assertEqual(settings["manage"]["zotero"]["api_key"], "process-secret")
         self.assertEqual(settings["summarize"]["api_key"], "")
+        self.assertEqual(settings["summarize"]["model"], "deepseek-flash")
         self.assertEqual(settings["manage"]["webdav"]["username"], "")
         self.assertEqual(settings["manage"]["zotero"]["pull_excluded_parent_titles"], ["Addon Item", "Other"])
         self.assertNotIn("file-secret", str(settings))
@@ -66,6 +68,7 @@ class EnvConfigTests(unittest.TestCase):
 
         self.assertEqual(settings["manage"]["zotero"]["web_api_url"], "https://api.zotero.org")
         self.assertEqual(settings["manage"]["webdav"]["zotero_path"], "zotero")
+        self.assertEqual(settings["summarize"]["model"], "deepseek-flash")
         self.assertEqual(set(settings), {"search", "summarize", "manage"})
 
     def test_attachment_destination_uses_configured_wiki_root(self):

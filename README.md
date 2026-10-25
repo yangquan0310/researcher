@@ -27,7 +27,7 @@
 
 ## 环境变量
 
-技能根目录的 `config.json` 保存按 `search`、`summarize`、`manage` 分组的非敏感默认值。私有值可由技能根目录 `.env`、用户 Codex `.env` 或 `RESEARCHER_ENV` 指定的文件提供；宿主进程环境变量优先。`.env` 不提交、不打包；MCP 凭据由各 MCP 服务管理。环境变量可覆盖公开配置中的默认值。
+技能根目录的 `config.json` 保存按 `search`、`summarize`、`manage` 分组的非敏感默认值。私有值可由技能根目录 `.env`、用户 Codex `.env` 或 `RESEARCHER_ENV` 指定的文件提供；宿主进程环境变量优先。`.env` 不提交、不打包；MCP 凭据由各 MCP 服务管理。已声明支持的环境变量可覆盖公开配置默认值；摘要模型只由 `config.json` 的 `summarize.model` 决定，不读取环境变量。
 
 | 变量 | 用途 | 环境来源 |
 |---|---|---|
@@ -59,7 +59,7 @@
 
 WebDAV 配置统一使用 `RESEARCHER_WEBDAV_URL`、`RESEARCHER_WEBDAV_USER`、`RESEARCHER_WEBDAV_PASSWORD`；三项需同时填写，URL 是 Zotero 远端文件夹本身的完整 HTTPS 地址。未配置时使用默认坚果云地址和 `zotero` 子目录。普通文件通过 `manage upload --remote-path` 指定位置；已有 Zotero 存储型附件以 `--attachment-key` 访问对应的 `zotero/<key>.zip` 与 `zotero/<key>.prop`。附件下载文件应保存到 wiki 的 `raw/` 目录。
 
-`manage summarize` 的 API 配置使用 `SUMMARIZE_API_KEY`、`SUMMARIZE_API_BASE`、`SUMMARIZE_MODEL` 和 `SUMMARIZE_TIMEOUT`；默认服务为 DeepSeek。
+`manage summarize` 的 API 凭据使用 `SUMMARIZE_API_KEY`；服务地址和超时由环境变量 `SUMMARIZE_API_BASE`、`SUMMARIZE_TIMEOUT` 覆盖 `config.json` 默认值。模型只在 `config.json` 的 `summarize.model` 中配置，当前默认模型为 `deepseek-flash`。
 
 ## 知识库操作
 
