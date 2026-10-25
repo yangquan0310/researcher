@@ -327,7 +327,40 @@ class AttachmentManager:
                 "error": "downloaded content is not a valid PDF (missing %PDF- signature)",
                 "target_path": str(dest),
             }
+        if expects_pdf:
+            return AttachmentManager._invalid_pdf_structure(content, dest)
         return None
+
+    @staticmethod
+    def _invalid_pdf_structure(content: bytes, dest: Path) -> dict | None:
+        page_counts: list[int] = []
+        errors: list[str] = []
+        try:
+            from pypdf import PdfReader
+
+            reader = PdfReader(io.BytesIO(content), strict=False)
+            if reader.is_encrypted and not reader.decrypt(""):
+                raise ValueError("PDF is encrypted and cannot be opened without a password")
+            page_counts.append(len(reader.pages))
+        except Exception as exc:
+            errors.append(f"pypdf: {exc}")
+        try:
+            import pdfplumber
+
+            with pdfplumber.open(io.BytesIO(content)) as pdf:
+                page_counts.append(len(pdf.pages))
+        except Exception as exc:
+            errors.append(f"pdfplumber: {exc}")
+
+        if any(count > 0 for count in page_counts):
+            return None
+        return {
+            "success": False,
+            "code": "invalid-download-content",
+            "error": "downloaded content is not a structurally readable PDF with at least one page",
+            "details": errors[:2],
+            "target_path": str(dest),
+        }
 
     @staticmethod
     def _invalid_pdf_title(content: bytes, expected_title: str | None) -> dict | None:

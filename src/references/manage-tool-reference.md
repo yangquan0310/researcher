@@ -133,7 +133,7 @@ PDF 首页若先出现运行页眉中的重复题名，后出现正文题名，�
 
 `manage upload --attachment-key` 可选 `--attachment-filename` 用于纠正现有存储型附件的错误文件名；该值必须是单一文件名，不能包含路径。实际写入前会逐级创建 `zotero_path` 下缺失的包目录；干运行不会创建目录。预览和写入回读均使用同一名称，同时更新 WebDAV 包内文件名及 Zotero 附件 `filename` 元数据。未指定时沿用现有 Zotero 文件名，保持旧行为。
 
-当 `--target-path` 以 `.pdf` 结尾时，下载内容必须通过 `%PDF-` 文件头校验；以 `.xml` 结尾时，内容必须为可解析 XML 且不能被标记为 HTML。两种校验失败均返回 `invalid-download-content`，不得创建或覆盖目标文件。PDF 检查以文件签名为准，不依赖服务器是否正确返回 `Content-Type`，可拦截 HTTP 200 的 HTML 登录页、反爬页或错误页；XML 检查同时处理错误页面使用 HTTP 200 返回的情况。
+当下载目标、附件文件名或响应类型表明内容为 PDF 时，下载内容必须先通过 `%PDF-` 文件头校验，再由 PDF 解析器验证结构及至少一个页面；仅有文件头但无法读取页面树的损坏文件不得作为成功下载。结构校验或文件头校验失败均返回 `invalid-download-content`，不得创建或覆盖目标文件。PDF 检查不依赖服务器是否正确返回 `Content-Type`，可拦截 HTTP 200 的 HTML 登录页、反爬页、错误页及结构损坏的伪 PDF。以 `.xml` 结尾时，内容必须为可解析 XML 且不能被标记为 HTML；XML 校验失败同样返回 `invalid-download-content`，不写入或覆盖目标文件。
 
 提供 `--expected-title` 时，还要在 PDF 前两页提取到相应题名才写入目标；无法提取或题名不符时返回错误，不覆盖已有文件。
 

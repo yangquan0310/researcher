@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
 from unittest.mock import patch
+from pypdf import PdfWriter
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(ROOT / "src")))
@@ -31,6 +32,14 @@ def write_page(path: Path, page_id: str, body: str = "# 页面\n") -> None:
         f"---\npageType: source\nid: {page_id}\ntitle: 测试页面\n---\n{body}",
         encoding="utf-8",
     )
+
+
+def valid_pdf_bytes() -> bytes:
+    writer = PdfWriter()
+    writer.add_blank_page(width=612, height=792)
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()
 
 
 class ResearcherAuditRegressionTests(unittest.TestCase):
@@ -832,6 +841,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), b"existing-user-content")
 
     def test_remote_pdf_download_accepts_pdf_signature_with_generic_mime(self):
+        content = valid_pdf_bytes()
+
         class Response:
             status = 200
             headers = {"Content-Type": "application/octet-stream"}
@@ -843,7 +854,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 return False
 
             def read(self):
-                return b"%PDF-1.7\nvalid test payload"
+                return content
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -852,7 +863,33 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 result = manager.download("https://example.invalid/paper", "raw/paper.pdf")
 
             self.assertTrue(result["success"])
-            self.assertEqual((root / "raw" / "paper.pdf").read_bytes(), b"%PDF-1.7\nvalid test payload")
+            self.assertEqual((root / "raw" / "paper.pdf").read_bytes(), content)
+
+    def test_remote_pdf_download_rejects_malformed_page_tree_without_title_check(self):
+        content = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n%%EOF\n"
+
+        class Response:
+            status = 200
+            headers = {"Content-Type": "application/pdf"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self):
+                return content
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = AttachmentManager({"wiki_root": str(root)})
+            with patch("scripts.manage.attachments.urllib.request.urlopen", return_value=Response()):
+                result = manager.download("https://example.invalid/paper.pdf", "raw/paper.pdf")
+
+            self.assertFalse(result["success"])
+            self.assertEqual(result["code"], "invalid-download-content")
+            self.assertFalse((root / "raw" / "paper.pdf").exists())
 
     def test_remote_pdf_download_retries_incomplete_response(self):
         class Response:
@@ -874,7 +911,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 return self.content
 
         incomplete = http.client.IncompleteRead(b"%PDF-partial", 20)
-        complete = b"%PDF-1.7\ncomplete payload"
+        complete = valid_pdf_bytes()
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             manager = AttachmentManager({"wiki_root": str(root)})
@@ -940,6 +977,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertIn(b"<collection>", (root / "raw" / "article.xml").read_bytes())
 
     def test_remote_download_does_not_send_webdav_credentials_to_external_hosts(self):
+        content = valid_pdf_bytes()
+
         class Response:
             status = 200
             headers = {"Content-Type": "application/pdf"}
@@ -951,7 +990,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 return False
 
             def read(self):
-                return b"%PDF-1.7\nvalid test payload"
+                return content
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -978,6 +1017,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertIsNone(manager._remote_url_auth_opener("https://papers.example/paper.pdf"))
 
     def test_remote_download_sends_valid_same_origin_referer(self):
+        content = valid_pdf_bytes()
+
         class Response:
             status = 200
             headers = {"Content-Type": "application/pdf"}
@@ -989,7 +1030,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 return False
 
             def read(self):
-                return b"%PDF-1.7\\nvalid test payload"
+                return content
 
         class Opener:
             def __init__(self):
@@ -1013,7 +1054,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
             self.assertTrue(result["success"])
             self.assertEqual(opener.request.get_header("Referer"), "https://publisher.example/article/123")
-            self.assertEqual((root / "raw" / "paper.pdf").read_bytes(), b"%PDF-1.7\\nvalid test payload")
+            self.assertEqual((root / "raw" / "paper.pdf").read_bytes(), content)
 
     def test_remote_download_rejects_cross_origin_referer_without_request(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1084,6 +1125,28 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 "data": {"filename": "paper.pdf", "contentType": "application/pdf"},
             }
             content = b"<html>login page</html>"
+            archive = manager._archive("paper.pdf", content)
+            prop = manager._prop(1, hashlib.md5(content).hexdigest())
+            with (
+                patch.object(manager, "_zotero_attachment", return_value=attachment),
+                patch.object(manager, "_attachment_paths", return_value=("zotero/ATTACH01.zip", "zotero/ATTACH01.prop")),
+                patch.object(manager, "_webdav_get", side_effect=[archive, prop]),
+            ):
+                result = manager.download(None, "raw/paper.pdf", attachment_key="ATTACH01")
+
+            self.assertFalse(result["success"])
+            self.assertEqual(result["code"], "invalid-download-content")
+            self.assertFalse((root / "raw" / "paper.pdf").exists())
+
+    def test_zotero_pdf_attachment_download_rejects_malformed_pdf_structure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manager = AttachmentManager({"wiki_root": str(root)})
+            attachment = {
+                "key": "ATTACH01",
+                "data": {"filename": "paper.pdf", "contentType": "application/pdf"},
+            }
+            content = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n%%EOF\n"
             archive = manager._archive("paper.pdf", content)
             prop = manager._prop(1, hashlib.md5(content).hexdigest())
             with (
