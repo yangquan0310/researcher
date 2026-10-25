@@ -254,6 +254,48 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         self.assertEqual(Summarizer._pdf_column_abstract(page), abstract)
         self.assertAlmostEqual(page.crop_bbox[2], page.width / 2)
 
+    def test_stops_column_abstract_at_body_paragraph_gap_after_inline_em_dash_label(self):
+        abstract = (
+            "One of the key principles underlying rational models of decision making is that a decision maker should never "
+            "choose a stochastically dominated action. In the study reported here, violations occurred when payoffs were "
+            "negatively correlated, but not when they were positively correlated. The findings challenge utility models "
+            "and are explained with a dynamic theory of decision making."
+        )
+        abstract_lines = [abstract[index:index + 52] for index in range(0, len(abstract), 52)]
+        words = [{"text": "Abstract—One", "x0": 51, "top": 282, "bottom": 292}]
+        for line_index, line in enumerate(abstract_lines):
+            top = 294 + line_index * 11
+            words.extend(
+                {"text": token, "x0": 51 + token_index * 4, "top": top, "bottom": top + 9}
+                for token_index, token in enumerate(line.split())
+            )
+        body_top = 294 + len(abstract_lines) * 11 + 28
+        words.extend([
+            {"text": "Traditionally,", "x0": 63, "top": body_top, "bottom": body_top + 9},
+            {"text": "decision", "x0": 75, "top": body_top + 11, "bottom": body_top + 20},
+            {"text": "Keywords", "x0": 51, "top": body_top + 200, "bottom": body_top + 209},
+        ])
+
+        class Crop:
+            def __init__(self, bbox):
+                self.bbox = bbox
+
+            def extract_text(self, **kwargs):
+                tail = "" if self.bbox[3] < body_top else "\nTraditionally, decision theories have been divided into categories."
+                return f"Abstract—{abstract}{tail}"
+
+        class Page:
+            width = 595
+            height = 791
+
+            def extract_words(self, **kwargs):
+                return words
+
+            def crop(self, bbox):
+                return Crop(bbox)
+
+        self.assertEqual(Summarizer._pdf_column_abstract(Page()), abstract)
+
     def test_prefers_complete_page_abstract_over_truncated_column_crop(self):
         complete = (
             "Background This study established a network between problematic smartphone use and poor sleep quality. "
