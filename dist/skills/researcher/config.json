@@ -1,0 +1,30 @@
+{
+  "search": {
+    "arxiv": {"request_interval": 3.0},
+    "cnki": {"request_interval": 3.0},
+    "google_scholar": {"hl": "zh-CN", "request_interval": 3.0},
+    "semantic_scholar": {
+      "fields": "paperId,authors,year,title,venue,citationCount,journal,externalIds,url,abstract",
+      "request_interval": 0.5
+    }
+  },
+  "summarize": {
+    "api_base": "https://api.deepseek.com",
+    "model": "deepseek-chat",
+    "timeout": 60
+  },
+  "manage": {
+    "wiki_root": "~/.agents/wiki",
+    "validation": {"forbidden_root_items": []},
+    "webdav": {
+      "provider": "jianguoyun",
+      "url": "https://dav.jianguoyun.com/dav/",
+      "zotero_path": "zotero"
+    },
+    "zotero": {
+      "web_api_url": "https://api.zotero.org",
+      "library_type": "users",
+      "pull_excluded_parent_titles": ["Addon Item"]
+    }
+  }
+}

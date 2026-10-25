@@ -28,13 +28,21 @@ metadata:
         required: true
         used_by: Zotero Web API 的条目、笔记、全文索引与标签同步
         value_from: 环境变量或技能根目录 .env
-      - name: JIANGUOYUN_USER
-        required: true
-        used_by: 坚果云 WebDAV 普通文件与 Zotero 附件包传输
+      - name: SUMMARIZE_API_KEY
+        required: false
+        used_by: manage summarize 的摘要结构化处理；默认调用 DeepSeek
         value_from: 环境变量或技能根目录 .env
-      - name: JIANGUOYUN_PASSWORD
-        required: true
-        used_by: 坚果云 WebDAV 普通文件与 Zotero 附件包传输
+      - name: RESEARCHER_WEBDAV_URL
+        required: false
+        used_by: Zotero 远端文件夹完整 HTTPS 地址；与 user/password 同时设置
+        value_from: 环境变量或技能根目录 .env
+      - name: RESEARCHER_WEBDAV_USER
+        required: false
+        used_by: WebDAV 登录用户名；与 url/password 同时设置
+        value_from: 环境变量或技能根目录 .env
+      - name: RESEARCHER_WEBDAV_PASSWORD
+        required: false
+        used_by: WebDAV 密码或应用密码；与 url/user 同时设置
         value_from: 环境变量或技能根目录 .env
       - name: RESEARCHER_ENV
         required: false
@@ -45,8 +53,11 @@ metadata:
         path: "${WIKI_ROOT}（未配置时默认 ~/.agents/wiki）"
         used_by: wiki 管理、校验、同步与写入
       - name: researcher_config
+        path: config.json
+        used_by: 检索、汇总与管理模块的非敏感默认参数
+      - name: researcher_secrets
         path: .env
-        used_by: 搜索、管理与本地配置读取；字段参考 .env.example
+        used_by: 本机密钥、个人路径及私有覆盖值；不随技能分发
     local_applications:
       - name: Obsidian
         command: obsidian
@@ -134,7 +145,7 @@ metadata:
 - Semantic Scholar：论文与引用元数据检索、核验；通过 Python 编排入口调用：
 
 ```powershell
-python skills/scripts/main.py search --keyword "working memory" --limit 10 --dry-run
+python skills/scripts/main.py search --keyword "working memory" --limit 10
 python skills/scripts/main.py search --keyword "working memory" --source semantic_scholar --limit 10
 python skills/scripts/main.py manage summarize --item-key RM4V9XK8
 ```
@@ -178,7 +189,6 @@ python skills/scripts/main.py manage lint
 python skills/scripts/main.py manage list
 python skills/scripts/main.py manage get --source-id source.example
 python skills/scripts/main.py manage filter --has-zotero-key true
-python skills/scripts/main.py manage search --keyword memory
 python skills/scripts/main.py manage add --item-key TSGZHJMK --dry-run
 python skills/scripts/main.py manage pull --source-file sources/example.md
 python skills/scripts/main.py manage pull --source-file sources/example.md --yes

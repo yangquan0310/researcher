@@ -3,6 +3,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,7 +31,7 @@ class CliEnvelopeTests(unittest.TestCase):
         stdout = io.StringIO()
         with patch("scripts.main.config", return_value={}), patch("scripts.search.SearchManager", FakeManager):
             with contextlib.redirect_stdout(stdout):
-                exit_code = main(["search", "--keyword", "test", "--dry-run"])
+                exit_code = main(["search", "--keyword", "test"])
 
         payload = json.loads(stdout.getvalue())
         self.assertEqual(exit_code, 0)
@@ -38,7 +39,7 @@ class CliEnvelopeTests(unittest.TestCase):
         self.assertEqual(payload["items"], payload["papers"])
         self.assertEqual(payload["stats"]["papers_count"], 1)
         self.assertEqual(payload["scope"], "literature-search")
-        self.assertTrue(payload["dry_run"])
+        self.assertFalse(payload["dry_run"])
         self.assertIsNotNone(payload["snapshot_at"])
         self.assertEqual(payload["errors"], [])
 
@@ -46,7 +47,7 @@ class CliEnvelopeTests(unittest.TestCase):
         stdout = io.StringIO()
         with patch("scripts.main.config", side_effect=RuntimeError("config unavailable")):
             with contextlib.redirect_stdout(stdout):
-                exit_code = main(["search", "--keyword", "test", "--dry-run"])
+                exit_code = main(["search", "--keyword", "test"])
 
         payload = json.loads(stdout.getvalue())
         self.assertEqual(exit_code, 1)
@@ -163,6 +164,21 @@ class CliEnvelopeTests(unittest.TestCase):
 
         self.assertEqual(len(result["papers"]), 1)
         self.assertEqual(result["deduplicated_count"], 1)
+
+    def test_external_search_does_not_create_wiki_reports(self):
+        class FakeSearcher:
+            name = "fake"
+
+            def search(self, **kwargs):
+                return [Paper(title="Test paper")]
+
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"WIKI_ROOT": temp}):
+            manager = SearchManager({})
+            manager.sources["fake"] = FakeSearcher()
+            result = manager.search(keyword="test", source="fake")
+
+            self.assertTrue(result["success"])
+            self.assertFalse((Path(temp) / "reports").exists())
 
 
 if __name__ == "__main__":

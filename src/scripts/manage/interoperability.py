@@ -312,6 +312,148 @@ class InteroperabilityManager:
                 rows.append({"success": False, "key": key, "error": str(exc)})
         return self._result("backfill", scope, all(row.get("success") for row in rows), dry_run=dry_run, items=rows, stats={"planned": len(keys)})
 
+    @staticmethod
+    def _creator_identity(creators: list[dict]) -> list[tuple[str, str, str]]:
+        result = []
+        for creator in creators or []:
+            role = clean(creator.get("creatorType")).casefold()
+            if creator.get("name"):
+                name = normalize_title(creator.get("name"))
+                result.append((role, "name", name))
+                continue
+            family = normalize_title(creator.get("lastName"))
+            given = clean(creator.get("firstName"))
+            if re.search(r"[A-Za-z]", given):
+                given_signature = "".join(token[0] for token in re.findall(r"[A-Za-z]+", given)).casefold()
+            else:
+                given_signature = normalize_title(given)
+            result.append((role, family, given_signature))
+        return result
+
+    @staticmethod
+    def _has_value(value: Any) -> bool:
+        if value is None or value == "":
+            return False
+        if isinstance(value, (list, dict, set, tuple)):
+            return bool(value)
+        return True
+
+    def _remove_identity_conflicts(self, keep: dict, remove: dict) -> tuple[list[dict], dict]:
+        keep_data = keep.get("data") or {}
+        remove_data = remove.get("data") or {}
+        checks = {
+            "itemType": (clean(keep_data.get("itemType")), clean(remove_data.get("itemType"))),
+            "title": (normalize_title(keep_data.get("title")), normalize_title(remove_data.get("title"))),
+            "doi": (normalize_doi(keep_data.get("DOI")), normalize_doi(remove_data.get("DOI"))),
+            "year": (self.m.year(keep_data.get("date")), self.m.year(remove_data.get("date"))),
+            "creators": (self._creator_identity(keep_data.get("creators") or []), self._creator_identity(remove_data.get("creators") or [])),
+        }
+        conflicts = []
+        for field, (left, right) in checks.items():
+            if not left or left != right:
+                conflicts.append({"field": field, "keep": left, "remove": right})
+        if not checks["doi"][0]:
+            conflicts.append({"field": "doi", "reason": "exact DOI required for duplicate deletion"})
+        keep_creators = keep_data.get("creators") or []
+        remove_creators = remove_data.get("creators") or []
+        for index, (keep_creator, remove_creator) in enumerate(zip(keep_creators, remove_creators)):
+            if keep_creator.get("name") or remove_creator.get("name"):
+                continue
+            keep_first = re.sub(r"[^A-Za-z]", "", clean(keep_creator.get("firstName")))
+            remove_first = re.sub(r"[^A-Za-z]", "", clean(remove_creator.get("firstName")))
+            if keep_first and remove_first and len(remove_first) > len(keep_first):
+                conflicts.append({"field": "creators", "index": index, "reason": "removing item contains more detailed given-name metadata"})
+
+        ignored_fields = {"key", "version", "dateAdded", "dateModified", "itemType", "title", "DOI", "date", "creators", "tags", "collections"}
+        for field, value in remove_data.items():
+            if field in ignored_fields or not self._has_value(value):
+                continue
+            keep_value = keep_data.get(field)
+            if not self._has_value(keep_value) or keep_value != value:
+                conflicts.append({"field": field, "keep": keep_value, "remove": value, "reason": "metadata would be lost or changed"})
+
+        for field in ("tags", "collections"):
+            keep_values = keep_data.get(field) or []
+            remove_values = remove_data.get(field) or []
+            if field == "tags":
+                keep_values = {clean(row.get("tag") if isinstance(row, dict) else row) for row in keep_values}
+                remove_values = {clean(row.get("tag") if isinstance(row, dict) else row) for row in remove_values}
+            else:
+                keep_values, remove_values = set(keep_values), set(remove_values)
+            missing = sorted(remove_values - keep_values)
+            if missing:
+                conflicts.append({"field": field, "remove_only": missing, "reason": "metadata would be lost"})
+
+        identity = {
+            "itemType": checks["itemType"][0],
+            "title": keep_data.get("title"),
+            "doi": checks["doi"][0],
+            "year": checks["year"][0],
+            "creator_count": len(checks["creators"][0]),
+            "creator_identity_match": checks["creators"][0] == checks["creators"][1],
+        }
+        return conflicts, identity
+
+    def remove(self, keep_item_key: str, remove_item_key: str, dry_run: bool = True, yes: bool = False) -> dict:
+        keep_key, remove_key = normalize_key(keep_item_key), normalize_key(remove_item_key)
+        if not KEY_RE.fullmatch(keep_key) or not KEY_RE.fullmatch(remove_key):
+            return self._result("remove", "zotero", False, dry_run=dry_run, errors=[{"code": "invalid-item-key", "message": "item keys must contain 8 letters or digits"}])
+        if keep_key == remove_key:
+            return self._result("remove", "zotero", False, dry_run=dry_run, errors=[{"code": "same-item-key", "message": "保留 key 与删除 key 必须不同"}])
+        try:
+            keep = self.m.zotero_item(keep_key, strict=True)
+            remove = self.m.zotero_item(remove_key, strict=True)
+        except Exception as exc:
+            return self._result("remove", "zotero", False, dry_run=dry_run, errors=[{"code": "zotero-read-failed", "message": str(exc)}])
+        if not keep or not remove:
+            return self._result("remove", "zotero", False, dry_run=dry_run, errors=[{"code": "item-not-found", "message": "保留项和删除项都必须是当前库中存在的顶层 item"}])
+
+        identity_conflicts, identity = self._remove_identity_conflicts(keep, remove)
+        conflicts = []
+        if identity_conflicts:
+            identity_fields = {"itemType", "title", "doi", "year", "creators"}
+            identity_mismatch = any(row.get("field") in identity_fields and row.get("reason") != "removing item contains more detailed given-name metadata" for row in identity_conflicts)
+            issue = "remove-identity-mismatch" if identity_mismatch else "remove-item-has-unmerged-metadata"
+            conflicts.append(self._issue("conflict", issue, key=remove_key, keep_key=keep_key, evidence=identity_conflicts, recommendation="只在全部强身份字段一致且待删除项无独有元数据时继续"))
+
+        source_rows = self.binding_sources()
+        remove_bindings = [row["file"] for row in source_rows if row["zotero_item_key"] == remove_key]
+        keep_bindings = [row["file"] for row in source_rows if row["zotero_item_key"] == keep_key]
+        if remove_bindings:
+            conflicts.append(self._issue("conflict", "remove-item-has-source-binding", key=remove_key, evidence={"sources": remove_bindings}, recommendation="先人工迁移并核验 source 绑定；此命令不会改 wiki"))
+        if len(keep_bindings) > 1:
+            conflicts.append(self._issue("conflict", "keep-item-has-duplicate-source-bindings", key=keep_key, evidence={"sources": keep_bindings}, recommendation="先解决保留项的 source 重复绑定"))
+
+        try:
+            children = self.m.zotero_web_get(f"/items/{urllib.parse.quote(remove_key)}/children")
+        except Exception as exc:
+            return self._result("remove", "zotero", False, dry_run=dry_run, conflicts=conflicts, errors=[{"code": "children-check-failed", "message": str(exc)}])
+        if not isinstance(children, list):
+            return self._result("remove", "zotero", False, dry_run=dry_run, conflicts=conflicts, errors=[{"code": "children-check-failed", "message": "Zotero 子项检查返回非列表结果，已阻止删除"}])
+        if children:
+            conflicts.append(self._issue("conflict", "remove-item-has-children", key=remove_key, evidence={"children": [{"key": row.get("key"), "itemType": (row.get("data") or {}).get("itemType")} for row in children]}, recommendation="先将附件、笔记和批注迁移到保留项，再重新检查"))
+        if conflicts:
+            return self._result("remove", "zotero", False, dry_run=dry_run, consistent=False, conflicts=conflicts)
+        if dry_run:
+            delete_version = remove.get("version") or (remove.get("data") or {}).get("version")
+            return self._result("remove", "zotero", True, dry_run=True, consistent=True, items=[{"keep_item_key": keep_key, "remove_item_key": remove_key, "identity": identity, "children": 0, "remove_source_bindings": 0, "keep_source_bindings": keep_bindings, "delete_version": delete_version, "planned": "delete-duplicate-item-only"}])
+        if not yes:
+            return self._result("remove", "zotero", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "删除 Zotero 条目必须使用 --yes"}])
+        version = remove.get("version") or (remove.get("data") or {}).get("version")
+        if version is None:
+            return self._result("remove", "zotero", False, dry_run=False, errors=[{"code": "item-version-missing", "message": "未取得待删除 item 的版本号，不能安全删除"}])
+        try:
+            deleted = self.m.zotero_web_delete(f"/items/{urllib.parse.quote(remove_key)}", version=version)
+            if deleted.get("status") != 204:
+                return self._result("remove", "zotero", False, dry_run=False, errors=[{"code": "delete-unexpected-status", "message": f"Zotero DELETE 返回 HTTP {deleted.get('status')}，未确认删除"}])
+            keep_after = self.m.zotero_item(keep_key, strict=True)
+            remove_after = self.m.zotero_item(remove_key, strict=True)
+        except Exception as exc:
+            return self._result("remove", "zotero", False, dry_run=False, errors=[{"code": "delete-verification-failed", "message": str(exc)}], items=[{"keep_item_key": keep_key, "remove_item_key": remove_key, "delete_accepted": True}])
+        if not keep_after or remove_after:
+            return self._result("remove", "zotero", False, dry_run=False, errors=[{"code": "delete-verification-failed", "message": "删除后回读未能确认保留项存在且删除项不可读取"}], items=[{"keep_item_key": keep_key, "remove_item_key": remove_key, "delete_accepted": True, "keep_item_present": bool(keep_after), "remove_item_still_present": bool(remove_after)}])
+        return self._result("remove", "zotero", True, dry_run=False, consistent=True, items=[{"keep_item_key": keep_key, "remove_item_key": remove_key, "identity": identity, "verification": "deleted-and-keep-item-present", "last_modified_version": deleted.get("last_modified_version")}])
+
     def bind(self, source_file: str, item_key: str, dry_run: bool = True, yes: bool = False) -> dict:
         source = self._source_file(source_file)
         if source.get("success") is False:

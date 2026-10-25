@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import re
-from datetime import datetime
-from pathlib import Path
 from typing import List
 
 from scripts.search.base import BaseSearcher, Paper
@@ -28,9 +26,6 @@ class SearchManager:
             "cnki": CnkiSearcher(cfg),
             "arxiv": ArxivSearcher(cfg),
         }
-        wiki_root = cfg.get("wiki_root") or cfg.get("wiki", {}).get("root")
-        self.reports_dir = Path(wiki_root).expanduser() / "reports" if wiki_root and not str(wiki_root).startswith("${") else Path.home() / ".agents" / "wiki" / "reports"
-        self.reports_dir.mkdir(parents=True, exist_ok=True)
 
     def pick(self, source: str | None = None, **kwargs) -> BaseSearcher:
         """选 source
@@ -50,7 +45,7 @@ class SearchManager:
         return primary
 
     def search(self, **kwargs) -> dict:
-        """统一入口：自动路由 + fallback + 写 wiki report
+        """统一入口：自动路由 + fallback，不读取或写入本地 wiki。
 
         kwargs:
             keyword: 检索关键词
@@ -58,8 +53,6 @@ class SearchManager:
             sources: 多源列表（可选）
             limit: 最大结果数
             year_min / year_max: 年份范围
-            topic: 报告分类（默认 "general"）
-            write_report: 是否写 wiki report（默认 True）
         """
         if "source" in kwargs:
             # 单源
@@ -102,22 +95,12 @@ class SearchManager:
 
         papers, removed = self.deduplicate(papers)
 
-        # 写 wiki report
-        report_path = None
-        if kwargs.get("write_report", True):
-            report_path = self._report(
-                papers,
-                keyword,
-                kwargs.get("topic", "general"),
-            )
-
         return {
             "success": True,
             "primary_engine": primary.name,
             "fallback_used": fallback_used,
             "papers_count": len(papers),
             "deduplicated_count": removed,
-            "report_path": str(report_path) if report_path else None,
             "papers": [p.to_dict() for p in papers],
         }
 
@@ -176,60 +159,3 @@ class SearchManager:
             return False
         kw = keyword.lower()
         return any(re.search(p, kw) for p in self._ARXIV_PATTERNS)
-
-    def _report(self, papers: List[Paper], keyword: str, topic: str) -> Path | None:
-        """Write one search report per topic."""
-        if not papers:
-            return None
-        topic_text = (topic or keyword or "general").strip()
-        file_topic = self._safe_filename(topic_text)
-        slug = self._slug(topic_text)
-        created_at = datetime.now()
-        snapshot = created_at.astimezone().isoformat(timespec="seconds")
-        path = self.reports_dir / f"检索报告：{file_topic}.md"
-        lines = [
-            "---",
-            "pageType: report",
-            f"id: report.search.{slug}",
-            f'title: "检索报告: {topic_text}"',
-            f'createdAt: "{snapshot}"',
-            f'updatedAt: "{snapshot}"',
-            "scope: literature-search-results",
-            f'search_topic: "{topic_text}"',
-            "---",
-            "",
-            f"# 检索报告: {topic_text}",
-            "",
-            f"> Topic: {topic_text}",
-            f"> Papers: **{len(papers)}**",
-            f'> Generated: {created_at.strftime("%Y-%m-%d %H:%M")}',
-            "",
-            "## Papers",
-            "",
-        ]
-        for i, p in enumerate(papers, 1):
-            authors = ", ".join(p.authors[:3]) if p.authors else "?"
-            year = p.year if p.year else "?"
-            venue = p.venue or "?"
-            doi = p.doi
-            cite = p.citation_count
-            lines.append(f"### {i}. {p.title}")
-            lines.append("")
-            lines.append(f"- **Authors**: {authors}")
-            lines.append(f"- **Year**: {year} | **Venue**: {venue}")
-            if doi:
-                lines.append(f"- **DOI**: [{doi}](https://doi.org/{doi})")
-            lines.append(f"- **Citations**: {cite}")
-            lines.append("")
-        path.write_text("\n".join(lines), encoding="utf-8")
-        return path
-
-    def _safe_filename(self, text: str) -> str:
-        text = re.sub(r'[<>:"/\\|?*]', " ", text)
-        text = re.sub(r"\s+", " ", text).strip()
-        return text[:120] or "general"
-
-    def _slug(self, text: str) -> str:
-        slug = re.sub(r"[^\w\u4e00-\u9fff\-]+", "-", text, flags=re.UNICODE)
-        slug = re.sub(r"-+", "-", slug).strip("-_")
-        return slug[:120] or "search-report"

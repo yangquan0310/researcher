@@ -43,7 +43,6 @@
 | `manage list` | 无 | `count`、`sources`；每项含 source `id`、文件、标题、Zotero key、DOI、pageType |
 | `manage get` | `--source-id <source.id>` | `source`：单页元数据、完整 frontmatter、正文前 500 字、绝对文件路径；找不到时返回错误 |
 | `manage filter` | 可选 `--has-zotero-key true|false`、`--has-doi true|false`、`--page-type <类型>` | `count`、`sources`；仅按已扫描到的 source 字段过滤 |
-| `manage search` | `--keyword <词>` | `count`、`sources`；搜索本地 source 标题，不是外部学术检索 |
 
 ## 来源与 Zotero 操作
 

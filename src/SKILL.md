@@ -28,13 +28,21 @@ metadata:
         required: true
         used_by: Zotero Web API 的条目、笔记、全文索引与标签同步
         value_from: 环境变量或技能根目录 .env
-      - name: JIANGUOYUN_USER
-        required: true
-        used_by: 坚果云 WebDAV 普通文件与 Zotero 附件包传输
+      - name: SUMMARIZE_API_KEY
+        required: false
+        used_by: manage summarize 的摘要结构化处理；默认调用 DeepSeek
         value_from: 环境变量或技能根目录 .env
-      - name: JIANGUOYUN_PASSWORD
-        required: true
-        used_by: 坚果云 WebDAV 普通文件与 Zotero 附件包传输
+      - name: RESEARCHER_WEBDAV_URL
+        required: false
+        used_by: Zotero 远端文件夹完整 HTTPS 地址；与 user/password 同时设置
+        value_from: 环境变量或技能根目录 .env
+      - name: RESEARCHER_WEBDAV_USER
+        required: false
+        used_by: WebDAV 登录用户名；与 url/password 同时设置
+        value_from: 环境变量或技能根目录 .env
+      - name: RESEARCHER_WEBDAV_PASSWORD
+        required: false
+        used_by: WebDAV 密码或应用密码；与 url/user 同时设置
         value_from: 环境变量或技能根目录 .env
       - name: RESEARCHER_ENV
         required: false
@@ -45,8 +53,11 @@ metadata:
         path: "${WIKI_ROOT}（未配置时默认 ~/.agents/wiki）"
         used_by: wiki 管理、校验、同步与写入
       - name: researcher_config
+        path: config.json
+        used_by: 检索、汇总与管理模块的非敏感默认参数
+      - name: researcher_secrets
         path: .env
-        used_by: 搜索、管理与本地配置读取；字段参考 .env.example
+        used_by: 本机密钥、个人路径及私有覆盖值；不随技能分发
     local_applications:
       - name: Obsidian
         command: obsidian
@@ -134,7 +145,7 @@ metadata:
 - Semantic Scholar：论文与引用元数据检索、核验；通过 Python 编排入口调用：
 
 ```powershell
-python skills/scripts/main.py search --keyword "working memory" --limit 10 --dry-run
+python skills/scripts/main.py search --keyword "working memory" --limit 10
 python skills/scripts/main.py search --keyword "working memory" --source semantic_scholar --limit 10
 python skills/scripts/main.py manage summarize --item-key RM4V9XK8
 ```
@@ -178,7 +189,6 @@ python skills/scripts/main.py manage lint
 python skills/scripts/main.py manage list
 python skills/scripts/main.py manage get --source-id source.example
 python skills/scripts/main.py manage filter --has-zotero-key true
-python skills/scripts/main.py manage search --keyword memory
 python skills/scripts/main.py manage add --item-key TSGZHJMK --dry-run
 python skills/scripts/main.py manage pull --source-file sources/example.md
 python skills/scripts/main.py manage pull --source-file sources/example.md --yes
@@ -192,6 +202,7 @@ python skills/scripts/main.py manage download --attachment-key ABCD1234 --target
 python skills/scripts/main.py manage audit --scope all
 python skills/scripts/main.py manage backfill --scope all --dry-run
 python skills/scripts/main.py manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
+python skills/scripts/main.py manage remove --keep-item-key ABCD1234 --remove-item-key EFGH5678 --dry-run
 python skills/scripts/main.py manage refresh --source-file sources/example.md --dry-run
 python skills/scripts/main.py manage publish --source-file sources/example.md --ris metadata.ris --dry-run
 python skills/scripts/main.py manage tag --dry-run
@@ -200,6 +211,8 @@ python skills/scripts/main.py manage tag --dry-run
 `manage pull` 从 Zotero 顶层 item 拉取属性到唯一绑定的 source YAML；`manage push` 从该 source YAML 更新 Zotero item 的对应字段。两者默认只预览，`--yes` 才写入；不传输笔记正文、Zotero 子笔记或附件。映射包含可选的 `zotero_pmid` ↔ Zotero `PMID`，其值须为纯数字；需要明确对齐作者、编者、译者等角色时，可在 source 中显式声明 `zotero_creators`，按 Zotero creator 对象格式保留 `creatorType` 与姓名字段。需要对齐原生类型或会议论文元数据时，可在 source 中显式声明 `zotero_item_type`、`zotero_proceedings_title`、`zotero_conference_name` 和 `zotero_event_place`；`zotero_type` 仍仅表示 source 内容分类。新增的可选字段只对已声明它们的 source 执行 pull。push 对原生类型变更先校验目标类型字段兼容性，对 creators 按当前 Zotero item 类型校验角色；随后使用带版本条件的局部更新，只发送变更字段并回读。空字段默认跳过，确需清除 Zotero 映射属性时，必须显式指定 `manage push --clear-field <source YAML 字段>`，且 source 对应字段为空，先检查预览再加 `--yes`。Zotero 多值 ISSN 默认冲突阻断；只有核实 source 保存完整权威 ISSN 列表后，才可用 `--replace-issn` 显式替换整组值，并先预览再与 `--yes` 一起执行。
 
 `audit` 只读核对 Zotero 条目与 `sources/` 的双向绑定；`syntheses/` 是本地 source 的整合，其 wikilink 由 `lint` 检查。Zotero 不可访问时返回 `blocked`，不得视为一致。所有 `manage` 命令均返回标准 JSON 信封；`success` 只表示命令执行状态，`consistent` 表示一致性。`lint` 与 `validate` 的问题记录在 `consistent`，仅 `--strict` 会因一致性问题返回非零退出码。`backfill`、`bind`、`refresh`、`publish` 和 `tag` 默认不写入，必须先 `--dry-run` 预览，再用 `--yes` 确认。
+
+`manage remove` 仅用于强身份匹配的重复 Zotero 顶层条目，待删除项必须没有子项、source 绑定或待保全标签/集合；默认仅预览，实际删除必须显式加 `--yes`。
 
 ### Obsidian 笔记操作
 

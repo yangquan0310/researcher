@@ -63,7 +63,8 @@ class WikiSourceManager:
 
     def __init__(self, cfg: dict | None = None):
         self.cfg = cfg or config()
-        wiki_root = self.cfg.get("wiki_root") or self.cfg.get("wiki", {}).get("root")
+        manage_cfg = self.cfg.get("manage", self.cfg)
+        wiki_root = manage_cfg.get("wiki_root")
         self.wiki_root = Path(wiki_root).expanduser() if wiki_root and not str(wiki_root).startswith("${") else WIKI_ROOT
         self.sources_dir = self.wiki_root / "sources"
         self.syntheses_dir = self.wiki_root / "syntheses"
@@ -71,7 +72,7 @@ class WikiSourceManager:
         self.entities_dir = self.wiki_root / "entities"
         self.reports_dir = self.wiki_root / "reports"
         self.raw_papers_dir = self.wiki_root / "raw" / "papers"
-        zotero_cfg = self.cfg.get("zotero", {})
+        zotero_cfg = manage_cfg.get("zotero", {})
         self.zotero_web_api_url = zotero_cfg.get("web_api_url", "https://api.zotero.org").rstrip("/")
         self.zotero_library_type = zotero_cfg.get("library_type", "users").strip("/")
         self.zotero_library_id = str(zotero_cfg.get("library_id") or zotero_cfg.get("library_id_env") or "").strip()
@@ -83,7 +84,7 @@ class WikiSourceManager:
         }
         self.required_dirs = ["concepts", "entities", "raw", "reports", "sources", "syntheses"]
         self.required_files = ["AGENTS.md"]
-        self.forbidden_root_items = list(self.cfg.get("validation", {}).get("forbidden_root_items", []))
+        self.forbidden_root_items = list(manage_cfg.get("validation", {}).get("forbidden_root_items", []))
 
     def _scan(self) -> list[dict]:
         """扫描 wiki sources/ 返回所有 source 摘要"""
@@ -1139,6 +1140,24 @@ class WikiSourceManager:
         except urllib.error.HTTPError as exc:
             body = exc.read().decode("utf-8", errors="replace")
             raise RuntimeError(f"Zotero Web API PATCH failed: HTTP {exc.code}: {body}") from exc
+
+    def zotero_web_delete(self, path: str, version: object | None = None) -> dict:
+        if version is None:
+            raise RuntimeError("Zotero Web API DELETE requires the current item version")
+        req = urllib.request.Request(
+            self.zotero_web_base() + path,
+            method="DELETE",
+            headers=self.zotero_web_headers({"If-Unmodified-Since-Version": str(version)}),
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as response:
+                return {
+                    "status": getattr(response, "status", None),
+                    "last_modified_version": response.headers.get("Last-Modified-Version"),
+                }
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Zotero Web API DELETE failed: HTTP {exc.code}: {body}") from exc
 
     def zotero_web_raw(self, path: str) -> str:
         req = urllib.request.Request(self.zotero_web_base() + path, headers=self.zotero_web_headers())

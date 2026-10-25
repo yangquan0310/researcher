@@ -602,12 +602,18 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {}, clear=True):
             home = Path(temp)
             (home / ".codex").mkdir()
-            (home / ".codex" / ".env").write_text("JIANGUOYUN_USER=private-user\n", encoding="utf-8")
+            (home / ".codex" / ".env").write_text(
+                "RESEARCHER_WEBDAV_URL=https://dav.example.test/dav/user/zotero\n"
+                "RESEARCHER_WEBDAV_USER=private-user\n"
+                "RESEARCHER_WEBDAV_PASSWORD=private-password\n",
+                encoding="utf-8",
+            )
 
             with patch("scripts.utils.Path.home", return_value=home):
                 loaded = utils.config()
 
-            self.assertEqual(loaded["webdav"]["username"], "private-user")
+            self.assertEqual(loaded["manage"]["webdav"]["username"], "private-user")
+            self.assertEqual(loaded["manage"]["webdav"]["zotero_path"], "zotero")
 
     def test_attachment_upload_for_existing_zotero_attachment_requires_yes(self):
         with tempfile.TemporaryDirectory() as temp:

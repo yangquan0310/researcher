@@ -27,7 +27,7 @@ class CnkiSearcher(BaseSearcher):
 
     def __init__(self, cfg: dict):
         super().__init__(cfg)
-        cnki_cfg = cfg.get("cnki", {})
+        cnki_cfg = cfg.get("search", cfg).get("cnki", {})
         self.request_interval = cnki_cfg.get("request_interval", 3.0)
 
     def search(self, **kwargs) -> List[Paper]:

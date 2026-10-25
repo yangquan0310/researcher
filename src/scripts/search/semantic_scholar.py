@@ -28,7 +28,7 @@ class SemanticScholarSearcher(BaseSearcher):
 
     def __init__(self, cfg: dict):
         super().__init__(cfg)
-        sem_cfg = cfg.get("semantic_scholar", {})
+        sem_cfg = cfg.get("search", cfg).get("semantic_scholar", {})
         self.request_interval = sem_cfg.get("request_interval", 0.5)
         self.api_key = sem_cfg.get("api_key", "")
         self.fields = sem_cfg.get("fields", self.FIELDS)

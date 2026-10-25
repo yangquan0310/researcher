@@ -43,7 +43,6 @@
 | `manage list` | 无 | `count`、`sources`；每项含 source `id`、文件、标题、Zotero key、DOI、pageType |
 | `manage get` | `--source-id <source.id>` | `source`：单页元数据、完整 frontmatter、正文前 500 字、绝对文件路径；找不到时返回错误 |
 | `manage filter` | 可选 `--has-zotero-key true|false`、`--has-doi true|false`、`--page-type <类型>` | `count`、`sources`；仅按已扫描到的 source 字段过滤 |
-| `manage search` | `--keyword <词>` | `count`、`sources`；搜索本地 source 标题，不是外部学术检索 |
 
 ## 来源与 Zotero 操作
 
@@ -69,6 +68,7 @@ PDF 摘要解析也将出版方版权/保留权利行（例如 Elsevier `All rig
 | `manage push` | `--source-file sources/<文件>.md` 或 `--item-key <key>`，可选重复 `--clear-field <source YAML 字段>`、`--replace-issn`、`--dry-run`、`--yes` | 将 source YAML 中明确映射的非空属性更新到对应 Zotero item；可选 `zotero_abstract` 对齐经核验的完整 `abstractNote`，可选 `zotero_creators` 对齐作者/编者等创作者角色；指定 `--clear-field` 可请求清除映射属性，但 source 对应字段必须为空；多值 ISSN 冲突时，只有显式指定 `--replace-issn` 才允许按 source 中完整 ISSN 列表替换；默认预览，`--yes` 才以带版本条件的局部更新写入并回读；不推送正文、子笔记或附件 |
 | `manage backfill` | 可选 `--scope`、`--collection-key`、`--from-report`、`--dry-run`、`--yes` | 从 audit 的缺 source 项预览或补建 source；返回 `items` 与 `stats.planned` |
 | `manage bind` | `--source-file <路径>`、`--item-key <key>`、可选 `--dry-run`、`--yes` | 比对身份后预览或写入绑定；返回 `items[].changes` 或 `conflicts` |
+| `manage remove` | `--keep-item-key <key>`、`--remove-item-key <key>`，可选 `--dry-run`、`--yes` | 仅在 DOI、题名、年份、条目类型及作者身份强匹配，待删除条目无 source 绑定、无子项且无独有标签/集合时，预览或删除重复 Zotero 顶层 item；返回身份证据、阻断原因及删除回读结果 |
 | `manage refresh` | 可选 `--source-file`、`--item-key` 或 `--from-report`、`--dry-run`、`--yes`；三种目标都不指定时处理全部 source | 从 Zotero 刷新 source 的允许字段；返回逐页 `items[].changes` 与失败信息 |
 | `manage publish` | `--source-file <路径>`，`--ris <文件>` 或 `--bibtex <文件>`，可选 `--dry-run`、`--yes` | 按 DOI、arXiv、PMID、ISBN 向 Zotero 定向查询并核验重复项后预览或新建 item；搜索失败或分页重复时阻止创建；RIS 页码合并起止页，标准号按 ISBN/ISSN 类型识别；返回候选 payload、冲突或新 item key |
 | `manage tag` | 可选 `--from-report`、`--dry-run`、`--yes` | 对 audit 发现的缺失反向 tag 预览或补写；返回 item key 与 tag |
@@ -89,7 +89,7 @@ PDF 摘要解析也将出版方版权/保留权利行（例如 Elsevier `All rig
 
 `pull` 与 `refresh` 对 Zotero 原生 `journalArticle`、`report` 和宽泛的 `manuscript` 类型保留 source 中已核实且兼容的内容细分类型；其中 `manuscript` 可保留 `paper`、`review`、`meta-analysis`、`preprint`、`lecture-notes`、`report` 或 `thesis`。Zotero 原生类型不提供这些细分信息时，新建 source 的候选仍需按原文题名页或出版记录人工核验，不能把候选类型当作已核实分类。对原生类型转换，调用者必须同时核对目标类型的字段集合；不兼容旧类型的属性不得静默丢弃。
 
-`pull`、`push`、`backfill`、`bind`、`refresh`、`publish`、`tag` 的默认行为是预览，实际写入要求 `--yes`；`add` 默认可写入，需主动加 `--dry-run` 预览。
+`pull`、`push`、`backfill`、`bind`、`refresh`、`publish`、`tag` 和 `remove` 的默认行为是预览，实际写入要求 `--yes`；`remove` 还要求显式提供保留 key 与删除 key，并通过重复身份及数据保全检查；`add` 默认可写入，需主动加 `--dry-run` 预览。
 
 ## 附件命令
 

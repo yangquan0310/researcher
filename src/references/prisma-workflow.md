@@ -42,7 +42,7 @@
 | arXiv | `researcher search --source arxiv` | 预印本候选 |
 | Zotero 库 | Zotero Web API | 已收录文献核对 |
 
-**输出**：保留每次 `search` 生成的 `reports/` 检索报告；筛选表由人工在项目工作区维护。
+**输出**：自行保存 `search` 返回的 JSON 与检索日期、查询式和数据源；筛选表由人工在项目工作区维护。`search` 不写入 wiki。
 
 ### Stage 3：去重 + 标题/摘要筛选
 

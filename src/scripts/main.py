@@ -47,8 +47,6 @@ def cmd_search(args, cfg):
         "limit": args.limit,
         "year_min": args.year_min,
         "year_max": args.year_max,
-        "write_report": not args.dry_run,
-        "topic": args.topic,
     }
     if args.source:
         kwargs["source"] = args.source
@@ -81,8 +79,6 @@ def cmd_manage(args, cfg):
         return {"success": True, "count": len(m.filter(conds)), "sources": m.filter(conds)}
     if args.manage_cmd == "stats":
         return {"success": True, "stats": m.stats()}
-    if args.manage_cmd == "search":
-        return {"success": True, "count": len(m.search(args.keyword)), "sources": m.search(args.keyword)}
     if args.manage_cmd == "add":
         return m.add(
             item_key=args.item_key,
@@ -134,6 +130,8 @@ def cmd_manage(args, cfg):
         return interoperability.publish(args.source_file, args.ris, args.bibtex, args.dry_run or not args.yes, args.yes)
     if args.manage_cmd == "bind":
         return interoperability.bind(args.source_file, args.item_key, args.dry_run or not args.yes, args.yes)
+    if args.manage_cmd == "remove":
+        return interoperability.remove(args.keep_item_key, args.remove_item_key, args.dry_run or not args.yes, args.yes)
     if args.manage_cmd == "refresh":
         return interoperability.refresh(args.source_file, args.item_key, args.from_report, args.dry_run or not args.yes, args.yes)
     if args.manage_cmd == "tag":
@@ -152,8 +150,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=20)
     p.add_argument("--year-min", type=int)
     p.add_argument("--year-max", type=int)
-    p.add_argument("--topic", default="general")
-    p.add_argument("--dry-run", action="store_true")
     p.set_defaults(handler=cmd_search)
 
     p = sub.add_parser("manage", help="wiki 工作台")
@@ -170,8 +166,6 @@ def build_parser() -> argparse.ArgumentParser:
     sp_filter.add_argument("--has-doi", type=lambda v: v.lower() == "true")
     sp_filter.add_argument("--page-type")
     sp.add_parser("stats")
-    sp_search = sp.add_parser("search")
-    sp_search.add_argument("--keyword", required=True)
     sp_add = sp.add_parser("add")
     sp_add.add_argument("--item-key", required=True)
     sp_add.add_argument("--slug")
@@ -230,6 +224,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp_bind.add_argument("--item-key", required=True)
     sp_bind.add_argument("--dry-run", action="store_true")
     sp_bind.add_argument("--yes", action="store_true")
+    sp_remove = sp.add_parser("remove", help="受保护地删除强身份匹配的重复 Zotero 顶层条目")
+    sp_remove.add_argument("--keep-item-key", required=True)
+    sp_remove.add_argument("--remove-item-key", required=True)
+    sp_remove.add_argument("--dry-run", action="store_true")
+    sp_remove.add_argument("--yes", action="store_true")
     sp_refresh = sp.add_parser("refresh", help="从 Zotero 刷新 source 的允许字段")
     sp_refresh.add_argument("--source-file")
     sp_refresh.add_argument("--item-key")
@@ -286,7 +285,7 @@ def standard_manage_result(result: dict, args) -> dict:
         "schema_version": "1.0",
         "success": bool(raw.get("success", True)),
         "action": args.manage_cmd,
-        "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False) or (args.manage_cmd in {"pull", "push", "backfill", "bind", "refresh", "publish", "tag"} and not getattr(args, "yes", False)))),
+        "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False) or (args.manage_cmd in {"pull", "push", "backfill", "bind", "remove", "refresh", "publish", "tag"} and not getattr(args, "yes", False)))),
         "snapshot_at": raw.get("snapshot_at"),
         "scope": raw.get("scope", getattr(args, "scope", "wiki")),
         "consistent": consistency,
@@ -310,7 +309,7 @@ def standard_search_result(result: dict, args) -> dict:
         "schema_version": "1.0",
         "success": bool(raw.get("success", True)),
         "action": "search",
-        "dry_run": bool(args.dry_run),
+        "dry_run": False,
         "snapshot_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "scope": "literature-search",
         "consistent": None,

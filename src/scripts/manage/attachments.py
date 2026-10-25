@@ -21,9 +21,10 @@ class AttachmentManager:
 
     def __init__(self, cfg: dict | None = None):
         self.cfg = cfg or config()
-        self.webdav = self.cfg.get("webdav", {})
-        self.zotero = self.cfg.get("zotero", {})
-        self.wiki_root = Path(self.cfg.get("wiki_root") or WIKI_ROOT).expanduser()
+        manage_cfg = self.cfg.get("manage", self.cfg)
+        self.webdav = manage_cfg.get("webdav", {})
+        self.zotero = manage_cfg.get("zotero", {})
+        self.wiki_root = Path(manage_cfg.get("wiki_root") or WIKI_ROOT).expanduser()
 
     def _secret(self, value_key: str, environment_key: str) -> str:
         value = str(self.webdav.get(value_key) or "")

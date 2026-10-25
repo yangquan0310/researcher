@@ -47,8 +47,6 @@ def cmd_search(args, cfg):
         "limit": args.limit,
         "year_min": args.year_min,
         "year_max": args.year_max,
-        "write_report": not args.dry_run,
-        "topic": args.topic,
     }
     if args.source:
         kwargs["source"] = args.source
@@ -81,8 +79,6 @@ def cmd_manage(args, cfg):
         return {"success": True, "count": len(m.filter(conds)), "sources": m.filter(conds)}
     if args.manage_cmd == "stats":
         return {"success": True, "stats": m.stats()}
-    if args.manage_cmd == "search":
-        return {"success": True, "count": len(m.search(args.keyword)), "sources": m.search(args.keyword)}
     if args.manage_cmd == "add":
         return m.add(
             item_key=args.item_key,
@@ -152,8 +148,6 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--limit", type=int, default=20)
     p.add_argument("--year-min", type=int)
     p.add_argument("--year-max", type=int)
-    p.add_argument("--topic", default="general")
-    p.add_argument("--dry-run", action="store_true")
     p.set_defaults(handler=cmd_search)
 
     p = sub.add_parser("manage", help="wiki 工作台")
@@ -170,8 +164,6 @@ def build_parser() -> argparse.ArgumentParser:
     sp_filter.add_argument("--has-doi", type=lambda v: v.lower() == "true")
     sp_filter.add_argument("--page-type")
     sp.add_parser("stats")
-    sp_search = sp.add_parser("search")
-    sp_search.add_argument("--keyword", required=True)
     sp_add = sp.add_parser("add")
     sp_add.add_argument("--item-key", required=True)
     sp_add.add_argument("--slug")
@@ -310,7 +302,7 @@ def standard_search_result(result: dict, args) -> dict:
         "schema_version": "1.0",
         "success": bool(raw.get("success", True)),
         "action": "search",
-        "dry_run": bool(args.dry_run),
+        "dry_run": False,
         "snapshot_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "scope": "literature-search",
         "consistent": None,

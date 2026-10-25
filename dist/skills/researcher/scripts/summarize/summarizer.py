@@ -23,7 +23,7 @@ class Summarizer:
 
     def __init__(self, cfg: dict | None = None):
         self.cfg = cfg or config()
-        wiki_root = self.cfg.get("wiki_root")
+        wiki_root = self.cfg.get("manage", self.cfg).get("wiki_root")
         if not wiki_root or str(wiki_root).startswith("${"):
             self.sources_dir = WIKI_SOURCES
             self.reports_dir = WIKI_REPORTS
@@ -218,10 +218,10 @@ class Summarizer:
         return value if value in allowed else None
 
     def _call_deepseek(self, abstract: str) -> dict:
-        settings = self.cfg.get("deepseek") or {}
-        api_key = str(settings.get("api_key") or os.environ.get("DEEPSEEK_API_KEY") or "").strip()
+        settings = self.cfg.get("summarize") or self.cfg.get("deepseek") or {}
+        api_key = str(settings.get("api_key") or os.environ.get("SUMMARIZE_API_KEY") or "").strip()
         if not api_key or api_key.startswith("${"):
-            raise RuntimeError("DeepSeek API key is not configured; set DEEPSEEK_API_KEY in ~/.codex/.env")
+            raise RuntimeError("Summarize API key is not configured; set SUMMARIZE_API_KEY in the environment or local .env")
 
         base_url = str(settings.get("api_base") or "https://api.deepseek.com").rstrip("/")
         system_prompt = (
@@ -1032,7 +1032,7 @@ class Summarizer:
             "bibliography": bibliography,
             "abstract": evidence or None,
             "zotero_attachment": attachment,
-            "deepseek": {"model": (self.cfg.get("deepseek") or {}).get("model") or "deepseek-chat", "success": False},
+            "deepseek": {"model": (self.cfg.get("summarize") or self.cfg.get("deepseek") or {}).get("model") or "deepseek-chat", "success": False},
             "one_sentence_summary": None,
             "key_points": [],
             "errors": [],

@@ -9,15 +9,16 @@
 ## 发布原则
 
 - `src/` 保持为事实源。
-- `dist/skills/researcher/` 只保留安装所需的 `SKILL.md`、`.env.example`、`references/`、`assets/` 与 `scripts/`，不包含缓存字节码或平台专属内容。
+- `dist/skills/researcher/` 只保留安装所需的 `SKILL.md`、`config.json`、`references/`、`assets/` 与 `scripts/`，不包含缓存字节码或平台专属内容。
 - 建议本地安装副本为 `~/.agents/skills/researcher/`，与 `dist/skills/researcher/` 同步。
-- 发布包保留 `.env.example`；同步本地副本时必须保留既有 `.env`，不得把真实凭据写入发布目录。可用 `RESEARCHER_ENV` 显式指定配置文件。
+- 技能根目录的 `config.json` 保存 `search`、`summarize`、`manage` 的非敏感默认值；本机 `.env` 保存密钥和私有覆盖值，始终不随发布包分发。同步时保留既有 `.env`；可用 `RESEARCHER_ENV` 显式指定配置文件。
 - 公开文档不写真实密钥和机器绑定绝对路径。
-- `wiki_root` 是统一根配置名，不使用平台专属前缀。
+- `manage.wiki_root` 是管理模块的知识库路径，进程中的 `WIKI_ROOT` 可覆盖；检索模块不读取或写入 wiki。
+- WebDAV 连接只使用 `RESEARCHER_WEBDAV_URL`、`RESEARCHER_WEBDAV_USER`、`RESEARCHER_WEBDAV_PASSWORD`。三项同时填写；URL 指向 Zotero 远端文件夹本身，必须是完整 HTTPS 地址。未配置时使用默认坚果云地址及 `zotero` 子目录，不读取服务商专用旧变量。
 
 ## Zotero 与来源页互通
 
-发布包保留 `manage audit`、`backfill`、`publish`、`bind`、`refresh` 与 `tag`，用于 Zotero 顶层书目与 wiki `sources/` 的绑定审计及受控修复。`syntheses/` 的本地来源链接由 `lint` 检查。`manage pull/push` 仅对齐已唯一绑定的顶层 Zotero item 与 source 的 YAML 属性，不再作为 Zotero 子笔记正文同步入口。
+发布包保留 `manage audit`、`backfill`、`publish`、`bind`、`remove`、`refresh` 与 `tag`，用于 Zotero 顶层书目与 wiki `sources/` 的绑定审计及受控修复。`manage remove` 仅删除强证据确认的重复顶层条目，并阻止删除带有子项、source 绑定或未保全标签/集合的条目。`syntheses/` 的本地来源链接由 `lint` 检查。`manage pull/push` 仅对齐已唯一绑定的顶层 Zotero item 与 source 的 YAML 属性，不再作为 Zotero 子笔记正文同步入口。
 
 日期是可选的显式映射：source YAML 只有声明 `zotero_date` 时，`pull/push` 才与 Zotero `date` 对齐；值按原字符串传递，不推断年份。修正前必须核验题名页或正式出版记录。
 
@@ -36,10 +37,11 @@
 
 - `search`
 - `manage summarize`
-- `manage stats`、`validate`、`lint`、`list`、`get`、`filter`、`search`
+- `manage stats`、`validate`、`lint`、`list`、`get`、`filter`
 - `manage add`、`pull`、`push`
 - `manage upload`、`download`
 - `manage audit`、`backfill`、`publish`、`bind`、`refresh`、`tag`
+- `manage remove`（强身份重复项的受保护删除）
 
 ### 移除
 
@@ -68,7 +70,7 @@
 
 ## Beta 打包检查
 
-将 `dist/skills/researcher/` 作为压缩包内唯一的 `researcher/` 目录。压缩包仅包含技能安装文件，必须排除 `.env`、旧 `config.json`、`__pycache__/`、`*.pyc`、测试缓存及本机凭据。打包后检查压缩包文件清单和关键文件哈希，并从压缩包解压验证 `scripts/main.py manage --help` 可运行。压缩包是发布产物，不提交到源码分支。
+将 `dist/skills/researcher/` 作为压缩包内唯一的 `researcher/` 目录。压缩包包含根目录 `config.json`，必须排除 `.env`、`__pycache__/`、`*.pyc`、测试缓存及本机凭据。打包后检查文件清单和关键文件哈希，并验证 `scripts/main.py manage --help` 可运行。压缩包是发布产物，不提交到源码分支。
 
 安装到 `~/.agents/skills/researcher/` 时，仅同步发布文件；保留目标目录已有的 `.env`。安装后比较发布包与本地安装文件的哈希，并运行只读命令验证配置与 wiki 路径。
 

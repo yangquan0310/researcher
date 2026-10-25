@@ -16,7 +16,9 @@
 
 ## 配置
 
-技能根目录的 `.env` 保存本地配置，字段与默认值参见 `.env.example`。`RESEARCHER_ENV` 可指定其他文件；未指定时依次尝试技能根目录 `.env` 与既有 `~/.codex/.env`。进程环境变量优先，未设置的非敏感参数使用代码默认值。
+技能根目录的 `config.json` 按 `search`、`summarize`、`manage` 保存非敏感默认值；本地未跟踪的 `.env` 保存密钥和私有覆盖值。`RESEARCHER_ENV` 可指定其他私有文件；未指定时依次尝试技能根目录 `.env` 与既有 `~/.codex/.env`。进程环境变量优先。环境变量清单见根目录 `README.md`。
+
+`manage.validation.forbidden_root_items` 只供 `manage validate` 检查 wiki 根目录中列明的禁用文件或目录；它不会删除内容，也不检查 YAML、链接或文献事实。可用 `VALIDATION_FORBIDDEN_ROOT_ITEMS` 提供逗号分隔的私有覆盖值；默认列表为空。
 
 ## `search`
 
@@ -38,22 +40,20 @@ python src/scripts/main.py search --keyword "working memory" [options]
 | `--limit` | 整数 | 否 | `20` | 返回结果上限。 |
 | `--year-min` | 整数 | 否 | 无 | 最小年份过滤。 |
 | `--year-max` | 整数 | 否 | 无 | 最大年份过滤。 |
-| `--topic` | 字符串 | 否 | `general` | 生成报告时使用的主题名。 |
-| `--dry-run` | 布尔开关 | 否 | 关闭 | 仅检索，不写入 wiki 报告。 |
 
 ### 行为
 
 - 未指定 `--source` 或 `--sources` 时，系统会根据关键词自动判断主来源和备用来源。
 - 中文关键词通常优先 `cnki`。
 - 带明显 arXiv 特征的英文关键词会优先 `arxiv`。
-- 结果可能写入稳定路径 `reports/检索报告：<主题>.md`，并在 YAML 中记录本次快照时间；启用 `--dry-run` 时不写入。
+- 检索只访问外部文献服务并返回 JSON；不读取或写入本地 wiki。
 
 ### 示例
 
 ```powershell
 python src/scripts/main.py search --keyword "working memory" --limit 10
-python src/scripts/main.py search --keyword "working memory" --source semantic_scholar --dry-run
-python src/scripts/main.py search --keyword "认知负荷" --sources cnki,semantic_scholar --topic cognition
+python src/scripts/main.py search --keyword "working memory" --source semantic_scholar
+python src/scripts/main.py search --keyword "认知负荷" --sources cnki,semantic_scholar
 ```
 
 ## `manage summarize`
@@ -207,22 +207,6 @@ python src/scripts/main.py manage filter --has-doi false --page-type source
 
 ```powershell
 python src/scripts/main.py manage stats
-```
-
-## `manage search`
-
-按标题关键词搜索 wiki 中的 `source` 页面。
-
-### 参数
-
-| 参数 | 类型 | 必填 | 默认值 | 说明 |
-|---|---|---:|---|---|
-| `--keyword` | 字符串 | 是 | 无 | 标题模糊搜索关键词。 |
-
-### 示例
-
-```powershell
-python src/scripts/main.py manage search --keyword memory
 ```
 
 ## `manage add`
@@ -379,6 +363,17 @@ python src/scripts/main.py manage tag --from-report reports/researcher-zotero-au
 ```
 
 `publish` 必须提供正式 RIS 或 BibTeX，并且 source 或交换文件需具备 DOI、ISBN、arXiv、PMID 等强标识符；创建时会保留交换文件中的作者、期刊、卷期页、摘要与 URL。source 与交换文件的强标识符、标题或年份冲突时会拒绝创建。标题或作者年份近似匹配不会触发创建。`refresh` 只更新允许的 Zotero 元数据字段，保留 source 的人工正文。
+
+## `manage remove`
+
+只用于清理身份明确的重复 Zotero 顶层书目，不删除 wiki source，也不自动合并字段。命令要求删除项与保留项的 DOI、规范化题名、年份、原生条目类型及作者身份匹配；待删除项必须没有 attachment/note/annotation 子项、没有 source 绑定，且不得含有保留项中不存在的标签或集合。任一条件不满足即阻止删除。先执行预览，再确认删除：
+
+```powershell
+python src/scripts/main.py manage remove --keep-item-key ABCDEFGH --remove-item-key IJKLMNOP --dry-run
+python src/scripts/main.py manage remove --keep-item-key ABCDEFGH --remove-item-key IJKLMNOP --yes
+```
+
+实际删除使用 Zotero Web API `DELETE /items/<key>` 与当前 item version 的 `If-Unmodified-Since-Version` 条件；删除后回读保留项，并确认删除 key 已不可读取。版本冲突、API 错误或回读异常均返回失败，不报告删除成功。删除前若有需要保留的元数据，应先人工核验并更新保留项，再重新预览。
 
 ## 返回格式
 
