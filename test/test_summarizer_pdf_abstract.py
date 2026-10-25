@@ -254,6 +254,26 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         self.assertEqual(Summarizer._pdf_column_abstract(page), abstract)
         self.assertAlmostEqual(page.crop_bbox[2], page.width / 2)
 
+    def test_prefers_complete_page_abstract_over_truncated_column_crop(self):
+        complete = (
+            "Background This study established a network between problematic smartphone use and poor sleep quality. "
+            "Methods Data from 2200 depressed adolescents aged 12 to 18 years were analyzed with network analysis. "
+            "Results Anxiety and craving was the core symptom, and sleep disturbances and daytime dysfunction were bridge symptoms. "
+            "Conclusions Interventions may target negative emotion and daytime tiredness."
+        )
+        truncated = (
+            "Background This study established a network between problematic smartphone use and poor sleep quality. "
+            "Methods Data from adolescents were analyzed. Results Anxiety and craving was the core symptom and daytime func"
+        )
+
+        selected = Summarizer._select_pdf_page_abstract(
+            [f"Abstract\n{complete}\nKeywords: sleep"],
+            [f"Abstract\n{complete}\nKeywords: sleep"],
+            [truncated],
+        )
+
+        self.assertEqual(selected, complete)
+
     def test_does_not_build_structured_abstract_from_headings_on_different_pages(self):
         introduction = "Introduction: " + "Prior work frames this question in cognitive science. " * 12
         methods = "Methods: " + "The analysis compares neural signals across task stages. " * 12
