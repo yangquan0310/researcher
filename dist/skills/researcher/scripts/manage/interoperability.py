@@ -184,8 +184,9 @@ class InteroperabilityManager:
             rows.append({"file": self.m.rel(path), "id": clean(meta.get("id")), "title": clean(meta.get("title")), "citations": citations})
         return rows
 
-    def audit(self, scope: str = "all", collection_key: str | None = None, report: str | None = None, paths: list[str] | None = None, item_keys: list[str] | None = None) -> dict:
+    def audit(self, scope: str = "all", collection_key: str | None = None, report: str | None = None, paths: list[str] | None = None, item_keys: list[str] | None = None, detailed: bool = False) -> dict:
         subset = bool(paths or item_keys)
+        include_details = detailed or subset
         if paths:
             try:
                 selected_files = {self.m.rel(path) for path in self.m.select_pages(paths, {"sources"})}
@@ -240,6 +241,8 @@ class InteroperabilityManager:
         items: list[dict] = []
         conflicts: list[dict] = []
         bindings: list[dict] = []
+        missing_wiki_tags: list[dict] = []
+        missing_source_items: list[dict] = []
         for key, rows in zotero_by_key.items():
             if len(rows) > 1:
                 conflicts.append(self._issue("duplicate", "duplicate-zotero-inventory-key", key=key, count=len(rows), recommendation="核对 Zotero 分页快照与库范围"))
@@ -297,23 +300,30 @@ class InteroperabilityManager:
             if wiki_tags and tag not in wiki_tags:
                 conflicts.append(self._issue("conflict", "wiki-source-tag-mismatch", file=source["file"], source_id=source["id"], key=item["key"], evidence={"expected": tag, "actual": wiki_tags[0]}, recommendation="核对 source id 与 Zotero tag"))
             elif not wiki_tags:
-                items.append(self._issue("confirmed", "missing-wiki-tag", file=source["file"], source_id=source["id"], key=item["key"], recommendation="如需反向链接，可使用 tag 补充"))
+                missing_wiki_tags.append(self._issue("confirmed", "missing-wiki-tag", file=source["file"], source_id=source["id"], key=item["key"], recommendation="如需反向链接，可使用 tag 补充"))
+        if include_details:
+            items.extend(missing_wiki_tags)
         for item in zotero:
             if item["key"] not in source_by_key:
-                items.append(self._issue("missing-source", "zotero-item-without-source", key=item["key"], recommendation="使用 backfill 预览并创建 source"))
+                missing_source_items.append(self._issue("missing-source", "zotero-item-without-source", key=item["key"], recommendation="使用 backfill 预览并创建 source"))
                 wiki_tags = self._wiki_source_tags(item)
                 if wiki_tags:
                     conflicts.append(self._issue("conflict", "orphan-wiki-source-tag", key=item["key"], evidence={"tags": wiki_tags}, recommendation="核对反向 tag 或补建绑定 source"))
+        if include_details:
+            items.extend(missing_source_items)
         issue_rows = [*items, *conflicts]
-        consistent = not any(row["status"] in {"missing-source", "missing-zotero", "invalid", "conflict", "duplicate", "unresolved"} for row in issue_rows)
-        result = self._result("audit", "subset" if subset else scope, True, consistent=consistent, items=items, conflicts=conflicts, stats={"zotero_items": len(zotero), "sources": len(sources), "sources_scanned": len(all_sources), "source_keys_found": sum(row["exists_in_zotero"] for row in bindings), "source_keys_unique_in_zotero": sum(row["unique_in_zotero"] for row in bindings), "source_bindings_unique": sum(row["status"] == "matched" for row in bindings), "source_binding_exemptions": sum(not row["binding_required"] for row in bindings), "coverage": "subset" if subset else "all", **snapshot})
-        result["bindings"] = bindings
+        consistent = not missing_source_items and not any(row["status"] in {"missing-zotero", "invalid", "conflict", "duplicate", "unresolved"} for row in issue_rows)
+        returned_bindings = bindings if include_details else [row for row in bindings if row["status"] not in {"matched", "not-applicable"}]
+        result = self._result("audit", "subset" if subset else scope, True, consistent=consistent, items=items, conflicts=conflicts, stats={"zotero_items": len(zotero), "sources": len(sources), "sources_scanned": len(all_sources), "source_keys_found": sum(row["exists_in_zotero"] for row in bindings), "source_keys_unique_in_zotero": sum(row["unique_in_zotero"] for row in bindings), "source_bindings_unique": sum(row["status"] == "matched" for row in bindings), "source_binding_exemptions": sum(not row["binding_required"] for row in bindings), "missing_source_count": len(missing_source_items), "missing_wiki_source_tags": len(missing_wiki_tags), "binding_details_included": include_details, "bindings_returned": len(returned_bindings), "coverage": "subset" if subset else "all", **snapshot})
+        result["bindings"] = returned_bindings
         if report:
-            result["report_path"] = self._write_report(report, result)
+            report_items = items if include_details else [*items, *missing_source_items, *missing_wiki_tags]
+            report_result = result | {"bindings": bindings, "items": report_items}
+            result["report_path"] = self._write_report(report, report_result)
         return result
 
     def backfill(self, scope: str = "all", collection_key: str | None = None, from_report: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
-        audit = self.audit(scope=scope, collection_key=collection_key)
+        audit = self.audit(scope=scope, collection_key=collection_key, detailed=True)
         if not audit["success"]:
             return audit | {"action": "backfill", "dry_run": dry_run}
         keys = {row.get("key") for row in audit["items"] if row.get("status") == "missing-source" and row.get("key")}
@@ -800,7 +810,7 @@ class InteroperabilityManager:
         return None
 
     def tag(self, from_report: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
-        audit = self.audit()
+        audit = self.audit(detailed=True)
         if not audit["success"]:
             return audit | {"action": "tag", "dry_run": dry_run}
         keys = self._keys_from_report(from_report)

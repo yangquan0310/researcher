@@ -130,7 +130,7 @@ def cmd_manage(args, cfg):
         from scripts.summarize import Summarizer
         return Summarizer(cfg).summarize(args.item_key, abstract=args.abstract)
     if args.manage_cmd == "audit":
-        return interoperability.audit(args.scope, args.collection_key, args.report, paths=args.path, item_keys=args.item_key)
+        return interoperability.audit(args.scope, args.collection_key, args.report, paths=args.path, item_keys=args.item_key, detailed=args.details)
     if args.manage_cmd == "remove":
         return interoperability.remove(args.keep_item_key, args.remove_item_key, dry_run=args.dry_run or not args.yes, yes=args.yes)
     if args.manage_cmd == "reparent":
@@ -240,6 +240,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp_audit.add_argument("--report")
     sp_audit.add_argument("--path", action="append", help="sources/ 相对目录或文件；可重复")
     sp_audit.add_argument("--item-key", action="append", help="Zotero 顶层 item key；可重复")
+    sp_audit.add_argument("--details", action="store_true", help="展开全库逐 source 绑定结果和可选 tag 提示")
     sp_audit.add_argument("--json", action="store_true", help="兼容选项；manage 默认输出 JSON")
     sp_remove = sp.add_parser("remove", help="安全删除与保留项完全重复的 Zotero 条目")
     sp_remove.add_argument("--keep-item-key", required=True)
