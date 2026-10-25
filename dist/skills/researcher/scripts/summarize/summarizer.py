@@ -249,7 +249,7 @@ class Summarizer:
             "一句话总结只保留核心结论、必要对象和限定，不要罗列背景、方法、工具、全部变量或一般倡议。"
             "一句话总结必须突出摘要中最重要的结论或发现；实证研究如摘要包含结果，应优先概括主要结果及其含义，不能只复述研究主题、目的或比较设计。"
             "理论或方法论文应概括核心主张或贡献；摘要未提供结果时，不得推断或补造。"
-            "说明性内容必须使用中文；只允许保留必要的人名、专名、模型名、缩写和标识符，不得夹杂英文连接词、副词或解释性短语。"
+            "说明性内容必须使用中文；只允许保留必要的人名、专名、模型名、缩写、标识符和紧邻中文‘范式/任务’的 oddball 方法标签，不得夹杂英文连接词、副词或解释性短语。"
             "必须保留原摘要的判断强度、范围、限定条件和不确定性；不得把‘关注不足’强化成‘严重缺乏’等更强结论。"
             "列举分类和数量时必须保留原摘要的类别名称与数量修饰范围；例如原文为‘研究工具共20种’时，不得概括为‘20种量表’，除非摘要明确说明这20种均为量表。不得从代表性例子推断总类别。"
             "不得将普通中文术语缩成非通用简称；例如 socio-cultural context 应完整译为‘社会文化情境’，不得写成‘社文背景’。"
@@ -480,6 +480,12 @@ class Summarizer:
             flags=re.IGNORECASE,
         )
         text = re.sub(
+            r"(?<![A-Za-z0-9])oddball(?![A-Za-z0-9])(?=\s*(?:范式|任务))",
+            " ",
+            text,
+            flags=re.IGNORECASE,
+        )
+        text = re.sub(
             r"(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9._+-]*(?=\s*(?:算法|模型|软件包|程序包|工具包|包|库))",
             " ",
             text,
@@ -664,14 +670,40 @@ class Summarizer:
             text = cls._abstract_section(text_pages[page_index]) if page_index < len(text_pages) else None
             layout = cls._abstract_section(layout_pages[page_index]) if page_index < len(layout_pages) else None
             column = column_abstracts[page_index] if page_index < len(column_abstracts) else None
-            if not any((text, layout, column)):
-                continue
+            page_abstract = cls._select_pdf_abstract_candidate_pair(text, layout)
+            if page_abstract and column:
+                page_abstract = cls._select_pdf_abstract_candidate_pair(page_abstract, column)
+            page_abstract = page_abstract or column
 
-            selected = cls._select_pdf_abstract_candidate_pair(text, layout)
-            if selected and column:
-                selected = cls._select_pdf_abstract_candidate_pair(selected, column)
-            return selected or column
+            page_variants = (text_pages, layout_pages)
+            has_heading = any(
+                page_index < len(pages) and cls._has_abstract_heading(pages[page_index])
+                for pages in page_variants
+            )
+            if has_heading:
+                cross_page_abstract = None
+                for last_page in range(page_index + 1, min(page_count, page_index + 3)):
+                    for pages in page_variants:
+                        if page_index >= len(pages) or last_page >= len(pages):
+                            continue
+                        combined = "\n".join(pages[page_index:last_page + 1])
+                        candidate = cls._abstract_section(combined)
+                        cross_page_abstract = cls._select_pdf_abstract_candidate_pair(
+                            cross_page_abstract, candidate
+                        )
+                if cross_page_abstract:
+                    return cls._select_pdf_abstract_candidate_pair(page_abstract, cross_page_abstract)
+            if page_abstract:
+                return page_abstract
         return None
+
+    @staticmethod
+    def _has_abstract_heading(text: str) -> bool:
+        repaired = Summarizer._repair_pdf_glyph_artifacts(text or "")
+        return bool(re.search(
+            r"(?im)^[ \t]*(?:abstract|[\[［【(（]?[ \t]*摘[ \t\u3000]*要[\]］】)）]?)[ \t]*:?[ \t]*$",
+            repaired,
+        ))
 
     @staticmethod
     def _pdf_column_abstract(page) -> str | None:

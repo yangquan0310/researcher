@@ -394,6 +394,27 @@ class AttachmentManager:
             return None
         if not any(text.strip() for text in extracted_text):
             return {"success": False, "code": "pdf-title-validation-failed", "error": "could not extract PDF text to verify the expected title", "details": extraction_errors[:2]}
+
+        stop_words = {
+            "a", "an", "and", "as", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"
+        }
+        expected_words = [
+            word for word in re.findall(r"[^\W_]+", expected_title.casefold()) if word not in stop_words
+        ]
+        if 3 <= len(expected_words) <= 250:
+            extracted_words = re.findall(r"[^\W_]+", " ".join(extracted_text).casefold())[:5000]
+            if set(expected_words).issubset(extracted_words):
+                previous = [0] * (len(extracted_words) + 1)
+                for expected_word in expected_words:
+                    current = [0]
+                    for index, extracted_word in enumerate(extracted_words, start=1):
+                        if expected_word == extracted_word:
+                            current.append(previous[index - 1] + 1)
+                        else:
+                            current.append(max(previous[index], current[-1]))
+                    previous = current
+                if previous[-1] / len(expected_words) >= 0.75:
+                    return None
         return {"success": False, "code": "pdf-title-mismatch", "error": "expected title was not found in the first two PDF pages", "expected_title": expected_title}
 
     @staticmethod
