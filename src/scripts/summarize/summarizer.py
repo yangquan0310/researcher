@@ -1781,6 +1781,16 @@ class Summarizer:
                 "error_code": "source-pdf-extraction-failed",
             }
         spacing_corrupted = False
+        text_layer_pages = [
+            *(extracted.get("page_texts") or []),
+            *(extracted.get("pdfplumber_page_texts") or []),
+            *(extracted.get("layout_page_texts") or []),
+        ]
+        has_readable_text_layer = any(
+            len(re.findall(r"[A-Za-z0-9]", str(page))) >= 40
+            or len(re.findall(r"[\u4e00-\u9fff]", str(page))) >= 20
+            for page in text_layer_pages
+        )
         abstract = self._select_pdf_page_abstract(
             extracted.get("page_texts") or [],
             extracted.get("pdfplumber_page_texts") or [],
@@ -1819,6 +1829,7 @@ class Summarizer:
         if abstract and self._has_suspicious_latin_letter_spacing(abstract):
             spacing_corrupted = True
             abstract = None
+        ocr_result = None
         if not abstract:
             text_fallback = self._companion_source_text_abstract(
                 matches[0], metadata, root, titles, allow_unlabelled=allow_unlabelled
@@ -1826,6 +1837,7 @@ class Summarizer:
             if text_fallback and text_fallback.get("abstract"):
                 return text_fallback
 
+        if not abstract and (spacing_corrupted or not has_readable_text_layer):
             ocr_result = self._extract_pdf(
                 str(source_file), ocr=True, max_pages=self.PDF_ABSTRACT_SCAN_PAGES
             )
@@ -1845,7 +1857,7 @@ class Summarizer:
                 abstract = None
         if not abstract:
             if spacing_corrupted:
-                ocr_note = str(ocr_result.get("image_ocr_error") or "")
+                ocr_note = str((ocr_result or {}).get("image_ocr_error") or "")
                 message = "PDF 摘要文本存在连续孤立拉丁字母，疑似词内空格损坏；该候选未作为模型证据。"
                 if ocr_note:
                     message = f"{message} OCR 回退不可用：{ocr_note}"
@@ -1858,8 +1870,8 @@ class Summarizer:
             return {
                 "abstract": None,
                 "path": Path(raw_path).as_posix(),
-                "error": str(ocr_result.get("image_ocr_error") or "前几页未识别到可用摘要"),
-                "error_code": "source-pdf-ocr-failed" if ocr_result.get("image_ocr_error") else "source-pdf-abstract-not-found",
+                "error": str((ocr_result or {}).get("image_ocr_error") or "前几页未识别到可用摘要"),
+                "error_code": "source-pdf-ocr-failed" if (ocr_result or {}).get("image_ocr_error") else "source-pdf-abstract-not-found",
             }
         return {
             "abstract": abstract,
