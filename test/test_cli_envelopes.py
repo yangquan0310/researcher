@@ -3,6 +3,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,6 +15,7 @@ from scripts.main import main, standard_manage_result
 from scripts.search.base import Paper
 from scripts.search.cnki import CnkiSearcher
 from scripts.search.manager import SearchManager
+from scripts.search.semantic_scholar import SemanticScholarSearcher
 
 
 class CliEnvelopeTests(unittest.TestCase):
@@ -30,7 +32,7 @@ class CliEnvelopeTests(unittest.TestCase):
         stdout = io.StringIO()
         with patch("scripts.main.config", return_value={}), patch("scripts.search.SearchManager", FakeManager):
             with contextlib.redirect_stdout(stdout):
-                exit_code = main(["search", "--keyword", "test", "--dry-run"])
+                exit_code = main(["search", "--keyword", "test"])
 
         payload = json.loads(stdout.getvalue())
         self.assertEqual(exit_code, 0)
@@ -38,7 +40,7 @@ class CliEnvelopeTests(unittest.TestCase):
         self.assertEqual(payload["items"], payload["papers"])
         self.assertEqual(payload["stats"]["papers_count"], 1)
         self.assertEqual(payload["scope"], "literature-search")
-        self.assertTrue(payload["dry_run"])
+        self.assertFalse(payload["dry_run"])
         self.assertIsNotNone(payload["snapshot_at"])
         self.assertEqual(payload["errors"], [])
 
@@ -46,13 +48,45 @@ class CliEnvelopeTests(unittest.TestCase):
         stdout = io.StringIO()
         with patch("scripts.main.config", side_effect=RuntimeError("config unavailable")):
             with contextlib.redirect_stdout(stdout):
-                exit_code = main(["search", "--keyword", "test", "--dry-run"])
+                exit_code = main(["search", "--keyword", "test"])
 
         payload = json.loads(stdout.getvalue())
         self.assertEqual(exit_code, 1)
         self.assertFalse(payload["success"])
         self.assertEqual(payload["errors"][0]["code"], "operation-failed")
         self.assertEqual(payload["items"], [])
+
+    def test_semantic_scholar_http_failure_is_a_failed_json_envelope(self):
+        class FailedManager:
+            def __init__(self, cfg):
+                pass
+
+            def search(self, **kwargs):
+                raise RuntimeError("Semantic Scholar API 请求失败: 403 Forbidden")
+
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with patch("scripts.main.config", return_value={}), \
+                patch("scripts.search.SearchManager", FailedManager), \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            exit_code = main(["search", "--keyword", "test", "--source", "semantic_scholar"])
+
+        payload = json.loads(stdout.getvalue())
+        self.assertEqual(exit_code, 1)
+        self.assertFalse(payload["success"])
+        self.assertEqual(payload["items"], [])
+        self.assertEqual(payload["errors"][0]["code"], "operation-failed")
+        self.assertIn("403 Forbidden", payload["errors"][0]["message"])
+        self.assertEqual(stderr.getvalue(), "")
+
+    def test_semantic_scholar_search_raises_instead_of_returning_empty_on_http_error(self):
+        searcher = SemanticScholarSearcher({})
+        response = type("Response", (), {
+            "raise_for_status": lambda self: (_ for _ in ()).throw(RuntimeError("403 Forbidden")),
+        })()
+        with patch.object(searcher.session, "get", return_value=response):
+            with self.assertRaisesRegex(RuntimeError, "403 Forbidden"):
+                searcher.search(keyword="test")
 
     def test_invalid_arguments_use_json_envelope(self):
         stdout = io.StringIO()
@@ -163,6 +197,21 @@ class CliEnvelopeTests(unittest.TestCase):
 
         self.assertEqual(len(result["papers"]), 1)
         self.assertEqual(result["deduplicated_count"], 1)
+
+    def test_external_search_does_not_create_wiki_reports(self):
+        class FakeSearcher:
+            name = "fake"
+
+            def search(self, **kwargs):
+                return [Paper(title="Test paper")]
+
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"WIKI_ROOT": temp}):
+            manager = SearchManager({})
+            manager.sources["fake"] = FakeSearcher()
+            result = manager.search(keyword="test", source="fake")
+
+            self.assertTrue(result["success"])
+            self.assertFalse((Path(temp) / "reports").exists())
 
 
 if __name__ == "__main__":

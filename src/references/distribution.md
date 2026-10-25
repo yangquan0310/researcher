@@ -4,18 +4,33 @@
 
 ## 运行约定
 
-- 知识库根目录使用统一配置名 `wiki_root`，优先读取 `WIKI_ROOT`，未设置时默认 `~/.agents/wiki`。
+- 管理模块的知识库根目录使用 `manage.wiki_root`，优先读取 `WIKI_ROOT`，未设置时默认 `~/.agents/wiki`；检索模块不使用该路径。
 - 文献条目由 Zotero Web API 创建和同步；写回 Zotero 前必须显式确认。
+- `manage remove` 是独立的单条重复项删除命令：先比较强标识符与全部可编辑字段，并阻止有子项或 source 绑定的删除候选，再以 item version 条件执行并回读确认；它不扩展 `audit` 的绑定合规职责。
+- `manage merge` 只处理显式指定且具有一致强标识符的两条顶层条目；冲突字段须逐项裁定，先版本条件更新并回读保留项，再删除并核验重复项；不迁移子项、不修改 source。
+- `manage reparent` 与 `manage detach` 分别安全改挂或解绑 Zotero 文件附件；必须预览、核对当前父项，按附件版本写入并回读确认。
+- source 的 `zotero_type` 支持 `dataset`，适用于具有独立 DOI 或权威数据平台记录的数据集；与 Zotero 原生 `report` 对齐时，保留经核验的 `dataset` 内容分类。
+- `manage publish` 兼容 Zotero 单条创建响应的 `success` 与批量响应的 `successful` 格式，并按条目类型映射页数：图书总页数写入 `numPages`，期刊/章节页码写入 `pages`；不明确的写入结果须先按强标识符只读核查再决定是否重试。
 - `manage pull/push` 只对齐已唯一绑定的 Zotero 顶层书目与 `sources/` 页的属性；不导入或覆盖笔记正文，也不处理多来源综合页。
 - wiki 的 embedding、精确/关键词检索与 RAG 查询使用 gbrain，可通过当前环境可用的 MCP 或 CLI 入口调用；`obsidian-cli` 仅处理笔记内容层操作，且不提供 `manage query`。
 - Office 文档读取、检查与编辑可使用 Office CLI 的 MCP 或 CLI 入口；具体入口以当前宿主实际提供的能力为准。
 - 不生成或维护 `index.md`；知识关联由 Obsidian 链接和图谱呈现。
 - 坚果云 WebDAV 使用 HTTPS 直接上传或下载，不依赖 `rclone` 或本地挂载。
+- 普通 URL 下载可显式提供同源 HTTPS `Referer`；跨源重定向会剥离该请求头，不向外部 URL 发送 WebDAV 凭据。
 
 ## 配置安全
 
-- 发布版只提供 `.env.example`，不包含真实 `.env`。
-- 本地安装时保留既有 `.env`，不从发布版覆盖；可用 `RESEARCHER_ENV` 显式指定不可公开的本地配置文件。
+- Researcher 从技能根目录 `config.json` 读取公开默认值，可读取技能根目录 `.env`、用户 Codex `.env` 或 `RESEARCHER_ENV` 指定的私有文件；宿主进程环境变量优先。
+- API key、Zotero 凭据与 WebDAV 凭据由 researcher 宿主进程提供；Jina、Exa、Tavily 等 MCP 凭据由对应 MCP 服务进程提供。
+- 发布版包含 `config.json`，不包含 `.env`；安装时保留用户已有的 `.env`。
 - 不在笔记、日志或命令输出中写入 API 密钥、WebDAV 密码或个人绝对路径。
+
+PDF 摘要解析除支持 `Abstract: ...` 外，也兼容标题大小写的 `Abstract` 与摘要首句同一行且无冒号的期刊版式；必须紧跟大写句首并通过摘要长度、句数与结束边界校验。普通句中的 `abstract` 和小写行首仍不作为标签。
+
+同一 PDF 多页存在多个通过边界检查的摘要候选时，优先选择页码最靠前的候选，避免后页译文或重复摘要仅因更长、文本层质量分更高而取代首页摘要。同一页存在多个提取版本时，再比较 `pypdf` 与 `pdfplumber` 的文本质量；评分不得因词内空格拆分单词而虚增。候选长度相近时比较孤立拉丁单字母噪声，优先采用损坏较少者。若候选均明显损坏或摘要边界不可信，不将其作为干净摘要交给模型。
+
+来源文件提取的摘要若出现数字插入词内的疑似文本层损坏（如 `self2identity`、`char2acteristics`），不会作为模型证据；优先回退到干净的 Zotero 摘要，否则返回结构化错误。
+
+中文摘要的语言校验允许紧邻中文描述的实验条件标识 `go/no-go`、`go` 和 `no-go`，常用 R 接口包名 `rstan`（如“rstan链接”），以及中文句子中作为术语标签的必要英文词组（如 `new liberalism`、`neoliberalism`）；这些内容不得单独触发英文修正重试，普通英文句仍按未翻译行文处理。
 
 完整迁移和同步规则见 [`docs/researcher-distribution.md`](../../docs/researcher-distribution.md)。

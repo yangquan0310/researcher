@@ -30,7 +30,7 @@ class GoogleScholarSearcher(BaseSearcher):
 
     def __init__(self, cfg: dict):
         super().__init__(cfg)
-        gs_cfg = cfg.get("google_scholar", {})
+        gs_cfg = cfg.get("search", cfg).get("google_scholar", {})
         self.request_interval = gs_cfg.get("request_interval", 3.0)
         self.hl = gs_cfg.get("hl", self.HL)
         # 降级到 SemSch

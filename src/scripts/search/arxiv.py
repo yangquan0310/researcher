@@ -23,7 +23,7 @@ class ArxivSearcher(BaseSearcher):
 
     def __init__(self, cfg: dict):
         super().__init__(cfg)
-        arxiv_cfg = cfg.get("arxiv", {})
+        arxiv_cfg = cfg.get("search", cfg).get("arxiv", {})
         self.request_interval = arxiv_cfg.get("request_interval", 3.0)
 
     def search(self, **kwargs) -> List[Paper]:

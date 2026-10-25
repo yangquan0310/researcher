@@ -39,13 +39,8 @@ def _construct_unique_mapping(loader, node, deep=False):
         key = loader.construct_object(key_node, deep=deep)
         try:
             duplicate = key in mapping
-        except TypeError as exc:
-            raise yaml.constructor.ConstructorError(
-                "while constructing a mapping",
-                node.start_mark,
-                "found an unhashable key",
-                key_node.start_mark,
-            ) from exc
+        except TypeError:
+            duplicate = False
         if duplicate:
             raise DuplicateYamlKeyError(key, key_node.start_mark.line)
         mapping[key] = loader.construct_object(value_node, deep=deep)
@@ -63,7 +58,8 @@ class WikiSourceManager:
 
     def __init__(self, cfg: dict | None = None):
         self.cfg = cfg or config()
-        wiki_root = self.cfg.get("wiki_root") or self.cfg.get("wiki", {}).get("root")
+        manage_cfg = self.cfg.get("manage", self.cfg)
+        wiki_root = manage_cfg.get("wiki_root")
         self.wiki_root = Path(wiki_root).expanduser() if wiki_root and not str(wiki_root).startswith("${") else WIKI_ROOT
         self.sources_dir = self.wiki_root / "sources"
         self.syntheses_dir = self.wiki_root / "syntheses"
@@ -71,7 +67,7 @@ class WikiSourceManager:
         self.entities_dir = self.wiki_root / "entities"
         self.reports_dir = self.wiki_root / "reports"
         self.raw_papers_dir = self.wiki_root / "raw" / "papers"
-        zotero_cfg = self.cfg.get("zotero", {})
+        zotero_cfg = manage_cfg.get("zotero", {})
         self.zotero_web_api_url = zotero_cfg.get("web_api_url", "https://api.zotero.org").rstrip("/")
         self.zotero_library_type = zotero_cfg.get("library_type", "users").strip("/")
         self.zotero_library_id = str(zotero_cfg.get("library_id") or zotero_cfg.get("library_id_env") or "").strip()
@@ -83,7 +79,7 @@ class WikiSourceManager:
         }
         self.required_dirs = ["concepts", "entities", "raw", "reports", "sources", "syntheses"]
         self.required_files = ["AGENTS.md"]
-        self.forbidden_root_items = list(self.cfg.get("validation", {}).get("forbidden_root_items", []))
+        self.forbidden_root_items = list(manage_cfg.get("validation", {}).get("forbidden_root_items", []))
 
     def _scan(self) -> list[dict]:
         """扫描 wiki sources/ 返回所有 source 摘要"""
@@ -329,6 +325,13 @@ class WikiSourceManager:
         data = item.get("data", item)
         if not data or data.get("itemType") in {"attachment", "note"}:
             return {"success": False, "error": f"not a top-level Zotero item: {item_key}"}
+        item_type = self.kind(data.get("itemType"))
+        if item_type is None:
+            return {
+                "success": False,
+                "error": f"unsupported Zotero item type: {data.get('itemType') or 'unknown'}",
+                "code": "unsupported-zotero-item-type",
+            }
 
         zotero_key = item.get("key") or data.get("key") or item_key
         existing = next((s for s in self._scan() if s.get("zotero_item_key") == zotero_key), None)
@@ -357,7 +360,6 @@ class WikiSourceManager:
 
         citekey = clean(data.get("citationKey")) or None
         doi = clean(data.get("DOI")) or None
-        item_type = self.kind(data.get("itemType"))
         attachment = self.pdf(zotero_key)
         raw_path = None
         fulltext_chars = None
@@ -1003,14 +1005,23 @@ class WikiSourceManager:
     def zotero_create_item(self, payload: dict) -> dict:
         """创建顶层书目并返回真实 item key，不在此处吞掉部分失败信息。"""
         response = self.zotero_web_post("/items", [payload])
-        successful = response.get("successful", {}) if isinstance(response, dict) else {}
-        created = next(iter(successful.values()), None)
-        key = (created or {}).get("key") if isinstance(created, dict) else None
-        if key:
-            return {"key": key, "response": response}
-        if isinstance(response, dict) and response.get("key"):
-            return {"key": response["key"], "response": response}
-        raise RuntimeError("Zotero item creation returned no item key")
+        if isinstance(response, dict):
+            for result_field in ("success", "successful"):
+                results = response.get(result_field)
+                if not isinstance(results, dict):
+                    continue
+                created = results.get("0") or next(iter(results.values()), None)
+                key = created.get("key") if isinstance(created, dict) else created
+                if isinstance(key, str) and re.fullmatch(r"[23456789ABCDEFGHIJKLMNPQRSTUVWXYZ]{8}", key):
+                    return {"key": key, "response": response}
+            key = response.get("key")
+            if isinstance(key, str) and re.fullmatch(r"[23456789ABCDEFGHIJKLMNPQRSTUVWXYZ]{8}", key):
+                return {"key": key, "response": response}
+            failures = response.get("failed")
+            if failures:
+                details = json.dumps(failures, ensure_ascii=False, separators=(",", ":"))
+                raise RuntimeError(f"Zotero item creation failed: {details}")
+        raise RuntimeError("Zotero item creation returned no item key or successful result")
 
     def zotero_add_tag(self, item_key: str, tag: str) -> dict:
         """只添加缺失 wiki 标签，保留 Zotero 中其他标签。"""
@@ -1140,6 +1151,22 @@ class WikiSourceManager:
             body = exc.read().decode("utf-8", errors="replace")
             raise RuntimeError(f"Zotero Web API PATCH failed: HTTP {exc.code}: {body}") from exc
 
+    def zotero_web_delete(self, path: str, version: object) -> dict:
+        """按 Zotero item version 条件删除单个条目；调用方负责回读验证。"""
+        if not version:
+            raise RuntimeError("Zotero item 缺少版本号，禁止删除")
+        req = urllib.request.Request(
+            self.zotero_web_base() + path,
+            method="DELETE",
+            headers=self.zotero_web_headers({"If-Unmodified-Since-Version": str(version)}),
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=20) as response:
+                return {"status": response.status}
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Zotero Web API DELETE failed: HTTP {exc.code}: {body}") from exc
+
     def zotero_web_raw(self, path: str) -> str:
         req = urllib.request.Request(self.zotero_web_base() + path, headers=self.zotero_web_headers())
         try:
@@ -1172,9 +1199,10 @@ class WikiSourceManager:
         text = re.sub(r"-+", "-", text).strip("-")
         return text[:120].strip("-") or "source"
 
-    def kind(self, item_type: str | None) -> str:
+    def kind(self, item_type: str | None) -> str | None:
         mapping = {
             "journalArticle": "paper",
+            "dataset": "dataset",
             "preprint": "preprint",
             "book": "book",
             "bookSection": "book-chapter",
@@ -1182,7 +1210,7 @@ class WikiSourceManager:
             "thesis": "thesis",
             "report": "report",
         }
-        return mapping.get(item_type or "", "paper")
+        return mapping.get(item_type or "")
 
     def pdf(self, item_key: str) -> dict | None:
         try:

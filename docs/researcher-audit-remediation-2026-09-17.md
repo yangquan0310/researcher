@@ -12,7 +12,7 @@
 ## 写入安全
 
 - `manage summarize` 是公开的只读入口：它读取 Zotero 题录与摘要，并返回结构化 JSON，不创建或改写 source 页面。
-- 检索报告必须含 `pageType`、`id`、`title`、`createdAt`、`updatedAt`、`scope`；同主题写入稳定路径并以更新时间记录快照。
+- 顶层 `search` 只返回 JSON，不自动写入 wiki；如另行撰写检索报告，应按 wiki 的报告规范记录元数据与快照时间。
 
 ## 校验约束
 

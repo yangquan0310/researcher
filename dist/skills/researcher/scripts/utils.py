@@ -1,6 +1,6 @@
-"""common.py - 跨模块共享工具
+"""跨模块共享工具
 
-- config(path)           加载 .env 并生成模块配置
+- config()               加载模块配置和私有环境变量
 - frontmatter(content)   拆 (metadata, body)
 - field(content, key)    提取单字段
 
@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import os
 import re
+import json
 from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 import yaml
 
@@ -41,7 +43,7 @@ def ensure_wiki_dirs():
 # ─── config ──────────────────────────────────────────
 
 def load_local_env(path: str | None = None) -> dict[str, str]:
-    """加载本地配置且不输出敏感值，进程环境变量始终优先。"""
+    """加载私有环境变量，现有进程变量优先。"""
     loaded: dict[str, str] = {}
     configured = os.environ.get("RESEARCHER_ENV")
     explicit = bool(path or configured)
@@ -80,59 +82,70 @@ def _list(name: str, default: list[str]) -> list[str]:
     return [part.strip() for part in value.split(",") if part.strip()] if value is not None else default
 
 
-def _boolean(name: str, default: bool) -> bool:
-    value = os.environ.get(name)
-    if value is None:
-        return default
-    if value.lower() in {"true", "1", "yes", "on"}:
-        return True
-    if value.lower() in {"false", "0", "no", "off"}:
-        return False
-    raise ValueError(f"{name} must be true or false")
-
-
 def config(path: str | Path | None = None) -> dict:
-    """从进程环境与本地 .env 生成业务模块使用的嵌套配置。"""
+    """从技能根目录配置和环境变量生成模块配置。"""
     load_local_env(str(path) if path else None)
-    home = Path.home()
-    wiki_root = os.environ.get("WIKI_ROOT") or str(home / ".agents" / "wiki")
+    defaults = json.loads((_SKILL_ROOT / "config.json").read_text(encoding="utf-8"))
+    search_defaults = defaults["search"]
+    summarize_defaults = defaults["summarize"]
+    manage_defaults = defaults["manage"]
+    default_root = str(manage_defaults["wiki_root"])
+    if default_root.startswith("~/"):
+        default_root = str(Path.home() / default_root[2:])
+    wiki_root = os.environ.get("WIKI_ROOT") or str(Path(default_root).expanduser())
+    webdav_url = os.environ.get("RESEARCHER_WEBDAV_URL", "").strip().rstrip("/")
+    webdav_user = os.environ.get("RESEARCHER_WEBDAV_USER", "").strip()
+    webdav_password = os.environ.get("RESEARCHER_WEBDAV_PASSWORD", "")
+    webdav_values = (webdav_url, webdav_user, webdav_password)
+    if any(webdav_values) and not all(webdav_values):
+        raise ValueError("RESEARCHER_WEBDAV_URL, RESEARCHER_WEBDAV_USER, and RESEARCHER_WEBDAV_PASSWORD must be set together")
+    if all(webdav_values):
+        parsed = urlsplit(webdav_url)
+        if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            raise ValueError("RESEARCHER_WEBDAV_URL must be an HTTPS URL to the Zotero folder")
+        parent_path, separator, folder_name = parsed.path.rstrip("/").rpartition("/")
+        if not separator or not folder_name:
+            raise ValueError("RESEARCHER_WEBDAV_URL must include the Zotero folder name")
+        webdav = {
+            "provider": "koofr" if parsed.hostname.lower() == "app.koofr.net" else "webdav",
+            "url": urlunsplit((parsed.scheme, parsed.netloc, quote(unquote(parent_path), safe="/"), "", "")),
+            "username": webdav_user,
+            "password": webdav_password,
+            "zotero_path": unquote(folder_name),
+        }
+    else:
+        webdav = {**manage_defaults["webdav"], "username": "", "password": ""}
     return {
-        "wiki_root": wiki_root,
-        "semantic_scholar": {
-            "request_interval": _number("SEMANTIC_SCHOLAR_REQUEST_INTERVAL", 0.5, float),
-            "fields": os.environ.get("SEMANTIC_SCHOLAR_FIELDS", "paperId,authors,year,title,venue,citationCount,journal,externalIds,url,abstract"),
-            "api_key": os.environ.get("SEMANTIC_SCHOLAR_API_KEY", ""),
+        "search": {
+            "arxiv": {"request_interval": _number("ARXIV_REQUEST_INTERVAL", search_defaults["arxiv"]["request_interval"], float)},
+            "cnki": dict(search_defaults["cnki"]),
+            "google_scholar": {
+                "hl": os.environ.get("GOOGLE_SCHOLAR_HL", search_defaults["google_scholar"]["hl"]),
+                "request_interval": _number("GOOGLE_SCHOLAR_REQUEST_INTERVAL", search_defaults["google_scholar"]["request_interval"], float),
+            },
+            "semantic_scholar": {
+                "api_key": os.environ.get("SEMANTIC_SCHOLAR_API_KEY", ""),
+                "fields": os.environ.get("SEMANTIC_SCHOLAR_FIELDS", search_defaults["semantic_scholar"]["fields"]),
+                "request_interval": _number("SEMANTIC_SCHOLAR_REQUEST_INTERVAL", search_defaults["semantic_scholar"]["request_interval"], float),
+            },
         },
-        "arxiv": {"request_interval": _number("ARXIV_REQUEST_INTERVAL", 3.0, float)},
-        "google_scholar": {
-            "request_interval": _number("GOOGLE_SCHOLAR_REQUEST_INTERVAL", 3.0, float),
-            "hl": os.environ.get("GOOGLE_SCHOLAR_HL", "zh-CN"),
+        "summarize": {
+            "api_base": os.environ.get("SUMMARIZE_API_BASE", summarize_defaults["api_base"]),
+            "api_key": os.environ.get("SUMMARIZE_API_KEY", ""),
+            "model": os.environ.get("SUMMARIZE_MODEL", summarize_defaults["model"]),
+            "timeout": _number("SUMMARIZE_TIMEOUT", summarize_defaults["timeout"], int),
         },
-        "validation": {"forbidden_root_items": _list("VALIDATION_FORBIDDEN_ROOT_ITEMS", [])},
-        "backup": {
-            "enabled": _boolean("BACKUP_ENABLED", True),
-            "path": os.environ.get("BACKUP_PATH", "reports/researcher-wiki-backup-latest.zip"),
-            "exclude": _list("BACKUP_EXCLUDE", ["raw/assets"]),
-        },
-        "webdav": {
-            "provider": os.environ.get("WEBDAV_PROVIDER", "jianguoyun"),
-            "url": os.environ.get("WEBDAV_URL", "https://dav.jianguoyun.com/dav/"),
-            "username": os.environ.get("JIANGUOYUN_USER", ""),
-            "password": os.environ.get("JIANGUOYUN_PASSWORD", ""),
-            "zotero_path": os.environ.get("WEBDAV_ZOTERO_PATH", "zotero"),
-        },
-        "deepseek": {
-            "api_base": os.environ.get("DEEPSEEK_API_BASE", "https://api.deepseek.com"),
-            "model": os.environ.get("DEEPSEEK_MODEL", "deepseek-chat"),
-            "api_key": os.environ.get("DEEPSEEK_API_KEY", ""),
-            "timeout": _number("DEEPSEEK_TIMEOUT", 60, int),
-        },
-        "zotero": {
-            "web_api_url": os.environ.get("ZOTERO_WEB_API_URL", "https://api.zotero.org"),
-            "library_type": os.environ.get("ZOTERO_LIBRARY_TYPE", "users"),
-            "library_id": os.environ.get("ZOTERO_USER_ID", ""),
-            "api_key": os.environ.get("ZOTERO_API_KEY", ""),
-            "pull_excluded_parent_titles": _list("ZOTERO_PULL_EXCLUDED_PARENT_TITLES", ["Addon Item"]),
+        "manage": {
+            "wiki_root": wiki_root,
+            "validation": {"forbidden_root_items": _list("VALIDATION_FORBIDDEN_ROOT_ITEMS", manage_defaults["validation"]["forbidden_root_items"])},
+            "webdav": webdav,
+            "zotero": {
+                "api_key": os.environ.get("ZOTERO_API_KEY", ""),
+                "library_id": os.environ.get("ZOTERO_USER_ID", ""),
+                "library_type": os.environ.get("ZOTERO_LIBRARY_TYPE", manage_defaults["zotero"]["library_type"]),
+                "pull_excluded_parent_titles": _list("ZOTERO_PULL_EXCLUDED_PARENT_TITLES", manage_defaults["zotero"]["pull_excluded_parent_titles"]),
+                "web_api_url": os.environ.get("ZOTERO_WEB_API_URL", manage_defaults["zotero"]["web_api_url"]),
+            },
         },
     }
 

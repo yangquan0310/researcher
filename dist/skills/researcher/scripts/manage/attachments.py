@@ -42,9 +42,10 @@ class AttachmentManager:
 
     def __init__(self, cfg: dict | None = None):
         self.cfg = cfg or config()
-        self.webdav = self.cfg.get("webdav", {})
-        self.zotero = self.cfg.get("zotero", {})
-        self.wiki_root = Path(self.cfg.get("wiki_root") or WIKI_ROOT).expanduser()
+        manage_cfg = self.cfg.get("manage", self.cfg)
+        self.webdav = manage_cfg.get("webdav", {})
+        self.zotero = manage_cfg.get("zotero", {})
+        self.wiki_root = Path(manage_cfg.get("wiki_root") or WIKI_ROOT).expanduser()
 
     def _secret(self, value_key: str, environment_key: str) -> str:
         value = str(self.webdav.get(value_key) or "")
@@ -156,6 +157,34 @@ class AttachmentManager:
         except urllib.error.URLError as exc:
             raise RuntimeError(f"WebDAV PUT failed: {exc.reason}") from exc
 
+    def _webdav_mkcol(self, remote_path: str) -> None:
+        request = urllib.request.Request(self._webdav_url(remote_path), method="MKCOL", headers=self._webdav_headers())
+        try:
+            with urllib.request.urlopen(request, timeout=180) as response:
+                status = getattr(response, "status", 201)
+                if not 200 <= status < 300:
+                    raise RuntimeError(f"WebDAV MKCOL failed: HTTP {status}")
+        except urllib.error.HTTPError as exc:
+            body = exc.read().decode("utf-8", errors="replace")[:300]
+            if exc.code == 405:
+                return
+            raise RuntimeError(f"WebDAV MKCOL failed: HTTP {exc.code}: {body}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"WebDAV MKCOL failed: {exc.reason}") from exc
+
+    def _webdav_ensure_parent(self, remote_path: str) -> None:
+        relative_path = remote_path.lstrip("/")
+        if ".." in relative_path.split("/"):
+            raise ValueError("WebDAV path cannot escape its configured root")
+        normalized = posixpath.normpath(relative_path)
+        parent = posixpath.dirname(normalized)
+        current = ""
+        for segment in parent.split("/") if parent else []:
+            if segment in {"", ".", ".."}:
+                raise ValueError("invalid WebDAV parent path")
+            current = f"{current}/{segment}".lstrip("/")
+            self._webdav_mkcol(current)
+
     def _webdav_delete(self, remote_path: str) -> None:
         request = urllib.request.Request(self._webdav_url(remote_path), method="DELETE", headers=self._webdav_headers())
         try:
@@ -236,6 +265,16 @@ class AttachmentManager:
         return buffer.getvalue()
 
     @staticmethod
+    def _valid_attachment_filename(filename: str) -> bool:
+        return bool(
+            filename
+            and Path(filename).name == filename
+            and "/" not in filename
+            and "\\" not in filename
+            and filename not in {".", ".."}
+        )
+
+    @staticmethod
     def _unpack(archive_content: bytes, prop_content: bytes, expected_filename: str | None, expected_md5: str | None) -> tuple[str, bytes]:
         try:
             root = ET.fromstring(prop_content)
@@ -299,11 +338,7 @@ class AttachmentManager:
         normalize = lambda value: "".join(char.casefold() for char in value if char.isalnum())
         expected = normalize(expected_title)
         if not expected:
-            return {
-                "success": False,
-                "code": "invalid-expected-title",
-                "error": "expected_title contains no letters or digits",
-            }
+            return {"success": False, "code": "invalid-expected-title", "error": "expected_title contains no letters or digits"}
 
         extracted_text = []
         extraction_errors = []
@@ -318,27 +353,15 @@ class AttachmentManager:
             import pdfplumber
 
             with pdfplumber.open(io.BytesIO(content)) as pdf:
-                extracted_text.append(
-                    " ".join(page.extract_text(x_tolerance=1.5) or "" for page in pdf.pages[:2])
-                )
+                extracted_text.append(" ".join(page.extract_text(x_tolerance=1.5) or "" for page in pdf.pages[:2]))
         except Exception as exc:
             extraction_errors.append(str(exc))
 
         if any(expected in normalize(text) for text in extracted_text):
             return None
         if not any(text.strip() for text in extracted_text):
-            return {
-                "success": False,
-                "code": "pdf-title-validation-failed",
-                "error": "could not extract PDF text to verify the expected title",
-                "details": extraction_errors[:2],
-            }
-        return {
-            "success": False,
-            "code": "pdf-title-mismatch",
-            "error": "expected title was not found in the first two PDF pages",
-            "expected_title": expected_title,
-        }
+            return {"success": False, "code": "pdf-title-validation-failed", "error": "could not extract PDF text to verify the expected title", "details": extraction_errors[:2]}
+        return {"success": False, "code": "pdf-title-mismatch", "error": "expected title was not found in the first two PDF pages", "expected_title": expected_title}
 
     @staticmethod
     def _invalid_xml_download(dest: Path, content: bytes, content_type: str | None = None) -> dict | None:
@@ -369,19 +392,36 @@ class AttachmentManager:
         except RuntimeError:
             return False
 
-    def upload(self, file_path: str, remote_path: str | None = None, attachment_key: str | None = None, yes: bool = False, dry_run: bool = False) -> dict:
+    def upload(
+        self,
+        file_path: str,
+        remote_path: str | None = None,
+        attachment_key: str | None = None,
+        yes: bool = False,
+        dry_run: bool = False,
+        attachment_filename: str | None = None,
+    ) -> dict:
         path = Path(file_path).expanduser()
         if not path.exists():
             return {"success": False, "error": f"file not found: {file_path}"}
+        if attachment_filename and not attachment_key:
+            return {"success": False, "error": "attachment_filename requires attachment_key"}
+        if attachment_filename:
+            attachment_filename = str(attachment_filename).strip()
+            if not self._valid_attachment_filename(attachment_filename):
+                return {"success": False, "error": "invalid Zotero attachment filename"}
         if attachment_key:
             if remote_path:
                 return {"success": False, "error": "remote_path cannot be combined with attachment_key"}
             if not yes:
                 return {"success": False, "error": "attachment upload requires --yes", "dry_run": dry_run}
+            upload_started = False
             try:
                 attachment = self._zotero_attachment(attachment_key)
                 original = path.read_bytes()
-                filename = str(attachment["data"].get("filename") or path.name)
+                filename = str(attachment_filename or attachment["data"].get("filename") or path.name).strip()
+                if not self._valid_attachment_filename(filename):
+                    raise ValueError("invalid Zotero attachment filename")
                 mtime = int(path.stat().st_mtime * 1000)
                 digest = hashlib.md5(original).hexdigest()
                 archive = self._archive(filename, original)
@@ -390,6 +430,8 @@ class AttachmentManager:
                 previous = (self._webdav_get(paths[0]), self._webdav_get(paths[1]))
                 if dry_run:
                     return {"success": True, "dry_run": True, "attachment_key": attachment["key"], "filename": filename, "remote_paths": list(paths)}
+                self._webdav_ensure_parent(paths[0])
+                upload_started = True
                 self._webdav_put(paths[0], archive)
                 self._webdav_put(paths[1], prop)
                 remote_archive, remote_prop = self._webdav_get(paths[0]), self._webdav_get(paths[1])
@@ -399,7 +441,7 @@ class AttachmentManager:
                 self._zotero_update_attachment(attachment, filename, digest, mtime)
                 return {"success": True, "attachment_key": attachment["key"], "filename": filename, "remote_paths": list(paths), "md5": digest, "mtime": mtime}
             except Exception as exc:
-                if "paths" in locals() and "previous" in locals():
+                if upload_started and "paths" in locals() and "previous" in locals():
                     restored = self._restore(paths, previous)
                     return {"success": False, "error": str(exc), "attachment_key": str(attachment_key).upper(), "recovered": restored}
                 return {"success": False, "error": str(exc), "attachment_key": str(attachment_key).upper()}
@@ -467,9 +509,7 @@ class AttachmentManager:
         try:
             for attempt in range(3):
                 try:
-                    headers = {"User-Agent": "Mozilla/5.0"}
-                    if referer:
-                        headers["Referer"] = referer
+                    headers = {"Referer": referer} if referer else {}
                     request = urllib.request.Request(remote_url, headers=headers)
                     opener = self._remote_url_auth_opener(remote_url, scope_referer=bool(referer))
                     if referer and opener is None:
@@ -479,8 +519,6 @@ class AttachmentManager:
                         content = response.read()
                         content_type = getattr(response, "headers", {}).get("Content-Type")
                     break
-                except urllib.error.HTTPError:
-                    raise
                 except (http.client.HTTPException, urllib.error.URLError, TimeoutError, ConnectionError):
                     if attempt == 2:
                         raise
