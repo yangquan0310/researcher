@@ -578,8 +578,18 @@ class Summarizer:
             return text_result[1]
         if layout_result[0] < text_result[0]:
             return layout_result[1]
-        text_candidate, layout_candidate = text_result[1], layout_result[1]
+        return cls._select_pdf_abstract_candidate_pair(text_result[1], layout_result[1])
 
+    @classmethod
+    def _select_pdf_abstract_candidate_pair(
+        cls,
+        text_candidate: str | None,
+        layout_candidate: str | None,
+    ) -> str | None:
+        if not text_candidate:
+            return layout_candidate
+        if not layout_candidate:
+            return text_candidate
         shorter_length = min(len(text_candidate), len(layout_candidate))
         longer_length = max(len(text_candidate), len(layout_candidate))
         text_isolated = cls._isolated_latin_letter_count(text_candidate)
@@ -600,6 +610,27 @@ class Summarizer:
             (text_candidate, layout_candidate),
             key=cls._abstract_text_quality,
         )
+
+    @classmethod
+    def _select_pdf_page_abstract(
+        cls,
+        text_pages: list[str],
+        layout_pages: list[str],
+        column_abstracts: list[str | None],
+    ) -> str | None:
+        page_count = max(len(text_pages), len(layout_pages), len(column_abstracts))
+        for page_index in range(page_count):
+            text = cls._abstract_section(text_pages[page_index]) if page_index < len(text_pages) else None
+            layout = cls._abstract_section(layout_pages[page_index]) if page_index < len(layout_pages) else None
+            column = column_abstracts[page_index] if page_index < len(column_abstracts) else None
+            if not any((text, layout, column)):
+                continue
+
+            selected = cls._select_pdf_abstract_candidate_pair(text, layout)
+            if selected and column:
+                selected = cls._select_pdf_abstract_candidate_pair(selected, column)
+            return selected or column
+        return None
 
     @staticmethod
     def _pdf_column_abstract(page) -> str | None:
@@ -1671,19 +1702,12 @@ class Summarizer:
                 "error": str(extracted.get("error") or "PDF 文本提取失败"),
                 "error_code": "source-pdf-extraction-failed",
             }
-        column_abstract_candidates = [
-            str(candidate)
-            for candidate in extracted.get("column_page_abstracts") or []
-            if candidate
-        ]
         spacing_corrupted = False
-        if column_abstract_candidates:
-            abstract = max(column_abstract_candidates, key=self._abstract_text_quality)
-        else:
-            abstract = self._select_pdf_text_abstract(
-                extracted.get("page_texts") or [],
-                extracted.get("pdfplumber_page_texts") or [],
-            )
+        abstract = self._select_pdf_page_abstract(
+            extracted.get("page_texts") or [],
+            extracted.get("pdfplumber_page_texts") or [],
+            extracted.get("column_page_abstracts") or [],
+        )
         if abstract and self._has_suspicious_latin_letter_spacing(abstract):
             spacing_corrupted = True
             abstract = None
