@@ -391,19 +391,35 @@ class Summarizer:
     ) -> dict:
         attempts = self.JSON_RESPONSE_RETRIES + 1
         last_error = "empty JSON content"
-        for _ in range(attempts):
-            raw = self._deepseek_completion(base_url, api_key, timeout, payload)
+        for attempt in range(attempts):
+            request_payload = dict(payload)
+            request_payload["messages"] = list(payload.get("messages") or [])
+            if attempt:
+                if last_error == "empty JSON content":
+                    correction = "上一轮响应内容为空。请根据原始摘要重新生成，并只返回包含 one_sentence_summary 和 key_points 的 JSON 对象。"
+                elif last_error == "invalid JSON content":
+                    correction = "上一轮响应不是语法有效的 JSON。请根据原始摘要重新生成完整 JSON 对象，不要添加 Markdown 代码围栏、解释文字或未转义换行。"
+                else:
+                    correction = "上一轮 JSON 缺少必需字段或字段类型不正确。请根据原始摘要重新生成 JSON，one_sentence_summary 必须是非空字符串，key_points 必须是字符串数组。"
+                request_payload["messages"].append({"role": "user", "content": correction})
+
+            raw = self._deepseek_completion(base_url, api_key, timeout, request_payload)
             content = (((raw.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
             content = str(content).strip()
             if not content:
                 last_error = "empty JSON content"
-                continue
-            try:
-                json.loads(content)
-            except json.JSONDecodeError:
-                last_error = "invalid JSON content"
             else:
-                return raw
+                try:
+                    json.loads(content)
+                except json.JSONDecodeError:
+                    last_error = "invalid JSON content"
+                else:
+                    try:
+                        self._parse_deepseek_summary(raw)
+                    except RuntimeError:
+                        last_error = "JSON does not match the required summary structure"
+                    else:
+                        return raw
         raise RuntimeError(f"DeepSeek returned {last_error} after {attempts} attempts")
 
     @staticmethod
@@ -415,11 +431,18 @@ class Summarizer:
             result = json.loads(content)
         except json.JSONDecodeError as exc:
             raise RuntimeError("DeepSeek returned invalid JSON") from exc
-        summary = str(result.get("one_sentence_summary") or "").strip()
-        points = result.get("key_points")
-        if not summary or not isinstance(points, list) or not all(isinstance(point, str) and point.strip() for point in points):
+        if not isinstance(result, dict):
             raise RuntimeError("DeepSeek JSON does not match the required summary structure")
-        return summary, [point.strip() for point in points]
+        summary = result.get("one_sentence_summary")
+        points = result.get("key_points")
+        if (
+            not isinstance(summary, str)
+            or not summary.strip()
+            or not isinstance(points, list)
+            or not all(isinstance(point, str) and point.strip() for point in points)
+        ):
+            raise RuntimeError("DeepSeek JSON does not match the required summary structure")
+        return summary.strip(), [point.strip() for point in points]
 
     @classmethod
     def _has_untranslated_english_prose(cls, values: list[str]) -> bool:
