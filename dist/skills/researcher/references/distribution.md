@@ -21,6 +21,7 @@
 ## 配置安全
 
 - Researcher 从技能根目录 `config.json` 读取公开默认值，可读取技能根目录 `.env`、用户 Codex `.env` 或 `RESEARCHER_ENV` 指定的私有文件；宿主进程环境变量优先。
+- 摘要模型只从 `config.json` 的 `summarize.model` 读取，不接受 `SUMMARIZE_MODEL` 环境变量覆盖；模型未配置时明确失败。
 - API key、Zotero 凭据与 WebDAV 凭据由 researcher 宿主进程提供；Jina、Exa、Tavily 等 MCP 凭据由对应 MCP 服务进程提供。
 - 发布版包含 `config.json`，不包含 `.env`；安装时保留用户已有的 `.env`。
 - 不在笔记、日志或命令输出中写入 API 密钥、WebDAV 密码或个人绝对路径。

@@ -28,6 +28,8 @@ class Summarizer:
     SUMMARY_COMPRESSION_RETRIES = 3
     SUMMARY_FINAL_COMPRESSION_RETRIES = 3
     LANGUAGE_REPAIR_RETRIES = 2
+    LANGUAGE_FINAL_REPAIR_RETRIES = 1
+    JSON_RESPONSE_RETRIES = 2
     ENGLISH_NAME_PARTICLES = {"al", "da", "de", "del", "den", "der", "di", "du", "la", "le", "van", "von"}
 
     def __init__(self, cfg: dict | None = None):
@@ -234,6 +236,9 @@ class Summarizer:
         api_key = str(settings.get("api_key") or os.environ.get("SUMMARIZE_API_KEY") or "").strip()
         if not api_key or api_key.startswith("${"):
             raise RuntimeError("未检测到摘要服务 API key；请配置 SUMMARIZE_API_KEY。")
+        model = str(settings.get("model") or "").strip()
+        if not model:
+            raise RuntimeError("摘要模型未配置；请在 config.json 的 summarize.model 中设置模型名称。")
 
         base_url = str(settings.get("api_base") or "https://api.deepseek.com").rstrip("/")
         system_prompt = (
@@ -252,19 +257,33 @@ class Summarizer:
             "领域构念须按原文语境准确翻译并保持一致；在社会评价语境中，assertiveness 应译为“主张性”，不得译为“自信”。"
         )
         payload = {
-            "model": settings.get("model") or "deepseek-chat",
+            "model": model,
             "temperature": 0.2,
-            "max_tokens": 800,
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": f"请依据以下摘要文本返回 JSON：\n\n{abstract}"},
             ],
         }
+        max_tokens = settings.get("max_tokens")
+        if max_tokens is not None:
+            try:
+                max_tokens = int(max_tokens)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError("摘要生成预算无效；请在 config.json 的 summarize.max_tokens 中设置正整数。") from exc
+            if max_tokens <= 0:
+                raise RuntimeError("摘要生成预算无效；summarize.max_tokens 必须为正整数。")
+            payload["max_tokens"] = max_tokens
+        thinking_enabled = settings.get("thinking_enabled")
+        if thinking_enabled is not None:
+            if not isinstance(thinking_enabled, bool):
+                raise RuntimeError("思考模式配置无效；summarize.thinking_enabled 必须为布尔值。")
+            payload["thinking"] = {"type": "enabled" if thinking_enabled else "disabled"}
         timeout = int(settings.get("timeout") or 60)
-        raw = self._deepseek_completion(base_url, api_key, timeout, payload)
+        raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, payload)
         summary, points = self._parse_deepseek_summary(raw)
         language_repair_attempts = 0
+        final_language_repair_attempts = 0
         compression_repair_attempts = 0
         final_compression_attempts = 0
         while True:
@@ -277,6 +296,13 @@ class Summarizer:
             if needs_language_repair and language_repair_attempts < self.LANGUAGE_REPAIR_RETRIES:
                 corrections.append(
                     "只把 JSON 中夹杂的普通英文行文改为中文；保留人名、专名、模型名、缩写、数字和全部事实。"
+                )
+            elif (
+                needs_language_repair
+                and final_language_repair_attempts < self.LANGUAGE_FINAL_REPAIR_RETRIES
+            ):
+                corrections.append(
+                    "这是最后一次语言修正。逐项检查 one_sentence_summary 和 key_points，把所有普通英文句子及解释性短语译为自然中文；只保留确有必要的人名、专名、模型名、缩写、方法标签和标识符。不得改变事实、结论、范围、数字或要点数量，也不得增加内容。"
                 )
             if needs_compression and compression_repair_attempts < self.SUMMARY_COMPRESSION_RETRIES:
                 corrections.append(
@@ -304,10 +330,12 @@ class Summarizer:
                     ),
                 },
             ]
-            raw = self._deepseek_completion(base_url, api_key, timeout, repair_payload)
+            raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, repair_payload)
             summary, points = self._parse_deepseek_summary(raw)
             if needs_language_repair and language_repair_attempts < self.LANGUAGE_REPAIR_RETRIES:
                 language_repair_attempts += 1
+            elif needs_language_repair and final_language_repair_attempts < self.LANGUAGE_FINAL_REPAIR_RETRIES:
+                final_language_repair_attempts += 1
             if needs_compression:
                 if compression_repair_attempts < self.SUMMARY_COMPRESSION_RETRIES:
                     compression_repair_attempts += 1
@@ -315,7 +343,7 @@ class Summarizer:
                     final_compression_attempts += 1
         if self._has_untranslated_english_prose([summary, *points]):
             raise RuntimeError(
-                "DeepSeek summary still contains untranslated English prose after two language-only retries"
+                "DeepSeek summary still contains untranslated English prose after two regular and one final language-only retry"
             )
         if self._summary_character_count(summary) > self.SUMMARY_MAX_CHARS:
             last_count = self._summary_character_count(summary)
@@ -371,6 +399,47 @@ class Summarizer:
         except urllib.error.URLError as exc:
             raise RuntimeError(f"DeepSeek request failed: {exc.reason}") from exc
 
+    def _deepseek_completion_with_json_retry(
+        self, base_url: str, api_key: str, timeout: int, payload: dict
+    ) -> dict:
+        attempts = self.JSON_RESPONSE_RETRIES + 1
+        last_error = "empty JSON content"
+        for attempt in range(attempts):
+            request_payload = dict(payload)
+            request_payload["messages"] = list(payload.get("messages") or [])
+            if attempt:
+                if last_error == "finish_reason=length":
+                    correction = "上一轮响应因输出长度限制被截断。请极简生成完整的 one_sentence_summary 和 key_points JSON，避免重复背景。"
+                elif last_error == "empty JSON content":
+                    correction = "上一轮响应内容为空。请根据原始摘要重新生成，并只返回包含 one_sentence_summary 和 key_points 的 JSON 对象。"
+                elif last_error == "invalid JSON content":
+                    correction = "上一轮响应不是语法有效的 JSON。请根据原始摘要重新生成完整 JSON 对象，不要添加 Markdown 代码围栏、解释文字或未转义换行。"
+                else:
+                    correction = "上一轮 JSON 缺少必需字段或字段类型不正确。请根据原始摘要重新生成 JSON，one_sentence_summary 必须是非空字符串，key_points 必须是字符串数组。"
+                request_payload["messages"].append({"role": "user", "content": correction})
+
+            raw = self._deepseek_completion(base_url, api_key, timeout, request_payload)
+            choice = (raw.get("choices") or [{}])[0]
+            content = ((choice.get("message") or {}).get("content") or "")
+            content = str(content).strip()
+            if choice.get("finish_reason") == "length":
+                last_error = "finish_reason=length"
+            elif not content:
+                last_error = "empty JSON content"
+            else:
+                try:
+                    json.loads(content)
+                except json.JSONDecodeError:
+                    last_error = "invalid JSON content"
+                else:
+                    try:
+                        self._parse_deepseek_summary(raw)
+                    except RuntimeError:
+                        last_error = "JSON does not match the required summary structure"
+                    else:
+                        return raw
+        raise RuntimeError(f"DeepSeek returned {last_error} after {attempts} attempts")
+
     @staticmethod
     def _parse_deepseek_summary(raw: dict) -> tuple[str, list[str]]:
         content = (((raw.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
@@ -380,11 +449,18 @@ class Summarizer:
             result = json.loads(content)
         except json.JSONDecodeError as exc:
             raise RuntimeError("DeepSeek returned invalid JSON") from exc
-        summary = str(result.get("one_sentence_summary") or "").strip()
-        points = result.get("key_points")
-        if not summary or not isinstance(points, list) or not all(isinstance(point, str) and point.strip() for point in points):
+        if not isinstance(result, dict):
             raise RuntimeError("DeepSeek JSON does not match the required summary structure")
-        return summary, [point.strip() for point in points]
+        summary = result.get("one_sentence_summary")
+        points = result.get("key_points")
+        if (
+            not isinstance(summary, str)
+            or not summary.strip()
+            or not isinstance(points, list)
+            or not all(isinstance(point, str) and point.strip() for point in points)
+        ):
+            raise RuntimeError("DeepSeek JSON does not match the required summary structure")
+        return summary.strip(), [point.strip() for point in points]
 
     @classmethod
     def _has_untranslated_english_prose(cls, values: list[str]) -> bool:
@@ -543,8 +619,18 @@ class Summarizer:
             return text_result[1]
         if layout_result[0] < text_result[0]:
             return layout_result[1]
-        text_candidate, layout_candidate = text_result[1], layout_result[1]
+        return cls._select_pdf_abstract_candidate_pair(text_result[1], layout_result[1])
 
+    @classmethod
+    def _select_pdf_abstract_candidate_pair(
+        cls,
+        text_candidate: str | None,
+        layout_candidate: str | None,
+    ) -> str | None:
+        if not text_candidate:
+            return layout_candidate
+        if not layout_candidate:
+            return text_candidate
         shorter_length = min(len(text_candidate), len(layout_candidate))
         longer_length = max(len(text_candidate), len(layout_candidate))
         text_isolated = cls._isolated_latin_letter_count(text_candidate)
@@ -565,6 +651,27 @@ class Summarizer:
             (text_candidate, layout_candidate),
             key=cls._abstract_text_quality,
         )
+
+    @classmethod
+    def _select_pdf_page_abstract(
+        cls,
+        text_pages: list[str],
+        layout_pages: list[str],
+        column_abstracts: list[str | None],
+    ) -> str | None:
+        page_count = max(len(text_pages), len(layout_pages), len(column_abstracts))
+        for page_index in range(page_count):
+            text = cls._abstract_section(text_pages[page_index]) if page_index < len(text_pages) else None
+            layout = cls._abstract_section(layout_pages[page_index]) if page_index < len(layout_pages) else None
+            column = column_abstracts[page_index] if page_index < len(column_abstracts) else None
+            if not any((text, layout, column)):
+                continue
+
+            selected = cls._select_pdf_abstract_candidate_pair(text, layout)
+            if selected and column:
+                selected = cls._select_pdf_abstract_candidate_pair(selected, column)
+            return selected or column
+        return None
 
     @staticmethod
     def _pdf_column_abstract(page) -> str | None:
@@ -1636,19 +1743,12 @@ class Summarizer:
                 "error": str(extracted.get("error") or "PDF 文本提取失败"),
                 "error_code": "source-pdf-extraction-failed",
             }
-        column_abstract_candidates = [
-            str(candidate)
-            for candidate in extracted.get("column_page_abstracts") or []
-            if candidate
-        ]
         spacing_corrupted = False
-        if column_abstract_candidates:
-            abstract = max(column_abstract_candidates, key=self._abstract_text_quality)
-        else:
-            abstract = self._select_pdf_text_abstract(
-                extracted.get("page_texts") or [],
-                extracted.get("pdfplumber_page_texts") or [],
-            )
+        abstract = self._select_pdf_page_abstract(
+            extracted.get("page_texts") or [],
+            extracted.get("pdfplumber_page_texts") or [],
+            extracted.get("column_page_abstracts") or [],
+        )
         if abstract and self._has_suspicious_latin_letter_spacing(abstract):
             spacing_corrupted = True
             abstract = None
@@ -1861,7 +1961,7 @@ class Summarizer:
             "bibliography": bibliography,
             "abstract": evidence or None,
             "zotero_attachment": attachment,
-            "deepseek": {"model": (self.cfg.get("summarize") or self.cfg.get("deepseek") or {}).get("model") or "deepseek-chat", "success": False},
+            "deepseek": {"model": (self.cfg.get("summarize") or self.cfg.get("deepseek") or {}).get("model"), "success": False},
             "one_sentence_summary": None,
             "key_points": [],
             "errors": [],
