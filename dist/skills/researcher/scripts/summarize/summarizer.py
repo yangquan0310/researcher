@@ -716,31 +716,74 @@ class Summarizer:
         midpoint = float(page.width) / 2
         labels = [
             word for word in words
-            if str(word.get("text", "")).strip().casefold() == "abstract"
+            if re.match(r"(?i)^abstract(?:[—–-].*)?$", str(word.get("text", "")).strip())
             and float(word.get("top", page.height)) < float(page.height) * 0.55
         ]
         for label in sorted(labels, key=lambda word: float(word.get("top", 0))):
             is_left = float(label.get("x0", 0)) < midpoint
-            keyword_words = [
+            column_words = [
                 word for word in words
                 if (float(word.get("x0", 0)) < midpoint) == is_left
-                and float(word.get("top", 0)) > float(label.get("top", 0))
+                and float(word.get("top", 0)) >= float(label.get("top", 0))
+            ]
+            keyword_words = [
+                word for word in column_words
+                if float(word.get("top", 0)) > float(label.get("top", 0))
                 and re.fullmatch(
                     r"(?:keywords?|key\s+words?|key\s+points?)",
                     str(word.get("text", "")).strip().rstrip(":：").casefold(),
                 )
             ]
             if not keyword_words:
-                continue
-            boundary = min(keyword_words, key=lambda word: float(word.get("top", 0)))
+                boundary = None
+            else:
+                boundary = min(keyword_words, key=lambda word: float(word.get("top", 0)))
+
+            end_top = float(boundary.get("top", 0)) if boundary else float(page.height)
+            abstract_words = [word for word in column_words if float(word.get("top", 0)) < end_top]
+            line_tops: list[float] = []
+            for word in sorted(abstract_words, key=lambda item: float(item.get("top", 0))):
+                top = float(word.get("top", 0))
+                if not line_tops or top - line_tops[-1] > 2.5:
+                    line_tops.append(top)
+            line_gaps = [
+                current - previous
+                for previous, current in zip(line_tops, line_tops[1:])
+                if 2.5 < current - previous <= 24
+            ]
+            paragraph_top = None
+            if line_gaps:
+                typical_gap = sorted(line_gaps)[len(line_gaps) // 2]
+                gap_threshold = max(16.0, typical_gap * 1.8)
+                for previous, current in zip(line_tops, line_tops[1:]):
+                    if current - previous <= gap_threshold:
+                        continue
+                    preceding = " ".join(
+                        str(word.get("text", ""))
+                        for word in abstract_words
+                        if float(word.get("top", 0)) < current
+                    )
+                    word_count = len(re.findall(r"[A-Za-z]+", preceding))
+                    sentence_count = len(re.findall(r"[.!?](?:\s|$)", preceding))
+                    if word_count >= 40 and sentence_count >= 2:
+                        paragraph_top = current
+                        break
+
             x0, x1 = (0, midpoint) if is_left else (midpoint, float(page.width))
             top = max(0, float(label.get("top", 0)) - 1)
-            bottom = min(float(page.height), float(boundary.get("bottom", boundary.get("top", 0))) + 1)
+            if paragraph_top is not None:
+                bottom = max(top + 1, paragraph_top - 1)
+            elif boundary:
+                bottom = min(float(page.height), float(boundary.get("bottom", boundary.get("top", 0))) + 1)
+            else:
+                continue
             try:
                 text = page.crop((x0, top, x1, bottom)).extract_text(x_tolerance=1.5) or ""
             except Exception:
                 continue
-            abstract = Summarizer._abstract_section(text)
+            abstract = Summarizer._abstract_section(
+                text + ("\nKeywords:" if paragraph_top is not None else "")
+            )
             if abstract:
                 return abstract
         return None
@@ -906,7 +949,8 @@ class Summarizer:
             body = re.sub(r"(?im)^[ \t]*All rights reserved\.?[ \t]*$", "", body)
         else:
             inline_start = re.search(
-                r"^[ \t]*(?:(?-i:Abstract)[ \t]+(?=(?-i:[A-Z])\S)|abstract[ \t]*[:：][ \t]*)"
+                r"^[ \t]*(?:(?-i:Abstract)[—–-][ \t]*|"
+                r"(?:(?-i:Abstract)[ \t]+(?=(?-i:[A-Z])\S)|abstract[ \t]*[:：][ \t]*))"
                 r"(?P<english_inline>\S.*)$|"
                 r"^[ \t]*[\[［【(（]?[ \t]*摘[ \t\u3000]*要[\]］】)）]?[ \t]*"
                 r"(?::|：|[ \t\u3000]+)(?P<chinese_inline>\S.*)$",
@@ -1781,6 +1825,16 @@ class Summarizer:
                 "error_code": "source-pdf-extraction-failed",
             }
         spacing_corrupted = False
+        text_layer_pages = [
+            *(extracted.get("page_texts") or []),
+            *(extracted.get("pdfplumber_page_texts") or []),
+            *(extracted.get("layout_page_texts") or []),
+        ]
+        has_readable_text_layer = any(
+            len(re.findall(r"[A-Za-z0-9]", str(page))) >= 40
+            or len(re.findall(r"[\u4e00-\u9fff]", str(page))) >= 20
+            for page in text_layer_pages
+        )
         abstract = self._select_pdf_page_abstract(
             extracted.get("page_texts") or [],
             extracted.get("pdfplumber_page_texts") or [],
@@ -1819,6 +1873,7 @@ class Summarizer:
         if abstract and self._has_suspicious_latin_letter_spacing(abstract):
             spacing_corrupted = True
             abstract = None
+        ocr_result = None
         if not abstract:
             text_fallback = self._companion_source_text_abstract(
                 matches[0], metadata, root, titles, allow_unlabelled=allow_unlabelled
@@ -1826,6 +1881,7 @@ class Summarizer:
             if text_fallback and text_fallback.get("abstract"):
                 return text_fallback
 
+        if not abstract and (spacing_corrupted or not has_readable_text_layer):
             ocr_result = self._extract_pdf(
                 str(source_file), ocr=True, max_pages=self.PDF_ABSTRACT_SCAN_PAGES
             )
@@ -1845,7 +1901,7 @@ class Summarizer:
                 abstract = None
         if not abstract:
             if spacing_corrupted:
-                ocr_note = str(ocr_result.get("image_ocr_error") or "")
+                ocr_note = str((ocr_result or {}).get("image_ocr_error") or "")
                 message = "PDF 摘要文本存在连续孤立拉丁字母，疑似词内空格损坏；该候选未作为模型证据。"
                 if ocr_note:
                     message = f"{message} OCR 回退不可用：{ocr_note}"
@@ -1858,8 +1914,8 @@ class Summarizer:
             return {
                 "abstract": None,
                 "path": Path(raw_path).as_posix(),
-                "error": str(ocr_result.get("image_ocr_error") or "前几页未识别到可用摘要"),
-                "error_code": "source-pdf-ocr-failed" if ocr_result.get("image_ocr_error") else "source-pdf-abstract-not-found",
+                "error": str((ocr_result or {}).get("image_ocr_error") or "前几页未识别到可用摘要"),
+                "error_code": "source-pdf-ocr-failed" if (ocr_result or {}).get("image_ocr_error") else "source-pdf-abstract-not-found",
             }
         return {
             "abstract": abstract,
