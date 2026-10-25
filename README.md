@@ -107,7 +107,7 @@ python src/scripts/main.py manage tag --dry-run
 ```
 
 `manage pull/push` 默认只预览已唯一绑定的 Zotero 顶层 item 与 source YAML 之间的属性差异；加 `--yes` 才写入。不再传输 Zotero 子笔记或 wiki 正文。`pull` 新增题录字段时保持 YAML 公共基础字段、source 目录字段与扩展字段的分组顺序。
-支持对齐可选的 source YAML `zotero_pmid` 与 Zotero `PMID` 字段；PMID 必须是经核实的纯数字。
+支持对齐可选的 source YAML `zotero_pmid` 与 Zotero `PMID` 字段；PMID 必须是经核实的 1–10 位纯数字，包含早期短编号。
 
 `manage summarize` 只读 Zotero 条目并返回 JSON，不会创建或改写 source 页面；不支持的 Zotero 原生条目类型返回 `unsupported-zotero-item-type`，不会默认归为 `paper`。JSON 的 `yaml`、`bibliography`、`one_sentence_summary`、`key_points` 分别对应 source 页面 YAML 头、题录、一句话总结与关键内容；`abstract` 保留为可核验原文。默认使用 Zotero 的 `abstractNote`，可用 `--abstract` 显式覆盖。两者缺失时，会尝试从唯一绑定 source 的 `raw_path` PDF 前 12 页提取摘要，支持带 `Abstract`/`摘要` 标题、同一行标题大小写 `Abstract` 加大写句首且无冒号的摘要格式、摘要末尾 `Key points`/`Keywords`/`关键词`/`关键字` 分隔线、多级编号的 `Introduction/Method/Results/Discussion` 等结构化摘要，以及能由标题和清晰版面边界识别的无标签摘要块；清理学位论文摘要中的独立页眉与罗马数字页码；只有文本层未能提取时才尝试 OCR。
 
