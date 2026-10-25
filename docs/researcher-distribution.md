@@ -13,6 +13,7 @@
 - 建议本地安装副本为 `~/.agents/skills/researcher/`，与 `dist/skills/researcher/` 同步。
 - `config.json` 保存公开默认值，私有凭据由进程环境变量或本地 `.env` 提供，进程变量优先；MCP 凭据由相应 MCP 服务管理。
 - 已声明支持的环境变量可覆盖相应公开默认值；`summarize.model` 是例外，只从 `config.json` 读取，不读取 `SUMMARIZE_MODEL`。摘要模型缺失时应明确报错。
+- `summarize.max_tokens` 由 `config.json` 控制，发布默认值为 `100000`；`summarize.thinking_enabled` 是思考模式开关，默认 `false`。两项均由配置决定，不在脚本中另设默认值。
 - 发布包不包含 `.env`；安装时保留用户已有 `.env`。
 - 公开文档不写真实密钥和机器绑定绝对路径。
 - `manage.wiki_root` 是管理模块的知识库路径，进程中的 `WIKI_ROOT` 可覆盖；检索模块不读取或写入 wiki。

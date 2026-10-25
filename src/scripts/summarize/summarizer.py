@@ -259,13 +259,26 @@ class Summarizer:
         payload = {
             "model": model,
             "temperature": 0.2,
-            "max_tokens": 800,
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": f"请依据以下摘要文本返回 JSON：\n\n{abstract}"},
             ],
         }
+        max_tokens = settings.get("max_tokens")
+        if max_tokens is not None:
+            try:
+                max_tokens = int(max_tokens)
+            except (TypeError, ValueError) as exc:
+                raise RuntimeError("摘要生成预算无效；请在 config.json 的 summarize.max_tokens 中设置正整数。") from exc
+            if max_tokens <= 0:
+                raise RuntimeError("摘要生成预算无效；summarize.max_tokens 必须为正整数。")
+            payload["max_tokens"] = max_tokens
+        thinking_enabled = settings.get("thinking_enabled")
+        if thinking_enabled is not None:
+            if not isinstance(thinking_enabled, bool):
+                raise RuntimeError("思考模式配置无效；summarize.thinking_enabled 必须为布尔值。")
+            payload["thinking"] = {"type": "enabled" if thinking_enabled else "disabled"}
         timeout = int(settings.get("timeout") or 60)
         raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, payload)
         summary, points = self._parse_deepseek_summary(raw)
@@ -395,7 +408,9 @@ class Summarizer:
             request_payload = dict(payload)
             request_payload["messages"] = list(payload.get("messages") or [])
             if attempt:
-                if last_error == "empty JSON content":
+                if last_error == "finish_reason=length":
+                    correction = "上一轮响应因输出长度限制被截断。请极简生成完整的 one_sentence_summary 和 key_points JSON，避免重复背景。"
+                elif last_error == "empty JSON content":
                     correction = "上一轮响应内容为空。请根据原始摘要重新生成，并只返回包含 one_sentence_summary 和 key_points 的 JSON 对象。"
                 elif last_error == "invalid JSON content":
                     correction = "上一轮响应不是语法有效的 JSON。请根据原始摘要重新生成完整 JSON 对象，不要添加 Markdown 代码围栏、解释文字或未转义换行。"
@@ -404,9 +419,12 @@ class Summarizer:
                 request_payload["messages"].append({"role": "user", "content": correction})
 
             raw = self._deepseek_completion(base_url, api_key, timeout, request_payload)
-            content = (((raw.get("choices") or [{}])[0].get("message") or {}).get("content") or "")
+            choice = (raw.get("choices") or [{}])[0]
+            content = ((choice.get("message") or {}).get("content") or "")
             content = str(content).strip()
-            if not content:
+            if choice.get("finish_reason") == "length":
+                last_error = "finish_reason=length"
+            elif not content:
                 last_error = "empty JSON content"
             else:
                 try:

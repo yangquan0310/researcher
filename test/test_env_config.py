@@ -69,6 +69,8 @@ class EnvConfigTests(unittest.TestCase):
         self.assertEqual(settings["manage"]["zotero"]["web_api_url"], "https://api.zotero.org")
         self.assertEqual(settings["manage"]["webdav"]["zotero_path"], "zotero")
         self.assertEqual(settings["summarize"]["model"], "deepseek-flash")
+        self.assertEqual(settings["summarize"]["max_tokens"], 100000)
+        self.assertIs(settings["summarize"]["thinking_enabled"], False)
         self.assertEqual(set(settings), {"search", "summarize", "manage"})
 
     def test_attachment_destination_uses_configured_wiki_root(self):
