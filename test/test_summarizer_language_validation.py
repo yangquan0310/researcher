@@ -39,6 +39,14 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
         text = "The no-go cue was suppressed while the go cue captured attention."
         self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
 
+    def test_oddball_method_label_next_to_chinese_classifier_is_allowed(self):
+        text = "被试执行三刺激oddball任务时记录事件相关电位。"
+        self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_oddball_english_prose_is_still_rejected(self):
+        text = "The oddball task was used to study self-relevance."
+        self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
     def test_bilingual_neoliberalism_terms_are_allowed_in_chinese_prose(self):
         text = "文章区分 new liberalism 与 neoliberalism，两者中文均称新自由主义。"
         self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
