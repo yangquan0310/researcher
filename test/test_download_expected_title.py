@@ -1,6 +1,8 @@
 import sys
 import unittest
+from types import ModuleType, SimpleNamespace
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -9,6 +11,26 @@ from scripts.manage.attachments import AttachmentManager
 
 
 class DownloadExpectedTitleTests(unittest.TestCase):
+    @staticmethod
+    def _mock_pdf_extractors(text):
+        page = SimpleNamespace(extract_text=lambda *args, **kwargs: text)
+
+        pypdf = ModuleType("pypdf")
+        pypdf.PdfReader = lambda *_args, **_kwargs: SimpleNamespace(pages=[page])
+
+        class FakePdf:
+            pages = [page]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        pdfplumber = ModuleType("pdfplumber")
+        pdfplumber.open = lambda *_args, **_kwargs: FakePdf()
+        return patch.dict(sys.modules, {"pypdf": pypdf, "pdfplumber": pdfplumber})
+
     def test_cli_accepts_title_and_referer_once(self):
         args = build_parser().parse_args([
             "manage", "download", "--remote-url", "https://example.test/paper.pdf",
@@ -21,6 +43,30 @@ class DownloadExpectedTitleTests(unittest.TestCase):
     def test_invalid_expected_title_is_rejected(self):
         result = AttachmentManager._invalid_pdf_title(b"%PDF-1.7", "   ")
         self.assertEqual(result["code"], "invalid-expected-title")
+
+    def test_title_is_accepted_when_pdf_extraction_reorders_title_fragments(self):
+        extracted = "SOCIAL FACTORS AND PSYCHOPATHOLOGY: Stress, Support, and Coping Processes Social"
+        with self._mock_pdf_extractors(extracted):
+            result = AttachmentManager._invalid_pdf_title(
+                b"%PDF-1.7", "Social Factors and Psychopathology: Stress, Social Support, and Coping Processes"
+            )
+        self.assertIsNone(result)
+
+    def test_title_mismatch_is_not_accepted_from_scattered_common_words(self):
+        extracted = "Social factors in modern networks; stress and support programs for work processes."
+        with self._mock_pdf_extractors(extracted):
+            result = AttachmentManager._invalid_pdf_title(
+                b"%PDF-1.7", "Social Factors and Psychopathology: Stress, Social Support, and Coping Processes"
+            )
+        self.assertEqual(result["code"], "pdf-title-mismatch")
+
+    def test_title_mismatch_is_not_accepted_when_content_words_are_out_of_order(self):
+        extracted = "Processes and support; coping factors, social stress; psychopathology."
+        with self._mock_pdf_extractors(extracted):
+            result = AttachmentManager._invalid_pdf_title(
+                b"%PDF-1.7", "Social Factors and Psychopathology: Stress, Social Support, and Coping Processes"
+            )
+        self.assertEqual(result["code"], "pdf-title-mismatch")
 
 
 if __name__ == "__main__":
