@@ -1273,6 +1273,41 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertEqual(result["error"], ocr_failure["image_ocr_error"])
         self.assertEqual(result["error_code"], "source-pdf-ocr-failed")
 
+    def test_bound_searchable_pdf_without_abstract_does_not_attempt_ocr(self):
+        from types import SimpleNamespace
+
+        sources_dir = Path(self.temp_dir.name) / "sources"
+        raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
+        sources_dir.mkdir()
+        raw_dir.mkdir(parents=True)
+        (raw_dir / "searchable.pdf").write_bytes(b"test fixture")
+        (sources_dir / "searchable.md").write_text(
+            "---\ntitle: 测试论文\npageType: source\nid: source.test\n"
+            "zotero_item_key: ABCDEFGH\nzotero_type: paper\n"
+            "raw_path: raw/papers/searchable.pdf\n---\n",
+            encoding="utf-8",
+        )
+        manager = SimpleNamespace(
+            list=lambda: [{"zotero_item_key": "ABCDEFGH", "file": "searchable.md"}],
+            sources_dir=sources_dir,
+            wiki_root=Path(self.temp_dir.name),
+        )
+        body_text = "This searchable PDF contains ordinary body text, but no abstract. " * 8
+        text_extraction = {
+            "success": True,
+            "page_texts": [body_text],
+            "pdfplumber_page_texts": [body_text],
+            "layout_page_texts": [body_text],
+        }
+        with patch.object(Summarizer, "_extract_pdf", return_value=text_extraction) as extract_pdf:
+            result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+
+        extract_pdf.assert_called_once_with(
+            str(raw_dir / "searchable.pdf"), max_pages=Summarizer.PDF_ABSTRACT_SCAN_PAGES
+        )
+        self.assertIsNone(result["abstract"])
+        self.assertEqual(result["error_code"], "source-pdf-abstract-not-found")
+
     def test_summarize_uses_unlabelled_layout_abstract_from_bound_source_pdf(self):
         sources_dir = Path(self.temp_dir.name) / "sources"
         raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
