@@ -56,6 +56,25 @@ class SummarizerEmptyJsonRetriesTests(unittest.TestCase):
 
         self.assertEqual(result["one_sentence_summary"], "研究发现主要变量之间存在稳定关联。")
         self.assertEqual(call.call_count, 2)
+        retry_payload = call.call_args_list[1].args[3]
+        self.assertIn("不是语法有效的 JSON", retry_payload["messages"][-1]["content"])
+        self.assertEqual(retry_payload["response_format"], {"type": "json_object"})
+        self.assertEqual(retry_payload["model"], "deepseek-flash")
+
+    def test_retries_valid_json_with_invalid_summary_structure(self):
+        summarizer = self._summarizer()
+        invalid_structure = completion(json.dumps({"one_sentence_summary": "有结论。"}, ensure_ascii=False))
+        with patch.object(
+            Summarizer,
+            "_deepseek_completion",
+            side_effect=[invalid_structure, valid_completion()],
+        ) as call:
+            result = summarizer._call_deepseek("摘要说明变量之间存在关联。")
+
+        self.assertEqual(result["one_sentence_summary"], "研究发现主要变量之间存在稳定关联。")
+        self.assertEqual(call.call_count, 2)
+        retry_payload = call.call_args_list[1].args[3]
+        self.assertIn("必需字段", retry_payload["messages"][-1]["content"])
 
     def test_fails_clearly_after_invalid_json_retry_limit(self):
         summarizer = self._summarizer()
