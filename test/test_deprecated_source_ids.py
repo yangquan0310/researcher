@@ -841,6 +841,32 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         )
         call_deepseek.assert_not_called()
 
+    def test_summarize_rejects_publisher_only_book_description_without_fallback(self):
+        summarizer = Summarizer(self.cfg)
+        item = {
+            "key": "G88KQEWR",
+            "data": {
+                "title": "The Oxford Handbook of the Self",
+                "itemType": "book",
+                "abstractNote": '"The Oxford Handbook of the Self" published on by Oxford University Press.',
+                "creators": [],
+            },
+            "identifiers": {},
+        }
+        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
+                patch.object(WikiSourceManager, "pdf", return_value=None), \
+                patch.object(summarizer, "_call_deepseek") as call_deepseek:
+            result = summarizer.summarize("G88KQEWR")
+
+        self.assertFalse(result["success"])
+        self.assertTrue(result["zotero_abstract_non_substantive"])
+        self.assertIsNone(result["abstract"])
+        self.assertIn(
+            "zotero-abstract-non-substantive",
+            [error.get("code") for error in result["errors"] if isinstance(error, dict)],
+        )
+        call_deepseek.assert_not_called()
+
     def test_summarize_treats_null_sentinel_as_missing_and_uses_bound_pdf_abstract(self):
         summarizer = Summarizer(self.cfg)
         item = {
