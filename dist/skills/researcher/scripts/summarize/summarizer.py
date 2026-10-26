@@ -808,7 +808,23 @@ class Summarizer:
 
     @classmethod
     def _untranslated_english_words(cls, values: list[str]) -> list[str]:
-        text = "\n".join(values)
+        band_pattern = r"(?<![A-Za-z0-9])(?:alpha|beta|theta|delta)(?![A-Za-z0-9])"
+        eeg_context_pattern = r"脑电|EEG|波段|频带|频段|频率|功率|振荡|节律"
+        normalized_values = []
+        for value in values:
+            has_chinese = bool(re.search(r"[\u4e00-\u9fff]", value))
+            has_eeg_context = bool(re.search(eeg_context_pattern, value, flags=re.IGNORECASE))
+            if has_chinese and has_eeg_context:
+                value = re.sub(band_pattern, " ", value, flags=re.IGNORECASE)
+            normalized_values.append(value)
+        text = "\n".join(normalized_values)
+        text = re.sub(r"(?:https?://|www\.)\S+", " ", text, flags=re.IGNORECASE)
+        text = re.sub(
+            r"(?<![A-Za-z0-9@])(?:[A-Za-z0-9-]+\.)+(?:com|org|net|edu|gov|io|co|uk|cn|de|fr|jp|au|ca|info|biz|app|dev)(?:/\S*)?",
+            " ",
+            text,
+            flags=re.IGNORECASE,
+        )
         text = re.sub(r"(?<![A-Za-z0-9])\[18F\]\s*fallypride(?![A-Za-z0-9])", " ", text, flags=re.IGNORECASE)
         text = re.sub(
             r"(?<![A-Za-z0-9])new\s+liberalism(?![A-Za-z0-9])|(?<![A-Za-z0-9])neoliberalism(?![A-Za-z0-9])",
@@ -1008,6 +1024,10 @@ class Summarizer:
             return layout_candidate
         if not layout_candidate:
             return text_candidate
+        text_corrupted = cls._abstract_appears_ocr_corrupted(text_candidate)
+        layout_corrupted = cls._abstract_appears_ocr_corrupted(layout_candidate)
+        if text_corrupted != layout_corrupted:
+            return layout_candidate if text_corrupted else text_candidate
         shorter_length = min(len(text_candidate), len(layout_candidate))
         longer_length = max(len(text_candidate), len(layout_candidate))
         text_isolated = cls._isolated_latin_letter_count(text_candidate)
@@ -1161,6 +1181,7 @@ class Summarizer:
     @staticmethod
     def _repair_pdf_glyph_artifacts(text: str) -> str:
         marker = r"(?:\(cid:\d+\)|/?C\d{3,8}|\x01)"
+        text = re.sub(r"\bN\s*!\s*(?=\d)", "N=", text)
         text = re.sub(
             rf"\b([A-Za-z]+)\s*{marker}\s*(s)\b",
             r"\1'\2",
@@ -2327,6 +2348,15 @@ class Summarizer:
         if suffix in {".xml", ".nxml", ".jats"}:
             return self._xml_file_abstract(source_file, raw_path)
 
+        mapping_corrupted = False
+
+        def discard_mapping_artifact(candidate: str | None) -> str | None:
+            nonlocal mapping_corrupted
+            if candidate and self._abstract_appears_ocr_corrupted(candidate):
+                mapping_corrupted = True
+                return None
+            return candidate
+
         extracted = self._extract_pdf(
             str(source_file), max_pages=self.PDF_ABSTRACT_SCAN_PAGES
         )
@@ -2358,6 +2388,7 @@ class Summarizer:
             extracted.get("pdfplumber_page_texts") or [],
             extracted.get("column_page_abstracts") or [],
         )
+        abstract = discard_mapping_artifact(abstract)
         if abstract and self._has_suspicious_latin_letter_spacing(abstract):
             spacing_corrupted = True
             abstract = None
@@ -2366,6 +2397,7 @@ class Summarizer:
             text_pages = extracted.get("pdfplumber_page_texts") or extracted.get("page_texts") or []
             if layout_pages and text_pages:
                 abstract = self._labeled_layout_abstract(text_pages[0], layout_pages[0])
+                abstract = discard_mapping_artifact(abstract)
         if abstract and self._has_suspicious_latin_letter_spacing(abstract):
             spacing_corrupted = True
             abstract = None
@@ -2374,6 +2406,7 @@ class Summarizer:
             for page_text in page_texts:
                 for title in titles:
                     abstract = self._unlabelled_text_front_page_abstract(page_text, title)
+                    abstract = discard_mapping_artifact(abstract)
                     if abstract:
                         break
                 if abstract:
@@ -2386,6 +2419,7 @@ class Summarizer:
             if layout_pages:
                 for title in titles:
                     abstract = self._unlabelled_front_page_abstract(layout_pages[0], title)
+                    abstract = discard_mapping_artifact(abstract)
                     if abstract:
                         break
         if abstract and self._has_suspicious_latin_letter_spacing(abstract):
@@ -2397,27 +2431,45 @@ class Summarizer:
                 matches[0], metadata, root, titles, allow_unlabelled=allow_unlabelled
             )
             if text_fallback and text_fallback.get("abstract"):
-                return text_fallback
+                clean_fallback = discard_mapping_artifact(text_fallback.get("abstract"))
+                if clean_fallback:
+                    return text_fallback
 
-        if not abstract and (spacing_corrupted or not has_readable_text_layer):
+        if not abstract and (spacing_corrupted or mapping_corrupted or not has_readable_text_layer):
             ocr_result = self._extract_pdf(
                 str(source_file), ocr=True, max_pages=self.PDF_ABSTRACT_SCAN_PAGES
             )
             if not ocr_result.get("success"):
+                error_code = "source-pdf-text-mapping-corrupted" if mapping_corrupted else "source-pdf-ocr-failed"
+                error_message = str(ocr_result.get("error") or "PDF OCR 失败")
+                if mapping_corrupted:
+                    error_message = f"PDF 摘要文本疑似含有字体映射数字残留，OCR 回退失败：{error_message}"
                 return {
                     "abstract": None,
                     "path": raw_path,
-                    "error": str(ocr_result.get("error") or "PDF OCR 失败"),
-                    "error_code": "source-pdf-ocr-failed",
+                    "error": error_message,
+                    "error_code": error_code,
                 }
             ocr_pages = [
                 str(page.get("text") or "") for page in ocr_result.get("image_ocr") or []
             ]
             abstract = self._pdf_text_abstract(ocr_pages)
+            abstract = discard_mapping_artifact(abstract)
             if abstract and self._has_suspicious_latin_letter_spacing(abstract):
                 spacing_corrupted = True
                 abstract = None
         if not abstract:
+            if mapping_corrupted:
+                ocr_note = str((ocr_result or {}).get("image_ocr_error") or "")
+                message = "PDF 摘要文本疑似含有字体映射数字残留；未将损坏候选交给模型。"
+                if ocr_note:
+                    message = f"{message} OCR 回退不可用：{ocr_note}"
+                return {
+                    "abstract": None,
+                    "path": Path(raw_path).as_posix(),
+                    "error": message,
+                    "error_code": "source-pdf-text-mapping-corrupted",
+                }
             if spacing_corrupted:
                 ocr_note = str((ocr_result or {}).get("image_ocr_error") or "")
                 message = "PDF 摘要文本存在连续孤立拉丁字母，疑似词内空格损坏；该候选未作为模型证据。"
@@ -2531,7 +2583,10 @@ class Summarizer:
                 allow_unlabelled=True,
             )
         source_abstract = source_evidence.get("abstract") if source_evidence else None
-        source_abstract_ocr_corrupted = self._abstract_appears_ocr_corrupted(source_abstract or "")
+        source_abstract_ocr_corrupted = bool(
+            self._abstract_appears_ocr_corrupted(source_abstract or "")
+            or (source_evidence or {}).get("error_code") == "source-pdf-text-mapping-corrupted"
+        )
         if source_abstract_ocr_corrupted and source_evidence:
             source_evidence = {
                 **source_evidence,
@@ -2741,6 +2796,8 @@ class Summarizer:
         normalized = " ".join(str(text or "").split())
         if len(normalized) < 80:
             return False
+        if re.search(r"/H\d{3,}\b", normalized):
+            return True
         known_compounds = {"alpha", "beta", "covid", "delta", "gamma", "model", "phase", "study", "version"}
         candidates = re.findall(r"\b([a-z]{3,})\d+([a-z]{2,})\b", normalized)
         return any(prefix.casefold() not in known_compounds for prefix, _suffix in candidates)
