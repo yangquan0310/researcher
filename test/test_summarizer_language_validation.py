@@ -55,6 +55,8 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
     def test_allows_eeg_band_names_only_in_chinese_band_context(self):
         self.assertFalse(Summarizer._has_untranslated_english_prose(["beta波段与alpha功率均有变化。theta节律及delta振荡也被分析。"]))
         self.assertFalse(Summarizer._has_untranslated_english_prose(["不同脑电频段中，delta/theta/alpha/beta功率呈现差异。"]))
+        self.assertFalse(Summarizer._has_untranslated_english_prose(["脑电指标显示，delta、theta、alpha、beta；功率变化与结果有关。中文解释完成。"]))
+        self.assertTrue(Summarizer._has_untranslated_english_prose(["脑电频段分析包括 beta。 Beta oscillations were compared."]))
         self.assertTrue(Summarizer._has_untranslated_english_prose(["Beta oscillations and alpha power were analyzed."]))
 
     def test_radiotracer_name_in_chinese_prose_is_allowed(self):
