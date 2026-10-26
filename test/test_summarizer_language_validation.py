@@ -74,6 +74,27 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
         text = "New liberalism and neoliberalism describe different traditions."
         self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
 
+    def test_bootstrapping_is_translated_without_exempting_other_english(self):
+        self.assertTrue(Summarizer._has_untranslated_english_prose(["方法使用 bootstrapping 估计区间。"]))
+        content = json.dumps({
+            "one_sentence_summary": "研究建议通过 bootstrapping 评估效应量区间。",
+            "key_points": [
+                "研究比较两种效应量区间估计方法。",
+                "bootstrapping 方法给出了可用的区间估计。",
+                "研究讨论了不同样本条件下的估计表现。",
+            ],
+        }, ensure_ascii=False)
+        response = {"choices": [{"message": {"content": content}}]}
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+
+        with patch.object(Summarizer, "_deepseek_completion", return_value=response) as completion:
+            result = summarizer._call_deepseek("English source abstract")
+
+        self.assertEqual(completion.call_count, 1)
+        self.assertIn("自助法", result["one_sentence_summary"])
+        self.assertIn("自助法", result["key_points"][1])
+        self.assertNotIn("bootstrapping", json.dumps(result, ensure_ascii=False).lower())
+
     def test_chinese_summary_with_package_name_does_not_trigger_retry(self):
         content = json.dumps({
             "one_sentence_summary": "本书介绍如何在整洁数据框架中使用 tidytext 包开展文本分析。",
