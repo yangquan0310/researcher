@@ -32,6 +32,7 @@ class Summarizer:
     TIME_QUANTITY_REPAIR_RETRIES = 2
     TIME_QUANTITY_FINAL_REPAIR_RETRIES = 1
     CAUSAL_LANGUAGE_REPAIR_RETRIES = 2
+    CAUSAL_LANGUAGE_FINAL_REPAIR_RETRIES = 1
     JSON_RESPONSE_RETRIES = 2
     ENGLISH_NAME_PARTICLES = {"al", "da", "de", "del", "den", "der", "di", "du", "la", "le", "van", "von"}
     ENGLISH_NUMBER_VALUES = {
@@ -384,6 +385,7 @@ class Summarizer:
         time_quantity_repair_attempts = 0
         final_time_quantity_repair_attempts = 0
         causal_language_repair_attempts = 0
+        final_causal_language_repair_attempts = 0
         compression_repair_attempts = 0
         final_compression_attempts = 0
         while True:
@@ -432,6 +434,13 @@ class Summarizer:
                 corrections.append(
                     "原始摘要属于问卷调查、观察性、相关性或横断面证据。将 one_sentence_summary 和 key_points 中的导致、降低、改善等因果措辞改为关联或预测表述；统计中介只描述为模型中的间接路径，不表述为因果机制。保留原文报告的路径与显著性，不改变其他事实。"
                 )
+            elif (
+                needs_causal_language_repair
+                and final_causal_language_repair_attempts < self.CAUSAL_LANGUAGE_FINAL_REPAIR_RETRIES
+            ):
+                corrections.append(
+                    "这是最后一次因果边界修正。即使原摘要作者使用降低、减少、改善或影响等因果措辞，问卷调查/横断面设计本身不支持因果结论。必须将‘X降低Y’改为‘X与较低Y相关’，将‘X影响Y’改为‘X与Y相关/预测Y’；统计中介只称为模型中的间接关联路径。保留实际报告的显著性和路径结构，不添加事实。"
+                )
             if needs_compression and compression_repair_attempts < self.SUMMARY_COMPRESSION_RETRIES:
                 corrections.append(
                     f"重新组织 one_sentence_summary，目标不超过 {self.SUMMARY_TARGET_CHARS} 个非空白字符，绝对不得超过 {self.SUMMARY_MAX_CHARS} 个；每个汉字、字母、数字和标点各计 1 个字符。优先保留核心结论和必要限定，删除背景、设计细节、工具及一般倡议；不得直接截断或加入摘要没有的内容。"
@@ -446,7 +455,8 @@ class Summarizer:
             repair_payload["messages"] = [
                 {
                     "role": "system",
-                    "content": system_prompt + "这次是输出修正：不得改变结论、范围或事实。",
+                    "content": system_prompt
+                    + "这次是输出修正：只修正用户指出的具体问题；若涉及观察性研究的因果边界，可按证据降低结论强度；其他事实、数值、路径和显著性保持不变。",
                 },
                 {
                     "role": "user",
@@ -473,7 +483,10 @@ class Summarizer:
                 elif final_time_quantity_repair_attempts < self.TIME_QUANTITY_FINAL_REPAIR_RETRIES:
                     final_time_quantity_repair_attempts += 1
             if needs_causal_language_repair:
-                causal_language_repair_attempts += 1
+                if causal_language_repair_attempts < self.CAUSAL_LANGUAGE_REPAIR_RETRIES:
+                    causal_language_repair_attempts += 1
+                elif final_causal_language_repair_attempts < self.CAUSAL_LANGUAGE_FINAL_REPAIR_RETRIES:
+                    final_causal_language_repair_attempts += 1
             if needs_compression:
                 if compression_repair_attempts < self.SUMMARY_COMPRESSION_RETRIES:
                     compression_repair_attempts += 1
@@ -549,7 +562,7 @@ class Summarizer:
             )
         if self._has_unsupported_causal_language(abstract, [summary, *points]):
             raise RuntimeError(
-                "DeepSeek summary contains causal wording unsupported by observational evidence after two evidence-grounded repairs"
+                "DeepSeek summary contains causal wording unsupported by observational evidence after two regular and one final evidence-grounded repair"
             )
         if self._summary_character_count(summary) > self.SUMMARY_MAX_CHARS:
             last_count = self._summary_character_count(summary)
@@ -922,7 +935,7 @@ class Summarizer:
             flags=re.IGNORECASE,
         )
         text = re.sub(
-            r"(?<![A-Za-z0-9])(?:MNE[- ]Python|NumPy|SciPy|matplotlib|Mayavi|Nibabel)(?![A-Za-z0-9])",
+            r"(?<![A-Za-z0-9])(?:lavaan|Mplus|MNE[- ]Python|NumPy|SciPy|matplotlib|Mayavi|Nibabel)(?![A-Za-z0-9])",
             " ",
             text,
             flags=re.IGNORECASE,
