@@ -28,6 +28,14 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
         text = "tidytext provides tools for text analysis."
         self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
 
+    def test_software_names_are_allowed_in_chinese_prose_without_classifier(self):
+        text = "作者提供了 lavaan（R）和 Mplus 的注释代码。"
+        self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_software_name_exemption_does_not_allow_english_prose(self):
+        text = "The authors provide annotated lavaan and Mplus code."
+        self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
     def test_rstan_package_name_followed_by_chinese_verb_is_allowed(self):
         text = "R软件包rstan链接R与Stan，使Stan可借助R的计算环境运行。"
         self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
@@ -125,6 +133,24 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
         self.assertEqual(completion.call_count, 1)
         self.assertEqual(completion.call_args.args[3]["model"], "deepseek-flash")
         self.assertIn("tidytext 包", result["one_sentence_summary"])
+
+    def test_chinese_summary_with_software_names_does_not_trigger_retry(self):
+        content = json.dumps({
+            "one_sentence_summary": "论文介绍三种RI-CLPM扩展及其检验假设。",
+            "key_points": [
+                "研究区分组内动态与稳定组间差异。",
+                "作者提供了 lavaan 和 Mplus 的注释代码。",
+                "模型选项由具体研究问题和假设决定。",
+            ],
+        }, ensure_ascii=False)
+        response = {"choices": [{"message": {"content": content}}]}
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+
+        with patch.object(Summarizer, "_deepseek_completion", return_value=response) as completion:
+            result = summarizer._call_deepseek("English source abstract")
+
+        self.assertEqual(completion.call_count, 1)
+        self.assertIn("lavaan 和 Mplus", result["key_points"][1])
 
     def test_chinese_summary_with_go_no_go_labels_does_not_trigger_retry(self):
         content = json.dumps({
