@@ -135,7 +135,7 @@ PDF 首页若先出现运行页眉中的重复题名，后出现正文题名，�
 
 `manage download --attachment-key` 只读取 Zotero WebDAV 的 `.zip/.prop` 附件包，不访问 Zotero Desktop 或其本机 storage。缺包错误仅表示 WebDAV 未找到完整附件包，不代表 Zotero 条目或本机附件不存在；请检查附件包是否已同步至 WebDAV，或另行核验并归档可用的原文副本。
 
-`manage upload --attachment-key` 可选 `--attachment-filename` 用于纠正现有存储型附件的错误文件名；该值必须是单一文件名，不能包含路径。实际写入前会逐级创建 `zotero_path` 下缺失的包目录；干运行不会创建目录。预览和写入回读均使用同一名称，同时更新 WebDAV 包内文件名及 Zotero 附件 `filename` 元数据。未指定时沿用现有 Zotero 文件名，保持旧行为。
+`manage upload --attachment-key` 可选 `--attachment-filename` 用于纠正现有存储型附件的错误文件名；该值必须是单一文件名，不能包含路径。`RESEARCHER_WEBDAV_URL` 已指向 Zotero 文件夹，附件包直接写入该目录根部，不再拼接额外子路径。预览和写入回读均使用同一名称，同时更新 WebDAV 包内文件名及 Zotero 附件 `filename` 元数据。未指定时沿用现有 Zotero 文件名，保持旧行为。
 
 当下载目标、附件文件名或响应类型表明内容为 PDF 时，下载内容必须先通过 `%PDF-` 文件头校验，再由 PDF 解析器验证结构及至少一个页面；仅有文件头但无法读取页面树的损坏文件不得作为成功下载。结构校验或文件头校验失败均返回 `invalid-download-content`，不得创建或覆盖目标文件。PDF 检查不依赖服务器是否正确返回 `Content-Type`，可拦截 HTTP 200 的 HTML 登录页、反爬页、错误页及结构损坏的伪 PDF。以 `.xml` 结尾时，内容必须为可解析 XML 且不能被标记为 HTML；XML 校验失败同样返回 `invalid-download-content`，不写入或覆盖目标文件。
 

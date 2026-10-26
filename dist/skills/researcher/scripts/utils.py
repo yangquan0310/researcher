@@ -103,15 +103,14 @@ def config(path: str | Path | None = None) -> dict:
         parsed = urlsplit(webdav_url)
         if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError("RESEARCHER_WEBDAV_URL must be an HTTPS URL to the Zotero folder")
-        parent_path, separator, folder_name = parsed.path.rstrip("/").rpartition("/")
-        if not separator or not folder_name:
+        zotero_root = parsed.path.rstrip("/")
+        if not zotero_root or zotero_root == "/":
             raise ValueError("RESEARCHER_WEBDAV_URL must include the Zotero folder name")
         webdav = {
             "provider": "koofr" if parsed.hostname.lower() == "app.koofr.net" else "webdav",
-            "url": urlunsplit((parsed.scheme, parsed.netloc, quote(unquote(parent_path), safe="/"), "", "")),
+            "url": urlunsplit((parsed.scheme, parsed.netloc, quote(unquote(zotero_root), safe="/"), "", "")),
             "username": webdav_user,
             "password": webdav_password,
-            "zotero_path": unquote(folder_name),
         }
     else:
         webdav = {**manage_defaults["webdav"], "username": "", "password": ""}
