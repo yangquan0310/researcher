@@ -12,6 +12,30 @@ from scripts.summarize.summarizer import Summarizer
 
 
 class SummarizeCoreConclusionPromptTests(unittest.TestCase):
+    def test_prompt_preserves_mediation_path_structure_and_study_design_limits(self):
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = json.dumps({
+            "choices": [{"message": {"content": json.dumps({
+                "one_sentence_summary": "心理资本独立中介，并与社会支持构成链式中介。",
+                "key_points": ["社会支持单独中介未获支持。"],
+            }, ensure_ascii=False)}}]
+        }, ensure_ascii=False).encode("utf-8")
+        abstract = (
+            "In this cross-sectional study, psychological capital served as an independent mediator "
+            "and also in a chain mediation with social support. The independent indirect effect of "
+            "social support was not significant."
+        )
+
+        with patch("scripts.summarize.summarizer.urllib.request.urlopen", return_value=response) as call:
+            summarizer._call_deepseek(abstract)
+
+        payload = json.loads(call.call_args.args[0].data.decode("utf-8"))
+        system_prompt = payload["messages"][0]["content"]
+        self.assertIn("不得把链式中介中的变量写成独立中介", system_prompt)
+        self.assertIn("若明确为横断面研究，只能表述关联或预测，不得写成因果效应", system_prompt)
+
     def test_prompt_prioritizes_findings_over_topic_or_design(self):
         with tempfile.TemporaryDirectory() as wiki_root:
             summarizer = Summarizer({"wiki_root": wiki_root, "deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
