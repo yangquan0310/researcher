@@ -597,6 +597,23 @@ class Summarizer:
         return bool(re.search(r"(?<![A-Za-z])(?:[A-Za-z]\s+){4,}[A-Za-z](?![A-Za-z])", text))
 
     @staticmethod
+    def _is_future_plan_introduction(text: str) -> bool:
+        future_plan = re.search(
+            r"\b(?:in this paper|in the following pages)\s+we\s+shall\s+"
+            r"(?:present|develop|discuss|examine|outline)\b",
+            text,
+            re.I,
+        )
+        outcome = re.search(
+            r"\b(?:results?|findings?|we\s+(?:show|find|found)|"
+            r"(?:experiments?|studies)\s+(?:show|indicate|demonstrate)|"
+            r"the\s+authors?\s+(?:found|showed|demonstrated))\b",
+            text,
+            re.I,
+        )
+        return bool(future_plan and not outcome)
+
+    @staticmethod
     def _pdf_text_abstract_candidate(page_texts: list[str]) -> tuple[int, str] | None:
         """Return the earliest valid page-local abstract candidate."""
         for page_index, page_text in enumerate(page_texts):
@@ -1157,6 +1174,7 @@ class Summarizer:
             None,
         )
         title_ends = []
+        title_matches = []
         for start in range(front_page_end):
             parts = []
             for end in range(start, min(start + 12, front_page_end)):
@@ -1165,6 +1183,7 @@ class Summarizer:
                 candidate = normalize(" ".join(parts))
                 if normalized_title in candidate:
                     title_ends.append(end)
+                    title_matches.append((start, end))
                     break
                 if len(candidate) > len(normalized_title) + 40:
                     break
@@ -1225,6 +1244,9 @@ class Summarizer:
         def looks_like_author_line(value: str) -> bool:
             cleaned = re.sub(r"[\u2000-\u200f\u202a-\u202e\u2060\ufeff]", "", value)
             author_name = re.sub(r"\s+\d{1,2}\s*$", "", cleaned)
+            author_name = re.sub(r"[*†‡]", "", author_name)
+            author_name = re.sub(r"\band\b", " ", author_name, flags=re.I)
+            author_name = re.sub(r"\s+", " ", author_name).strip()
             compact_cjk = re.sub(r"\s+", "", cleaned)
             author_tokens = author_line.findall(cleaned)
             word_tokens = re.findall(r"\b[A-Za-z]+\b", cleaned)
@@ -1249,10 +1271,103 @@ class Summarizer:
                 )
             )
 
+        # Some JSTOR text exports place the abstract on the next page before
+        # repeating the article title. Require both the page break and a
+        # recognizable author line before considering this alternate order.
+        matching_title_starts = [start for start, end in title_matches if end == title_end]
+        title_start = max(matching_title_starts, default=title_end)
+        raw_lines = (text or "").splitlines(keepends=True)
+        page_break_lines = [
+            index for index, line in enumerate(raw_lines[:front_page_end])
+            if "\f" in line
+        ]
+        prior_page_breaks = [index for index in page_break_lines if index < title_start]
+        if prior_page_breaks:
+            page_break_line = prior_page_breaks[-1]
+            pre_title_lines = lines[page_break_line + 1:title_start]
+            author_seen = False
+            candidate_started = False
+            candidate_lines = []
+            for raw_line in pre_title_lines:
+                line = raw_line.strip()
+                if not line:
+                    continue
+                if not author_seen:
+                    all_caps_author = (
+                        len(line) <= 300
+                        and len(re.findall(r"[A-Za-z]", line)) >= 5
+                        and line.upper() == line
+                        and not re.search(r"[.!?]$", line)
+                    )
+                    if looks_like_author_line(line) or all_caps_author:
+                        author_seen = True
+                        continue
+                    if front_matter.match(line) or affiliation.search(line) or location_line.fullmatch(line):
+                        continue
+                if author_seen and not candidate_started and (
+                    looks_like_author_line(line)
+                    or front_matter.match(line)
+                    or affiliation.search(line)
+                    or location_line.fullmatch(line)
+                ):
+                    continue
+                candidate_started = True
+                candidate_lines.append(line)
+
+            if author_seen and candidate_lines and any(
+                line.strip() for line in lines[title_end + 1:]
+            ):
+                candidate = " ".join(candidate_lines)
+                candidate = re.sub(r"(?<=\w)-\s+(?=\w)", "", candidate)
+                candidate = re.sub(r"[\x00-\x1f\x7f-\x9f]", " ", candidate)
+                candidate = re.sub(r"\s+", " ", candidate).strip()
+                latin_words = re.findall(r"\b[A-Za-z]+\b", candidate)
+                cjk_count = len(re.findall(r"[\u4e00-\u9fff]", candidate))
+                sentence_count = len(re.findall(r"[.!?。！？](?:\s|$)", candidate))
+                has_scope = re.search(
+                    r"\b(?:participants?|sample|data|results?\s+of\s+\w+\s+experiments?|"
+                    r"statistical\s+tests?\s+used\s+in|this\s+(?:study|paper|article)|"
+                    r"the\s+authors?\s+(?:examin\w*|investigat\w*|develop\w*|propose\w*))\b|"
+                    r"参与者|样本|数据|本研究|本文",
+                    candidate,
+                    re.I,
+                )
+                has_outcome = re.search(
+                    r"\b(?:findings?|results?|risk\s+of|authors?\s+(?:develop\w*|apply|propose|show|find)|"
+                    r"we\s+(?:show|find|report|argue|propose))\b|结果|发现|表明|提出|结论",
+                    candidate,
+                    re.I,
+                )
+                adequate_length = 60 <= len(latin_words) <= 250 or 100 <= cjk_count <= 600
+                if adequate_length and sentence_count >= 3 and has_scope and has_outcome:
+                    return candidate
+
         first_paragraph = []
         paragraph_end = None
+        reviewer_metadata = False
+        correspondence_metadata = False
         for index in range(title_end + 1, front_page_end):
             line = lines[index].strip()
+            if re.match(r"(?i)^\s*edited\s+by\s*:", line):
+                reviewer_metadata = True
+                continue
+            if reviewer_metadata:
+                if re.match(r"(?i)^\s*\*?correspondence\s*:", line):
+                    reviewer_metadata = False
+                    correspondence_metadata = True
+                elif not line:
+                    reviewer_metadata = False
+                continue
+            if re.match(r"(?i)^\s*reviewed\s+by\s*:", line):
+                reviewer_metadata = True
+                continue
+            if correspondence_metadata:
+                if re.match(r"(?i)^\s*e-?mail\s*:", line):
+                    correspondence_metadata = False
+                continue
+            if re.match(r"(?i)^\s*\*?correspondence\s*:", line):
+                correspondence_metadata = True
+                continue
             split_body_initial = (
                 bool(re.fullmatch(r"[A-Z]", line))
                 and index + 1 < front_page_end
@@ -1328,6 +1443,11 @@ class Summarizer:
                 and (outcome_signal or review_signal)
                 and next_body_text
             ):
+                if (
+                    Summarizer._is_future_plan_introduction(paragraph_text)
+                    and not keyword_line.match(lines[paragraph_end])
+                ):
+                    return None
                 return paragraph_text
             # Do not fall back to a larger title-to-heading block when a clear
             # first prose paragraph failed the stricter abstract checks.
@@ -1424,6 +1544,11 @@ class Summarizer:
         )
         adequate_length = 60 <= len(words) <= 250 or 100 <= len(cjk_chars) <= 600
         if not (adequate_length and sentence_count >= 2 and (markers or generic_body_heading_found)):
+            return None
+        has_keyword_boundary = any(
+            keyword_line.match(line) for line in lines[title_end + 1:]
+        )
+        if Summarizer._is_future_plan_introduction(abstract) and not has_keyword_boundary:
             return None
         return abstract
 
