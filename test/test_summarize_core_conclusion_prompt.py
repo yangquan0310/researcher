@@ -48,6 +48,40 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
             )
         )
 
+    def test_review_describing_prevalent_cross_sectional_literature_is_not_observational(self):
+        abstract = (
+            "Drawing conclusions is difficult because cross-sectional studies dominate the literature, "
+            "making causation difficult to establish. In this review, we present our theoretical model "
+            "and propose a bidirectional relationship between loneliness and social Internet use. "
+            "Using the Internet to enhance relationships may reduce loneliness."
+        )
+
+        self.assertFalse(
+            Summarizer._has_unsupported_causal_language(
+                abstract,
+                ["该理论模型提出，将互联网用于增进关系可能减少孤独感。"],
+            )
+        )
+
+    def test_review_with_proposed_effect_does_not_trigger_observational_repair(self):
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        abstract = (
+            "Drawing conclusions is difficult because cross-sectional studies dominate the literature, "
+            "making causation difficult to establish. In this review, we present our theoretical model "
+            "and propose a bidirectional relationship between loneliness and social Internet use. "
+            "Using the Internet to enhance relationships may reduce loneliness."
+        )
+        response = {"choices": [{"message": {"content": json.dumps({
+            "one_sentence_summary": "该理论模型提出，将互联网用于增进关系可能减少孤独感。",
+            "key_points": ["作者提出孤独感与社交互联网使用存在双向动态关系。"],
+        }, ensure_ascii=False)}}]}
+
+        with patch.object(Summarizer, "_deepseek_completion", return_value=response) as complete:
+            result = summarizer._call_deepseek(abstract)
+
+        self.assertEqual(complete.call_count, 1)
+        self.assertIn("可能减少孤独感", result["one_sentence_summary"])
+
     def test_explicit_survey_design_still_triggers_observational_gate(self):
         for abstract in (
             "This cross-sectional survey examined stress and anxiety in 500 employees.",
