@@ -67,6 +67,15 @@ class SummaryContentFidelityTests(unittest.TestCase):
 
         self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
 
+    def test_does_not_treat_confidence_interval_before_fenbie_as_duration(self):
+        evidence = (
+            "Based on the 95% confident interval, values less than 0.5, between 0.5 and 0.75, "
+            "between 0.75 and 0.9, and greater than 0.90 indicate different reliability levels."
+        )
+        generated = ["小于0.5、0.5至0.75、0.75至0.9、大于0.90分别提示不同信度水平。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
     def test_repairs_unsupported_duration_using_source_evidence(self):
         evidence = "Participants avoided phone use for 30 minutes before bedtime during a 4-week intervention."
         wrong = completion(
