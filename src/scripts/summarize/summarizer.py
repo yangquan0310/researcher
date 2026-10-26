@@ -838,9 +838,27 @@ class Summarizer:
             text,
             flags=re.IGNORECASE,
         )
+        def preserve_contextual_eeg_band(match: re.Match[str]) -> str:
+            left = max(
+                text.rfind(mark, 0, match.start())
+                for mark in ("。", "！", "？", "!", "?", ";", "；", "\n")
+            )
+            right_candidates = [
+                text.find(mark, match.end())
+                for mark in ("。", "！", "？", "!", "?", ";", "；", "\n")
+            ]
+            right_candidates = [position for position in right_candidates if position >= 0]
+            right = min(right_candidates) if right_candidates else len(text)
+            clause = text[left + 1:right]
+            has_chinese = bool(re.search(r"[\u4e00-\u9fff]", clause))
+            has_eeg_context = bool(re.search(
+                r"脑电|EEG|波段|频段|频率|功率|振荡|节律", clause, flags=re.IGNORECASE
+            ))
+            return " " if has_chinese and has_eeg_context else match.group(0)
+
         text = re.sub(
-            r"(?<![A-Za-z0-9])(?:alpha|beta|theta|delta)(?![A-Za-z0-9])(?=\s*(?:波段|波|频段|频率|功率|振荡|节律))",
-            " ",
+            r"(?<![A-Za-z0-9])(?:alpha|beta|theta|delta)(?![A-Za-z0-9])",
+            preserve_contextual_eeg_band,
             text,
             flags=re.IGNORECASE,
         )
