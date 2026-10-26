@@ -61,6 +61,12 @@ class SummaryContentFidelityTests(unittest.TestCase):
 
         self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
 
+    def test_does_not_treat_school_grade_as_year_duration(self):
+        evidence = "Children in second grade and sixth grade completed the task."
+        generated = ["二年级和六年级学生完成了任务。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
     def test_repairs_unsupported_duration_using_source_evidence(self):
         evidence = "Participants avoided phone use for 30 minutes before bedtime during a 4-week intervention."
         wrong = completion(
