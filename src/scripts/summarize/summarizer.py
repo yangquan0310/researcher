@@ -700,12 +700,6 @@ class Summarizer:
             flags=re.IGNORECASE,
         )
         text = re.sub(
-            r"(?<![A-Za-z0-9])(?:MNE[- ]Python|NumPy|SciPy|matplotlib|Mayavi|Nibabel)(?![A-Za-z0-9])",
-            " ",
-            text,
-            flags=re.IGNORECASE,
-        )
-        text = re.sub(
             r"(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9._+-]*(?=\s*(?:算法|模型|软件包|程序包|工具包|包|库))",
             " ",
             text,

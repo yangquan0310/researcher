@@ -156,7 +156,7 @@ python skills/scripts/main.py manage summarize --item-key RM4V9XK8
 - 返回 JSON 信封及 `yaml`、`bibliography`、`abstract`、`one_sentence_summary`、`key_points`；分别用于 source 的 YAML、题录、一句话总结和关键内容。
 - 摘要证据优先取已核验的输入或 Zotero `abstractNote`；缺失、疑似截断或乱码时，从唯一绑定 source 的 `raw_path` 提取 PDF、TXT 或 BioC/JATS XML，并记录证据路径。必要时才尝试 PDF OCR。
 - 只接受边界清楚、内容充分的摘要；不把引言、页眉、版权文字或正文片段当作摘要。无法核验时返回结构化错误，不调用模型猜补。
-- 一句话总结用中文概括核心发现或主张，控制在 30–80 字；关键内容列 3–7 条。必要的软件名（如 MNE-Python、NumPy、SciPy、matplotlib、Mayavi、Nibabel）可保留；普通英文行文仍须翻译。不得超出摘要证据或夸大判断。超长时先常规压缩、再最终压缩，仍不合格则报错，不直接截断。
+- 一句话总结用中文概括核心发现或主张，控制在 30–80 字；关键内容列 3–7 条。不得超出摘要证据或夸大判断。超长时先常规压缩、再最终压缩，仍不合格则报错，不直接截断。
 - 保持摘要中的明确时间量值；输出若把 30 分钟改成 4 小时等不受原摘要支持的时间，先修正，仍不一致则返回结构化错误。中文翻译修正失败后还会携带原摘要上下文作一次字段级重试。
 - 保留已核验且与 Zotero 原生类型兼容的 `zotero_type`；新建候选类型只作线索。不支持的条目类型返回 `unsupported-zotero-item-type`。
 - 输入输出、证据选择、文件提取和错误边界见 [`references/summarize-tool-reference.md`](references/summarize-tool-reference.md)。
