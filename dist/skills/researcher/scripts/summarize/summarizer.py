@@ -2201,7 +2201,7 @@ class Summarizer:
                 )
             elif zotero_abstract_non_substantive:
                 result["error"] = (
-                    "Zotero abstract contains only a section listing and no substantive abstract was found in the uniquely bound source PDF, TXT, or XML; provide a verified --abstract"
+                    "Zotero abstract is bibliographic or otherwise non-substantive and no substantive abstract was found in the uniquely bound source PDF, TXT, or XML; provide a verified --abstract"
                 )
             else:
                 result["error"] = "No abstract found in Zotero or the uniquely bound source PDF/TXT/XML; provide --abstract to summarize"
@@ -2219,7 +2219,7 @@ class Summarizer:
             if zotero_abstract_non_substantive:
                 result["errors"].append({
                     "code": "zotero-abstract-non-substantive",
-                    "message": "Zotero abstract is a section listing rather than substantive summary evidence.",
+                    "message": "Zotero abstract is a section listing, publisher blurb, or otherwise non-substantive text rather than summary evidence.",
                 })
             if zotero_abstract_missing_sentinel:
                 result["errors"].append({
@@ -2293,6 +2293,12 @@ class Summarizer:
         normalized = " ".join(str(text or "").split())
         if re.match(
             r"^(?:this\s+)?(?:chapter|book|article|report)\s+contains\s+(?:sections?|chapters?)\s+titled\s*:",
+            normalized,
+            re.IGNORECASE,
+        ):
+            return True
+        if re.fullmatch(
+            r"[\"“]?.{3,240}?[\"”]?\s+published\s+on\s+by\s+[^.!?]{2,120}[.!]?",
             normalized,
             re.IGNORECASE,
         ):
