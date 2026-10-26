@@ -733,7 +733,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertEqual(result["filename"], "verified-friendship.pdf")
         self.assertEqual(result["attachment_key"], "ATTACH01")
 
-    def test_attachment_upload_creates_missing_webdav_parent_only_on_write(self):
+    def test_zotero_webdav_url_is_the_attachment_package_root(self):
         class UploadAttachmentManager(AttachmentManager):
             def _zotero_attachment(self, attachment_key):
                 return {
@@ -745,7 +745,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "paper.pdf"
             file.write_bytes(b"%PDF-test")
-            manager = UploadAttachmentManager({"webdav": {"url": "https://dav.example/", "zotero_path": "zotero/nested"}})
+            manager = UploadAttachmentManager({"webdav": {"url": "https://dav.example/dav/zotero"}})
+            self.assertEqual(manager._attachment_paths("attach01"), ("ATTACH01.zip", "ATTACH01.prop"))
             with patch.object(manager, "_webdav_get", return_value=None), patch.object(manager, "_webdav_mkcol") as mkcol:
                 preview = manager.upload(str(file), attachment_key="ATTACH01", yes=True, dry_run=True)
             self.assertTrue(preview["success"])
@@ -761,7 +762,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 result = manager.upload(str(file), attachment_key="ATTACH01", yes=True)
 
         self.assertTrue(result["success"])
-        self.assertEqual([call.args[0] for call in mkcol.call_args_list], ["zotero", "zotero/nested"])
+        mkcol.assert_not_called()
 
     def test_webdav_mkcol_accepts_created_or_existing_directory(self):
         class Response:
@@ -1129,7 +1130,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             prop = manager._prop(1, hashlib.md5(content).hexdigest())
             with (
                 patch.object(manager, "_zotero_attachment", return_value=attachment),
-                patch.object(manager, "_attachment_paths", return_value=("zotero/ATTACH01.zip", "zotero/ATTACH01.prop")),
+                patch.object(manager, "_attachment_paths", return_value=("ATTACH01.zip", "ATTACH01.prop")),
                 patch.object(manager, "_webdav_get", side_effect=[archive, prop]),
             ):
                 result = manager.download(None, "raw/paper.pdf", attachment_key="ATTACH01")
@@ -1151,7 +1152,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             prop = manager._prop(1, hashlib.md5(content).hexdigest())
             with (
                 patch.object(manager, "_zotero_attachment", return_value=attachment),
-                patch.object(manager, "_attachment_paths", return_value=("zotero/ATTACH01.zip", "zotero/ATTACH01.prop")),
+                patch.object(manager, "_attachment_paths", return_value=("ATTACH01.zip", "ATTACH01.prop")),
                 patch.object(manager, "_webdav_get", side_effect=[archive, prop]),
             ):
                 result = manager.download(None, "raw/paper.pdf", attachment_key="ATTACH01")
@@ -1165,24 +1166,33 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             file = Path(temp) / "paper.pdf"
             file.write_bytes(b"pdf")
             result = AttachmentManager({"webdav": {"url": "https://dav.example/"}}).upload(
-                str(file), remote_path="zotero/ATTACH01.zip"
+                str(file), remote_path="ATTACH01.zip"
             )
 
             self.assertFalse(result["success"])
             self.assertEqual(result["error"], "reserved Zotero WebDAV attachment path")
 
+    def test_reserved_zotero_package_paths_are_relative_to_configured_zotero_root(self):
+        manager = AttachmentManager({"webdav": {"url": "https://dav.example/dav/user/zotero"}})
+
+        self.assertTrue(manager._reserved_zotero_path("ATTACH01.zip"))
+        self.assertTrue(manager._reserved_zotero_path("https://dav.example/dav/user/zotero/ATTACH01.prop"))
+        self.assertTrue(manager._reserved_zotero_path("/dav/user/zotero/ATTACH01.zip"))
+        self.assertFalse(manager._reserved_zotero_path("zotero/ATTACH01.zip"))
+        self.assertFalse(manager._reserved_zotero_path("https://other.example/ATTACH01.zip"))
+
     def test_jianguoyun_missing_attachment_parent_is_treated_as_missing_package(self):
         missing_parent = HTTPError(
-            "https://dav.example/zotero/ATTACH01.prop",
+            "https://dav.example/dav/zotero/ATTACH01.prop",
             409,
             "Conflict",
             None,
             BytesIO(b"<s:exception>AncestorsNotFound</s:exception>"),
         )
-        manager = AttachmentManager({"webdav": {"url": "https://dav.example/"}})
+        manager = AttachmentManager({"webdav": {"url": "https://dav.example/dav/zotero"}})
 
         with patch("scripts.manage.attachments.urllib.request.urlopen", side_effect=missing_parent):
-            self.assertIsNone(manager._webdav_get("zotero/ATTACH01.prop"))
+            self.assertIsNone(manager._webdav_get("ATTACH01.prop"))
 
     def test_missing_zotero_webdav_package_explains_local_storage_is_not_checked(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -1206,10 +1216,10 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
     def test_attachment_upload_restores_original_package_after_partial_failure(self):
         class PartialFailureAttachmentManager(AttachmentManager):
             def __init__(self):
-                super().__init__({"webdav": {"url": "https://dav.example/"}})
+                super().__init__({"webdav": {"url": "https://dav.example/dav/zotero"}})
                 self.remote = {
-                    "zotero/ATTACH01.zip": b"old-archive",
-                    "zotero/ATTACH01.prop": b"old-prop",
+                    "ATTACH01.zip": b"old-archive",
+                    "ATTACH01.prop": b"old-prop",
                 }
                 self.put_count = 0
 
@@ -1239,8 +1249,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
         self.assertFalse(result["success"])
         self.assertTrue(result["recovered"])
-        self.assertEqual(manager.remote["zotero/ATTACH01.zip"], b"old-archive")
-        self.assertEqual(manager.remote["zotero/ATTACH01.prop"], b"old-prop")
+        self.assertEqual(manager.remote["ATTACH01.zip"], b"old-archive")
+        self.assertEqual(manager.remote["ATTACH01.prop"], b"old-prop")
 
     def test_source_ids_extract_all_strong_identifier_kinds(self):
         tool = InteroperabilityManager(self.manager(Path(tempfile.mkdtemp())))

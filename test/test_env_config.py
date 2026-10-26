@@ -67,11 +67,29 @@ class EnvConfigTests(unittest.TestCase):
             settings = utils.config()
 
         self.assertEqual(settings["manage"]["zotero"]["web_api_url"], "https://api.zotero.org")
-        self.assertEqual(settings["manage"]["webdav"]["zotero_path"], "zotero")
+        self.assertEqual(settings["manage"]["webdav"]["url"], "https://dav.jianguoyun.com/dav/zotero")
+        self.assertNotIn("zotero_path", settings["manage"]["webdav"])
         self.assertEqual(settings["summarize"]["model"], "deepseek-flash")
         self.assertEqual(settings["summarize"]["max_tokens"], 100000)
         self.assertIs(settings["summarize"]["thinking_enabled"], False)
         self.assertEqual(set(settings), {"search", "summarize", "manage"})
+
+    def test_webdav_environment_url_is_used_as_complete_zotero_root(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+            os.environ,
+            {
+                "USERPROFILE": temp,
+                "RESEARCHER_WEBDAV_URL": "https://dav.example.test/dav/user/zotero",
+                "RESEARCHER_WEBDAV_USER": "user",
+                "RESEARCHER_WEBDAV_PASSWORD": "secret",
+            },
+            clear=True,
+        ):
+            settings = utils.config()
+
+        webdav = settings["manage"]["webdav"]
+        self.assertEqual(webdav["url"], "https://dav.example.test/dav/user/zotero")
+        self.assertNotIn("zotero_path", webdav)
 
     def test_attachment_destination_uses_configured_wiki_root(self):
         from scripts.manage.attachments import AttachmentManager

@@ -63,9 +63,6 @@ class AttachmentManager:
     def _webdav_base(self) -> str:
         return str(self.webdav.get("url") or self.webdav.get("remote_root") or "").rstrip("/")
 
-    def _zotero_webdav_dir(self) -> str:
-        return str(self.webdav.get("zotero_path") or "zotero").strip("/")
-
     def _webdav_url(self, remote_path: str) -> str:
         base = self._webdav_base()
         if not base:
@@ -247,7 +244,7 @@ class AttachmentManager:
             raise RuntimeError(f"Zotero Web API attachment update failed: HTTP {exc.code}: {body}") from exc
 
     def _attachment_paths(self, attachment_key: str) -> tuple[str, str]:
-        base = f"{self._zotero_webdav_dir()}/{attachment_key.upper()}"
+        base = attachment_key.upper()
         return f"{base}.zip", f"{base}.prop"
 
     @staticmethod
@@ -297,8 +294,19 @@ class AttachmentManager:
         return filename, content
 
     def _reserved_zotero_path(self, remote_path: str) -> bool:
-        value = str(remote_path or "").strip().lstrip("/")
-        return value == self._zotero_webdav_dir() or value.startswith(f"{self._zotero_webdav_dir()}/")
+        value = str(remote_path or "").strip()
+        parsed = urllib.parse.urlsplit(value)
+        path = parsed.path if parsed.scheme else value
+        base_path = urllib.parse.urlsplit(self._webdav_base()).path.rstrip("/")
+        if parsed.scheme:
+            if base_path and path.startswith(f"{base_path}/"):
+                path = path[len(base_path) + 1 :]
+            else:
+                return False
+        elif base_path and (path == base_path or path.startswith(f"{base_path}/")):
+            path = path[len(base_path) :]
+        path = path.strip("/")
+        return bool(re.fullmatch(r"[A-Z0-9]{8}\.(?:zip|prop)", path, flags=re.IGNORECASE))
 
     def _destination(self, target_path: str) -> Path | None:
         dest = Path(target_path).expanduser()

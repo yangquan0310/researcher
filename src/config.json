@@ -20,8 +20,7 @@
     "validation": {"forbidden_root_items": []},
     "webdav": {
       "provider": "jianguoyun",
-      "url": "https://dav.jianguoyun.com/dav/",
-      "zotero_path": "zotero"
+      "url": "https://dav.jianguoyun.com/dav/zotero"
     },
     "zotero": {
       "web_api_url": "https://api.zotero.org",
