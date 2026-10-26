@@ -590,7 +590,7 @@ class Summarizer:
         }
         calendar_year_range_pattern = re.compile(
             r"(?<!\d)(?P<start>(?:1\d{3}|20\d{2}|21\d{2}))\s*"
-            r"(?:[-–—~]|至|到|to|through|and)\s*"
+            r"(?:[-–—~]|至|到|to|through|and|or|或)\s*"
             r"(?P<end>(?:(?:1\d{3}|20\d{2}|21\d{2})|\d{2}))(?!\d)",
             re.IGNORECASE,
         )
@@ -606,6 +606,8 @@ class Summarizer:
         quantities.update(-year for year in calendar_years)
         if re.search(r"\b(?:a|one|the\s+past|past|last|previous)\s+decade\b", text, re.IGNORECASE):
             quantities.add(10 * cls.TIME_UNIT_SECONDS["year"])
+        if re.search(r"\b(?:the\s+)?year\s+prior\b", text, re.IGNORECASE):
+            quantities.add(cls.TIME_UNIT_SECONDS["year"])
         if re.search(r"\bhalf(?:\s+an?)?[- ]hour\b|\bhalf\s+an?\s+hours?\b", text, re.IGNORECASE):
             quantities.add(1800)
         if "半小时" in text:
@@ -649,7 +651,7 @@ class Summarizer:
                     quantities.add(round(amount * cls.TIME_UNIT_SECONDS[unit]))
 
         chinese_pattern = re.compile(
-            r"(?P<amount>\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百]+)\s*(?P<unit>秒钟|秒|分钟|分(?!别)|小时|钟头|天|日|星期|礼拜|周|个月|月|年(?!级))"
+            r"(?P<amount>\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百]+)\s*(?P<unit>秒钟|秒|分钟|分(?!别|之)|小时|钟头|天|日|星期|礼拜|周|个月|月|年(?!级))"
         )
         for match in chinese_pattern.finditer(text):
             amount = cls._parse_quantity_number(match.group("amount"))
