@@ -98,6 +98,8 @@ python src/scripts/main.py manage summarize --item-key RM4V9XK8 [--abstract "已
 
 摘要和关键内容必须保留原文的类别边界及数量所修饰的对象；例如原文说“20种研究工具”时，不得改写成“20种量表”，除非原文明确限定为量表。
 
+时间量值校验区分日历日期与持续时长；英文 `April 2022` 与中文“2022年4月”表示同一日历年月，不视为“4个月”。明确的持续时长仍须与原摘要一致。
+
 涉及中介分析时，摘要须保留原文实际检验的独立或链式路径；链式路径中的变量不能被扩写为独立中介，明确不显著的路径不得写成显著。仅当输入明确说明研究设计时应用因果边界；明确为横断面研究时，只能写关联或预测，不得写成因果效应。
 
 另外返回 `abstract`（原始可核验摘要）、`zotero_attachment`、`abstract_source` 与 `deepseek`。作者简介、生平资料、目录式章节说明和仅含 URL/Markdown/HTML 链接的 `abstractNote` 不作为论文摘要；如果 Zotero 的 `abstractNote` 不符合来源摘要特征，命令应拒绝将其交给模型，改从已绑定原文提取，提取不到时返回结构化失败。若 Zotero 不可用、条目不存在、摘要缺失或 DeepSeek 调用失败，仍返回已取得的字段，并通过 `success: false`、`error` 与 `errors` 说明原因。
