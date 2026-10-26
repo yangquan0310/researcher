@@ -63,11 +63,37 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
             "key_points": ["心理资本会减少焦虑症状。"],
         }, ensure_ascii=False)}}]}
 
-        with patch.object(Summarizer, "_deepseek_completion", side_effect=[response] * 3) as complete:
-            with self.assertRaisesRegex(RuntimeError, "causal wording unsupported by observational evidence"):
+        with patch.object(Summarizer, "_deepseek_completion", side_effect=[response] * 4) as complete:
+            with self.assertRaisesRegex(RuntimeError, "after two regular and one final evidence-grounded repair"):
                 summarizer._call_deepseek(abstract)
 
-        self.assertEqual(complete.call_count, 3)
+        self.assertEqual(complete.call_count, 4)
+
+    def test_final_repair_overrides_causal_claims_in_survey_abstract(self):
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        abstract = (
+            "Participants completed a cross-sectional survey. Both psychological capital and social support "
+            "effectively reduce anxiety symptoms."
+        )
+        causal = {"choices": [{"message": {"content": json.dumps({
+            "one_sentence_summary": "心理资本与社会支持可有效降低焦虑。",
+            "key_points": ["社会支持减少焦虑症状。"],
+        }, ensure_ascii=False)}}]}
+        corrected = {"choices": [{"message": {"content": json.dumps({
+            "one_sentence_summary": "心理资本与社会支持均与较低焦虑相关。",
+            "key_points": ["调查中的统计模型报告了心理资本与社会支持的间接路径。"],
+        }, ensure_ascii=False)}}]}
+
+        with patch.object(
+            Summarizer, "_deepseek_completion", side_effect=[causal, causal, causal, corrected]
+        ) as complete:
+            result = summarizer._call_deepseek(abstract)
+
+        self.assertEqual(complete.call_count, 4)
+        self.assertEqual(result["one_sentence_summary"], "心理资本与社会支持均与较低焦虑相关。")
+        final_payload = complete.call_args_list[3].args[3]
+        final_prompt = "\n".join(message["content"] for message in final_payload["messages"])
+        self.assertIn("即使原摘要作者使用降低、减少、改善或影响等因果措辞", final_prompt)
 
     def test_prompt_preserves_mediation_path_structure_and_study_design_limits(self):
         summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
