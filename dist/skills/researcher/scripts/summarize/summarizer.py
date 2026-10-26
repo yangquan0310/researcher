@@ -126,10 +126,25 @@ class Summarizer:
         for creator in creators:
             if not isinstance(creator, dict) or creator.get("creatorType") != "author":
                 continue
-            name = Summarizer._creator_name(creator)
-            if name:
-                authors.append(name)
+            authors.extend(Summarizer._creator_author_names(creator))
         return authors
+
+    @staticmethod
+    def _creator_author_names(creator: dict) -> list[str]:
+        """修复单个 Zotero creator 中显式合并的两位作者姓名。"""
+        given = str(creator.get("firstName") or "").strip()
+        family = str(creator.get("lastName") or "").strip()
+        if family and given.count(",") == 1:
+            first_given, second_given = (part.strip() for part in given.split(",", 1))
+            first_parts = first_given.split()
+            second_parts = second_given.split()
+            if len(first_parts) >= 2 and 1 <= len(second_parts) <= 3:
+                first_family = first_parts[-1]
+                first_name = ", ".join((first_family, " ".join(first_parts[:-1])))
+                second_name = ", ".join((family, second_given))
+                return [first_name, second_name]
+        name = Summarizer._creator_name(creator)
+        return [name] if name else []
 
     @staticmethod
     def _creator_name(creator: dict) -> str:
@@ -215,7 +230,7 @@ class Summarizer:
             "issue": str(data.get("issue") or "").strip() or None,
             "pages": str(data.get("pages") or "").strip() or None,
             "doi": identifiers.get("doi") or None,
-            "isbn": identifiers.get("isbn") or None,
+            "isbn": str(data.get("ISBN") or identifiers.get("isbn") or "").strip() or None,
             "arxiv": identifiers.get("arxiv") or None,
             "pmid": identifiers.get("pmid") or None,
             "url": str(data.get("url") or "").strip() or None,
@@ -331,6 +346,8 @@ class Summarizer:
             "不得将普通中文术语缩成非通用简称；例如 socio-cultural context 应完整译为‘社会文化情境’，不得写成‘社文背景’。"
             "精神分析结构模型术语须准确区分：id=本我、ego=自我、superego=超我；原文并列 ego and superego 时必须译为‘自我与超我’，不得混译为‘自我与本我’。"
             "领域构念须按原文语境准确翻译并保持一致；在社会评价语境中，assertiveness 应译为“主张性”，不得译为“自信”。"
+            "统计方法术语 bootstrapping 必须译为“自助法”，不得保留英文词形。"
+            "在 EEG 脑电语境中，若摘要将 tonic 与 phasic 并列描述 alpha/theta 功率变化，tonic 表示持续性变化，phasic 表示事件相关变化；tonic 不得误译为‘紧张性’。"
         )
         payload = {
             "model": model,
@@ -358,6 +375,7 @@ class Summarizer:
         timeout = int(settings.get("timeout") or 60)
         raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, payload)
         summary, points = self._parse_deepseek_summary(raw)
+        summary, points = self._translate_known_statistical_terms(summary, points)
         language_repair_attempts = 0
         final_language_repair_attempts = 0
         time_quantity_repair_attempts = 0
@@ -427,6 +445,7 @@ class Summarizer:
             ]
             raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, repair_payload)
             summary, points = self._parse_deepseek_summary(raw)
+            summary, points = self._translate_known_statistical_terms(summary, points)
             if needs_language_repair and language_repair_attempts < self.LANGUAGE_REPAIR_RETRIES:
                 language_repair_attempts += 1
             elif needs_language_repair and final_language_repair_attempts < self.LANGUAGE_FINAL_REPAIR_RETRIES:
@@ -473,6 +492,7 @@ class Summarizer:
             ]
             raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, final_payload)
             summary, points = self._parse_deepseek_summary(raw)
+            summary, points = self._translate_known_statistical_terms(summary, points)
 
         if self._has_untranslated_english_prose([summary, *points]):
             translation_payload = dict(payload)
@@ -496,6 +516,7 @@ class Summarizer:
             ]
             raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, translation_payload)
             summary, points = self._parse_deepseek_summary(raw)
+            summary, points = self._translate_known_statistical_terms(summary, points)
 
         if self._has_untranslated_english_prose([summary, *points]):
             detected_words = self._untranslated_english_words([summary, *points])[:12]
@@ -514,8 +535,32 @@ class Summarizer:
                 f"{self.SUMMARY_COMPRESSION_RETRIES} regular and {self.SUMMARY_FINAL_COMPRESSION_RETRIES} final "
                 f"compression retries (last candidate: {last_count} characters)"
             )
+        summary, points = self._correct_eeg_tonic_phasic_translation(abstract, summary, points)
         summary, points = self._correct_superego_translation(abstract, summary, points)
         return {"one_sentence_summary": summary, "key_points": [point.strip() for point in points][:7]}
+
+    @staticmethod
+    def _correct_eeg_tonic_phasic_translation(
+        evidence: str, summary: str, points: list[str]
+    ) -> tuple[str, list[str]]:
+        lower_evidence = evidence.lower()
+        has_eeg = re.search(r"\b(?:eeg|electroencephalograph\w*)\b", lower_evidence)
+        has_band = re.search(r"\b(?:alpha|theta)\b", lower_evidence)
+        has_tonic_phasic_pair = all(
+            re.search(rf"\b{term}\b", lower_evidence) for term in ("tonic", "phasic")
+        )
+        if not (has_eeg and has_band and has_tonic_phasic_pair):
+            return summary, points
+
+        def correct(text: str) -> str:
+            text = re.sub(
+                r"紧张性(?=(?:升高|上升|增加|提高|下降|降低|减少))",
+                "持续",
+                text,
+            )
+            return re.sub(r"紧张性(?=(?:变化|改变|功率))", "持续性", text)
+
+        return correct(summary), [correct(point) for point in points]
 
     @staticmethod
     def _summary_character_count(summary: str) -> int:
@@ -546,11 +591,15 @@ class Summarizer:
         calendar_year_range_pattern = re.compile(
             r"(?<!\d)(?P<start>(?:1\d{3}|20\d{2}|21\d{2}))\s*"
             r"(?:[-–—~]|至|到|to|through|and)\s*"
-            r"(?P<end>(?:1\d{3}|20\d{2}|21\d{2}))(?!\d)",
+            r"(?P<end>(?:(?:1\d{3}|20\d{2}|21\d{2})|\d{2}))(?!\d)",
             re.IGNORECASE,
         )
         for match in calendar_year_range_pattern.finditer(text):
-            start, end = int(match.group("start")), int(match.group("end"))
+            start = int(match.group("start"))
+            end_text = match.group("end")
+            end = int(end_text) if len(end_text) == 4 else (start // 100) * 100 + int(end_text)
+            if end < start and len(end_text) == 2:
+                end += 100
             if start <= end and end - start <= 100:
                 calendar_years.update(range(start, end + 1))
         # Negative values keep calendar years distinct from durations stored in seconds.
@@ -746,13 +795,36 @@ class Summarizer:
             raise RuntimeError("DeepSeek JSON does not match the required summary structure")
         return summary.strip(), [point.strip() for point in points]
 
+    @staticmethod
+    def _translate_known_statistical_terms(summary: str, points: list[str]) -> tuple[str, list[str]]:
+        def translate(text: str) -> str:
+            return re.sub(r"(?<![A-Za-z])bootstrapping(?![A-Za-z])", "自助法", text, flags=re.IGNORECASE)
+
+        return translate(summary), [translate(point) for point in points]
+
     @classmethod
     def _has_untranslated_english_prose(cls, values: list[str]) -> bool:
         return bool(cls._untranslated_english_words(values))
 
     @classmethod
     def _untranslated_english_words(cls, values: list[str]) -> list[str]:
-        text = "\n".join(values)
+        band_pattern = r"(?<![A-Za-z0-9])(?:alpha|beta|theta|delta)(?![A-Za-z0-9])"
+        eeg_context_pattern = r"脑电|EEG|波段|频带|频段|频率|功率|振荡|节律"
+        normalized_values = []
+        for value in values:
+            has_chinese = bool(re.search(r"[\u4e00-\u9fff]", value))
+            has_eeg_context = bool(re.search(eeg_context_pattern, value, flags=re.IGNORECASE))
+            if has_chinese and has_eeg_context:
+                value = re.sub(band_pattern, " ", value, flags=re.IGNORECASE)
+            normalized_values.append(value)
+        text = "\n".join(normalized_values)
+        text = re.sub(r"(?:https?://|www\.)\S+", " ", text, flags=re.IGNORECASE)
+        text = re.sub(
+            r"(?<![A-Za-z0-9@])(?:[A-Za-z0-9-]+\.)+(?:com|org|net|edu|gov|io|co|uk|cn|de|fr|jp|au|ca|info|biz|app|dev)(?:/\S*)?",
+            " ",
+            text,
+            flags=re.IGNORECASE,
+        )
         text = re.sub(r"(?<![A-Za-z0-9])\[18F\]\s*fallypride(?![A-Za-z0-9])", " ", text, flags=re.IGNORECASE)
         text = re.sub(
             r"(?<![A-Za-z0-9])new\s+liberalism(?![A-Za-z0-9])|(?<![A-Za-z0-9])neoliberalism(?![A-Za-z0-9])",
@@ -952,6 +1024,10 @@ class Summarizer:
             return layout_candidate
         if not layout_candidate:
             return text_candidate
+        text_corrupted = cls._abstract_appears_ocr_corrupted(text_candidate)
+        layout_corrupted = cls._abstract_appears_ocr_corrupted(layout_candidate)
+        if text_corrupted != layout_corrupted:
+            return layout_candidate if text_corrupted else text_candidate
         shorter_length = min(len(text_candidate), len(layout_candidate))
         longer_length = max(len(text_candidate), len(layout_candidate))
         text_isolated = cls._isolated_latin_letter_count(text_candidate)
@@ -1105,6 +1181,7 @@ class Summarizer:
     @staticmethod
     def _repair_pdf_glyph_artifacts(text: str) -> str:
         marker = r"(?:\(cid:\d+\)|/?C\d{3,8}|\x01)"
+        text = re.sub(r"\bN\s*!\s*(?=\d)", "N=", text)
         text = re.sub(
             rf"\b([A-Za-z]+)\s*{marker}\s*(s)\b",
             r"\1'\2",
@@ -1289,6 +1366,7 @@ class Summarizer:
             r"(?im)(?P<label>^\s*(?:keywords?|key\s+words?|key\s+points?)\b\s*:?.*$|"
             r"^\s*[\[［【(（]?\s*(?:关键词|关键字)\s*[\]］】)）]?\s*:?.*$|"
             r"(?<=[。！？.!?])[ \t\u3000]*[\[［【(（]?\s*(?:关键词|关键字)\s*[\]］】)）]?\s*(?::|：)?[^\r\n]*|"
+            r"^\s*/?C?\d{4,8}\s+[^\r\n]{1,160}\bPublished by\b[^\r\n]*$|"
             r"^\s*Review\s+in\s+Advance\s+first\s+posted\s+on\b.*$|"
             r"^\s*Review\s+in\s+Advance\s+first\s+posted\s+on\b.*$|"
             r"^\s*(?:(?:[©Ó]|\(C\)|\(c\)|\(cid:\d+\)|\x01)\s*)?(?:19|20)\d{2}\s+"
@@ -1550,10 +1628,12 @@ class Summarizer:
 
         def looks_like_author_line(value: str) -> bool:
             cleaned = re.sub(r"[\u2000-\u200f\u202a-\u202e\u2060\ufeff]", "", value)
+            particles = "|".join(sorted(Summarizer.ENGLISH_NAME_PARTICLES, key=len, reverse=True))
+            family_name = rf"(?:(?:{particles})\s+)*[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'’.-]+"
             person_name = (
                 r"[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'’.-]+"
                 r"(?:\s+[A-Z]\.?)?"
-                r"(?:\s+[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'’.-]+)?"
+                rf"(?:\s+{family_name})?"
             )
             multiple_author_line = re.fullmatch(
                 rf"{person_name}(?:\s+(?:and|&)\s+|,\s*(?:and\s+)?){person_name}"
@@ -1691,8 +1771,18 @@ class Summarizer:
                 and index + 1 < front_page_end
                 and bool(re.match(r"^[a-z]", lines[index + 1].strip()))
             )
+            split_word = re.match(r"^([A-Z])\s+([a-z]{3,})\b", line)
+            preceding_text = " ".join(first_paragraph)
+            split_word_boundary = bool(
+                split_word
+                and (split_word.group(1) + split_word.group(2)).casefold()
+                in {"fifteen", "however", "internet", "research", "researchers", "results", "the"}
+                and len(re.findall(r"\b[A-Za-z]+\b", preceding_text)) >= 60
+                and len(re.findall(r"[.!?。！？](?:\s|$)", preceding_text)) >= 3
+                and re.search(r"\b(?:results?|findings?|we\s+(?:show|find|found|report)|implications?)\b|结果|发现|表明", preceding_text, re.I)
+            )
             if first_paragraph and (
-                front_boundary.match(line) or keyword_line.match(line) or split_body_initial
+                front_boundary.match(line) or keyword_line.match(line) or split_body_initial or split_word_boundary
             ):
                 paragraph_end = index
                 break
@@ -2258,6 +2348,15 @@ class Summarizer:
         if suffix in {".xml", ".nxml", ".jats"}:
             return self._xml_file_abstract(source_file, raw_path)
 
+        mapping_corrupted = False
+
+        def discard_mapping_artifact(candidate: str | None) -> str | None:
+            nonlocal mapping_corrupted
+            if candidate and self._abstract_appears_ocr_corrupted(candidate):
+                mapping_corrupted = True
+                return None
+            return candidate
+
         extracted = self._extract_pdf(
             str(source_file), max_pages=self.PDF_ABSTRACT_SCAN_PAGES
         )
@@ -2289,6 +2388,7 @@ class Summarizer:
             extracted.get("pdfplumber_page_texts") or [],
             extracted.get("column_page_abstracts") or [],
         )
+        abstract = discard_mapping_artifact(abstract)
         if abstract and self._has_suspicious_latin_letter_spacing(abstract):
             spacing_corrupted = True
             abstract = None
@@ -2297,6 +2397,7 @@ class Summarizer:
             text_pages = extracted.get("pdfplumber_page_texts") or extracted.get("page_texts") or []
             if layout_pages and text_pages:
                 abstract = self._labeled_layout_abstract(text_pages[0], layout_pages[0])
+                abstract = discard_mapping_artifact(abstract)
         if abstract and self._has_suspicious_latin_letter_spacing(abstract):
             spacing_corrupted = True
             abstract = None
@@ -2305,6 +2406,7 @@ class Summarizer:
             for page_text in page_texts:
                 for title in titles:
                     abstract = self._unlabelled_text_front_page_abstract(page_text, title)
+                    abstract = discard_mapping_artifact(abstract)
                     if abstract:
                         break
                 if abstract:
@@ -2317,6 +2419,7 @@ class Summarizer:
             if layout_pages:
                 for title in titles:
                     abstract = self._unlabelled_front_page_abstract(layout_pages[0], title)
+                    abstract = discard_mapping_artifact(abstract)
                     if abstract:
                         break
         if abstract and self._has_suspicious_latin_letter_spacing(abstract):
@@ -2328,27 +2431,45 @@ class Summarizer:
                 matches[0], metadata, root, titles, allow_unlabelled=allow_unlabelled
             )
             if text_fallback and text_fallback.get("abstract"):
-                return text_fallback
+                clean_fallback = discard_mapping_artifact(text_fallback.get("abstract"))
+                if clean_fallback:
+                    return text_fallback
 
-        if not abstract and (spacing_corrupted or not has_readable_text_layer):
+        if not abstract and (spacing_corrupted or mapping_corrupted or not has_readable_text_layer):
             ocr_result = self._extract_pdf(
                 str(source_file), ocr=True, max_pages=self.PDF_ABSTRACT_SCAN_PAGES
             )
             if not ocr_result.get("success"):
+                error_code = "source-pdf-text-mapping-corrupted" if mapping_corrupted else "source-pdf-ocr-failed"
+                error_message = str(ocr_result.get("error") or "PDF OCR 失败")
+                if mapping_corrupted:
+                    error_message = f"PDF 摘要文本疑似含有字体映射数字残留，OCR 回退失败：{error_message}"
                 return {
                     "abstract": None,
                     "path": raw_path,
-                    "error": str(ocr_result.get("error") or "PDF OCR 失败"),
-                    "error_code": "source-pdf-ocr-failed",
+                    "error": error_message,
+                    "error_code": error_code,
                 }
             ocr_pages = [
                 str(page.get("text") or "") for page in ocr_result.get("image_ocr") or []
             ]
             abstract = self._pdf_text_abstract(ocr_pages)
+            abstract = discard_mapping_artifact(abstract)
             if abstract and self._has_suspicious_latin_letter_spacing(abstract):
                 spacing_corrupted = True
                 abstract = None
         if not abstract:
+            if mapping_corrupted:
+                ocr_note = str((ocr_result or {}).get("image_ocr_error") or "")
+                message = "PDF 摘要文本疑似含有字体映射数字残留；未将损坏候选交给模型。"
+                if ocr_note:
+                    message = f"{message} OCR 回退不可用：{ocr_note}"
+                return {
+                    "abstract": None,
+                    "path": Path(raw_path).as_posix(),
+                    "error": message,
+                    "error_code": "source-pdf-text-mapping-corrupted",
+                }
             if spacing_corrupted:
                 ocr_note = str((ocr_result or {}).get("image_ocr_error") or "")
                 message = "PDF 摘要文本存在连续孤立拉丁字母，疑似词内空格损坏；该候选未作为模型证据。"
@@ -2459,10 +2580,13 @@ class Summarizer:
             source_evidence = self._bound_source_abstract(
                 manager,
                 item["key"],
-                allow_unlabelled=not zotero_abstract_non_substantive,
+                allow_unlabelled=True,
             )
         source_abstract = source_evidence.get("abstract") if source_evidence else None
-        source_abstract_ocr_corrupted = self._abstract_appears_ocr_corrupted(source_abstract or "")
+        source_abstract_ocr_corrupted = bool(
+            self._abstract_appears_ocr_corrupted(source_abstract or "")
+            or (source_evidence or {}).get("error_code") == "source-pdf-text-mapping-corrupted"
+        )
         if source_abstract_ocr_corrupted and source_evidence:
             source_evidence = {
                 **source_evidence,
@@ -2609,6 +2733,10 @@ class Summarizer:
     @staticmethod
     def _is_non_substantive_abstract(text: str, title: str | None = None) -> bool:
         normalized = " ".join(str(text or "").split())
+        compact_text = re.sub(r"[^a-z0-9]", "", normalized.casefold())
+        compact_title = re.sub(r"[^a-z0-9]", "", str(title or "").casefold())
+        if compact_title and re.fullmatch(re.escape(compact_title) + r"\d{1,3}", compact_text):
+            return True
         if re.match(
             r"^(?:this\s+)?(?:chapter|book|article|report)\s+contains\s+(?:sections?|chapters?)\s+titled\s*:",
             normalized,
@@ -2668,6 +2796,8 @@ class Summarizer:
         normalized = " ".join(str(text or "").split())
         if len(normalized) < 80:
             return False
+        if re.search(r"/H\d{3,}\b", normalized):
+            return True
         known_compounds = {"alpha", "beta", "covid", "delta", "gamma", "model", "phase", "study", "version"}
         candidates = re.findall(r"\b([a-z]{3,})\d+([a-z]{2,})\b", normalized)
         return any(prefix.casefold() not in known_compounds for prefix, _suffix in candidates)
