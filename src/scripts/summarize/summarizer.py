@@ -732,6 +732,7 @@ class Summarizer:
             text,
             flags=re.IGNORECASE,
         )
+        text = re.sub(r"(?<![A-Za-z0-9])SCD[- ]plus(?![A-Za-z0-9])", " ", text, flags=re.IGNORECASE)
         text = re.sub(r"(?<![A-Za-z0-9])rstan(?![A-Za-z0-9])", " ", text, flags=re.IGNORECASE)
         text = re.sub(r"(?<![A-Za-z0-9])n\s*[-‐‑‒–—]?\s*back(?![A-Za-z])", " ", text, flags=re.IGNORECASE)
         text = re.sub(
