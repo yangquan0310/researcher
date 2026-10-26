@@ -57,7 +57,7 @@
 
 使用前检查当前宿主提供的 gbrain 与 Office CLI 入口；可通过已配置的 MCP 服务或可执行 CLI 调用，命令和服务配置以所在环境为准。gbrain 的安装与使用方法详见 [gbrain 官方仓库](https://github.com/garrytan/gbrain)。
 
-WebDAV 配置统一使用 `RESEARCHER_WEBDAV_URL`、`RESEARCHER_WEBDAV_USER`、`RESEARCHER_WEBDAV_PASSWORD`；三项需同时填写，URL 是 Zotero 远端文件夹本身的完整 HTTPS 地址。未配置时使用默认坚果云地址和 `zotero` 子目录。普通文件通过 `manage upload --remote-path` 指定位置；已有 Zotero 存储型附件以 `--attachment-key` 访问对应的 `zotero/<key>.zip` 与 `zotero/<key>.prop`。附件下载文件应保存到 wiki 的 `raw/` 目录。
+WebDAV 配置统一使用 `RESEARCHER_WEBDAV_URL`、`RESEARCHER_WEBDAV_USER`、`RESEARCHER_WEBDAV_PASSWORD`；三项需同时填写，URL 是直接指向 Zotero 文件夹的完整 HTTPS 地址。未配置时使用默认坚果云 Zotero 文件夹地址。普通文件通过 `manage upload --remote-path` 指定位置；已有 Zotero 存储型附件以 `--attachment-key` 访问该文件夹根目录中的 `<key>.zip` 与 `<key>.prop`。附件下载文件应保存到 wiki 的 `raw/` 目录。
 
 `manage summarize` 的 API 凭据使用 `SUMMARIZE_API_KEY`；服务地址和超时由环境变量 `SUMMARIZE_API_BASE`、`SUMMARIZE_TIMEOUT` 覆盖 `config.json` 默认值。模型只在 `config.json` 的 `summarize.model` 中配置，当前默认模型为 `deepseek-flash`。
 

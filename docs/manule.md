@@ -315,7 +315,7 @@ python src/scripts/main.py manage push --source-file sources/example.md --clear-
 ### 行为
 
 - 普通文件模式适合 PDF、补充材料和扫描件；使用 HTTPS 直连坚果云 WebDAV，且不得读写 Zotero 管理的 `zotero/` 文件包目录。
-- 附件 key 模式仅适用于个人库中已存在的存储型附件。程序先通过 Zotero Web API 核对附件 key、文件名和版本，再更新 WebDAV 的 `zotero/<key>.zip` 与 `zotero/<key>.prop`；若包目录不存在，会在写入前逐级创建目标父目录（仅 `--yes` 实际写入时）；可用 `--attachment-filename` 显式纠正附件文件名，并同步更新 Zotero 元数据。
+- 附件 key 模式仅适用于个人库中已存在的存储型附件。程序先通过 Zotero Web API 核对附件 key、文件名和版本，再更新 Zotero WebDAV 文件夹根部的 `<key>.zip` 与 `<key>.prop`；可用 `--attachment-filename` 显式纠正附件文件名，并同步更新 Zotero 元数据。
 - 附件 key 模式写入后会回读校验归档、文件名和校验和，并以版本条件更新 Zotero 附件元数据；发生部分失败时会尝试恢复原有文件包。
 
 ### 示例

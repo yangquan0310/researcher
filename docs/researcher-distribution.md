@@ -17,7 +17,7 @@
 - 发布包不包含 `.env`；安装时保留用户已有 `.env`。
 - 公开文档不写真实密钥和机器绑定绝对路径。
 - `manage.wiki_root` 是管理模块的知识库路径，进程中的 `WIKI_ROOT` 可覆盖；检索模块不读取或写入 wiki。
-- WebDAV 连接只使用 `RESEARCHER_WEBDAV_URL`、`RESEARCHER_WEBDAV_USER`、`RESEARCHER_WEBDAV_PASSWORD`。三项同时填写；URL 指向 Zotero 远端文件夹本身，必须是完整 HTTPS 地址。未配置时使用默认坚果云地址及 `zotero` 子目录，不读取服务商专用旧变量。
+- WebDAV 连接只使用 `RESEARCHER_WEBDAV_URL`、`RESEARCHER_WEBDAV_USER`、`RESEARCHER_WEBDAV_PASSWORD`。三项同时填写；URL 直接指向 Zotero 远端文件夹，必须是完整 HTTPS 地址。未配置时使用默认坚果云 Zotero 文件夹地址；不另设 `zotero_path`，也不读取服务商专用旧变量。
 
 ## Zotero 与来源页互通
 
