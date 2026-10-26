@@ -100,6 +100,20 @@ class SummaryContentFidelityTests(unittest.TestCase):
         self.assertIn("老年人", result["one_sentence_summary"])
         self.assertIn(evidence, call.call_args.args[3]["messages"][1]["content"])
 
+    def test_allows_matplotlib_as_a_software_name_in_chinese(self):
+        self.assertFalse(
+            Summarizer._has_untranslated_english_prose(
+                ["它与 NumPy、SciPy、matplotlib、Mayavi 及 Nibabel 等科学计算与可视化库紧密集成。"]
+            )
+        )
+
+    def test_still_rejects_english_prose_around_a_software_name(self):
+        self.assertTrue(
+            Summarizer._has_untranslated_english_prose(
+                ["The package uses matplotlib for visualization."]
+            )
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
