@@ -1490,6 +1490,16 @@ class Summarizer:
 
         def looks_like_author_line(value: str) -> bool:
             cleaned = re.sub(r"[\u2000-\u200f\u202a-\u202e\u2060\ufeff]", "", value)
+            person_name = (
+                r"[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'’.-]+"
+                r"(?:\s+[A-Z]\.?)?"
+                r"(?:\s+[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'’.-]+)?"
+            )
+            multiple_author_line = re.fullmatch(
+                rf"{person_name}(?:\s+(?:and|&)\s+|,\s*(?:and\s+)?){person_name}"
+                rf"(?:(?:,\s*(?:and\s+)?|\s+(?:and|&)\s+){person_name})*",
+                cleaned,
+            )
             author_name = re.sub(r"\s+\d{1,2}\s*$", "", cleaned)
             author_name = re.sub(r"[*†‡]", "", author_name)
             author_name = re.sub(r"\band\b", " ", author_name, flags=re.I)
@@ -1508,6 +1518,7 @@ class Summarizer:
                 and not affiliation.search(cleaned)
                 and (
                     spaced_cjk_name
+                    or multiple_author_line
                     or
                     (
                         len(author_tokens) >= 4
