@@ -499,6 +499,29 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         )
         self.assertIsNone(Summarizer._unlabelled_front_page_abstract(layout_text, title))
 
+    def test_rejects_future_plan_introduction_in_realistic_pdf_layout(self):
+        title = "A Theory of Social Comparison Processes"
+        layout_text = (
+            "                                                                                    \n"
+            "                                                                                    \n"
+            "       Festinger, Leon. (1954).A Theory of Social Comparison Processes, Retrieved September 12, 2007, from hum.sagepub.com database\n"
+            "                                                                                    \n"
+            "                         A Theory of Social Comparison Processes                    \n"
+            "                                                                                    \n"
+            "                                   Leon Festinger*                                  \n"
+            "            In this paper we shall present a further development of a previously published theory concerning\n"
+            "       opinion influence processes in social groups (7). This further development has enabled us to extend the\n"
+            "       theory to deal with other areas, in addition to opinion formation, in which social comparison is\n"
+            "       important. Specifically, we shall develop below how the theory applies to the appraisal and evaluation of\n"
+            "                                                                                    \n"
+            "       abilities as well as opinions.                                               \n"
+            "            Such theories and hypotheses in the area of social psychology are frequently viewed in terms of\n"
+            "       how “plausible” they seem. “Plausibility” usually means whether or not the theory or hypothesis fits\n"
+            "       one’s intuition or one’s common sense.\n"
+        )
+
+        self.assertIsNone(Summarizer._unlabelled_front_page_abstract(layout_text, title))
+
     def test_extracts_unlabelled_abstract_whose_scope_signal_is_experiment_results(self):
         title = "Feeling Close: Emotional Intensity Reduces Perceived Psychological Distance"
         abstract = (

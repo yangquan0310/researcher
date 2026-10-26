@@ -1686,6 +1686,12 @@ class Summarizer:
         sentence_count = len(re.findall(r"[.!?。！？](?:\s|$)", abstract))
         if not (adequate_length and sentence_count >= 2 and markers):
             return None
+        has_keyword_boundary = any(
+            re.match(r"(?i)^\s*(?:keywords?|key\s+words|关键词|关键字)\s*[:：]", line)
+            for line in lines[abstract_start:body_start]
+        )
+        if Summarizer._is_future_plan_introduction(abstract) and not has_keyword_boundary:
+            return None
         return abstract
 
     def _text_file_abstract(
