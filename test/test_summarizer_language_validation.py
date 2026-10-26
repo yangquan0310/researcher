@@ -75,6 +75,22 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
         text = "The [18F]fallypride PET scan was used to examine receptor availability."
         self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
 
+    def test_pre_potent_inhibition_is_allowed_as_a_term_in_chinese_prose(self):
+        text = "结果显示，pre-potent inhibition准确率提高。"
+        self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_pre_potent_inhibition_in_english_prose_is_still_rejected(self):
+        text = "Pre-potent inhibition accuracy improved after stimulation."
+        self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_potent_outside_the_exact_term_is_still_rejected(self):
+        text = "这种 potent effect 在实验中得到观察。"
+        self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_english_prose_around_pre_potent_inhibition_is_still_rejected(self):
+        text = "结果显示，pre-potent inhibition accuracy improved。"
+        self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
     def test_bilingual_neoliberalism_terms_are_allowed_in_chinese_prose(self):
         text = "文章区分 new liberalism 与 neoliberalism，两者中文均称新自由主义。"
         self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
@@ -187,6 +203,24 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
 
         self.assertEqual(completion.call_count, 1)
         self.assertIn("[18F]fallypride PET", result["key_points"][1])
+
+    def test_chinese_summary_with_pre_potent_inhibition_does_not_trigger_retry(self):
+        content = json.dumps({
+            "one_sentence_summary": "研究发现，左侧背外侧前额叶刺激改善了抑制控制和情绪调节。",
+            "key_points": [
+                "研究纳入20名重度抑郁障碍女性。",
+                "准确率和反应速度等指标有所改善，pre-potent inhibition 的准确率也提高。",
+                "刺激对悲伤与中性面孔条件下的干扰控制产生不同影响。",
+            ],
+        }, ensure_ascii=False)
+        response = {"choices": [{"message": {"content": content}}]}
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+
+        with patch.object(Summarizer, "_deepseek_completion", return_value=response) as completion:
+            result = summarizer._call_deepseek("English source abstract")
+
+        self.assertEqual(completion.call_count, 1)
+        self.assertIn("pre-potent inhibition", result["key_points"][1])
 
     def test_model_must_come_from_config(self):
         summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
