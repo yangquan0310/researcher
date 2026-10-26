@@ -126,10 +126,25 @@ class Summarizer:
         for creator in creators:
             if not isinstance(creator, dict) or creator.get("creatorType") != "author":
                 continue
-            name = Summarizer._creator_name(creator)
-            if name:
-                authors.append(name)
+            authors.extend(Summarizer._creator_author_names(creator))
         return authors
+
+    @staticmethod
+    def _creator_author_names(creator: dict) -> list[str]:
+        """修复单个 Zotero creator 中显式合并的两位作者姓名。"""
+        given = str(creator.get("firstName") or "").strip()
+        family = str(creator.get("lastName") or "").strip()
+        if family and given.count(",") == 1:
+            first_given, second_given = (part.strip() for part in given.split(",", 1))
+            first_parts = first_given.split()
+            second_parts = second_given.split()
+            if len(first_parts) >= 2 and 1 <= len(second_parts) <= 3:
+                first_family = first_parts[-1]
+                first_name = ", ".join((first_family, " ".join(first_parts[:-1])))
+                second_name = ", ".join((family, second_given))
+                return [first_name, second_name]
+        name = Summarizer._creator_name(creator)
+        return [name] if name else []
 
     @staticmethod
     def _creator_name(creator: dict) -> str:
@@ -546,11 +561,15 @@ class Summarizer:
         calendar_year_range_pattern = re.compile(
             r"(?<!\d)(?P<start>(?:1\d{3}|20\d{2}|21\d{2}))\s*"
             r"(?:[-–—~]|至|到|to|through|and)\s*"
-            r"(?P<end>(?:1\d{3}|20\d{2}|21\d{2}))(?!\d)",
+            r"(?P<end>(?:(?:1\d{3}|20\d{2}|21\d{2})|\d{2}))(?!\d)",
             re.IGNORECASE,
         )
         for match in calendar_year_range_pattern.finditer(text):
-            start, end = int(match.group("start")), int(match.group("end"))
+            start = int(match.group("start"))
+            end_text = match.group("end")
+            end = int(end_text) if len(end_text) == 4 else (start // 100) * 100 + int(end_text)
+            if end < start and len(end_text) == 2:
+                end += 100
             if start <= end and end - start <= 100:
                 calendar_years.update(range(start, end + 1))
         # Negative values keep calendar years distinct from durations stored in seconds.
@@ -1289,6 +1308,7 @@ class Summarizer:
             r"(?im)(?P<label>^\s*(?:keywords?|key\s+words?|key\s+points?)\b\s*:?.*$|"
             r"^\s*[\[［【(（]?\s*(?:关键词|关键字)\s*[\]］】)）]?\s*:?.*$|"
             r"(?<=[。！？.!?])[ \t\u3000]*[\[［【(（]?\s*(?:关键词|关键字)\s*[\]］】)）]?\s*(?::|：)?[^\r\n]*|"
+            r"^\s*/?C?\d{4,8}\s+[^\r\n]{1,160}\bPublished by\b[^\r\n]*$|"
             r"^\s*Review\s+in\s+Advance\s+first\s+posted\s+on\b.*$|"
             r"^\s*Review\s+in\s+Advance\s+first\s+posted\s+on\b.*$|"
             r"^\s*(?:(?:[©Ó]|\(C\)|\(c\)|\(cid:\d+\)|\x01)\s*)?(?:19|20)\d{2}\s+"
@@ -1550,10 +1570,12 @@ class Summarizer:
 
         def looks_like_author_line(value: str) -> bool:
             cleaned = re.sub(r"[\u2000-\u200f\u202a-\u202e\u2060\ufeff]", "", value)
+            particles = "|".join(sorted(Summarizer.ENGLISH_NAME_PARTICLES, key=len, reverse=True))
+            family_name = rf"(?:(?:{particles})\s+)*[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'’.-]+"
             person_name = (
                 r"[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'’.-]+"
                 r"(?:\s+[A-Z]\.?)?"
-                r"(?:\s+[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'’.-]+)?"
+                rf"(?:\s+{family_name})?"
             )
             multiple_author_line = re.fullmatch(
                 rf"{person_name}(?:\s+(?:and|&)\s+|,\s*(?:and\s+)?){person_name}"
@@ -1691,8 +1713,18 @@ class Summarizer:
                 and index + 1 < front_page_end
                 and bool(re.match(r"^[a-z]", lines[index + 1].strip()))
             )
+            split_word = re.match(r"^([A-Z])\s+([a-z]{3,})\b", line)
+            preceding_text = " ".join(first_paragraph)
+            split_word_boundary = bool(
+                split_word
+                and (split_word.group(1) + split_word.group(2)).casefold()
+                in {"fifteen", "however", "internet", "research", "researchers", "results", "the"}
+                and len(re.findall(r"\b[A-Za-z]+\b", preceding_text)) >= 60
+                and len(re.findall(r"[.!?。！？](?:\s|$)", preceding_text)) >= 3
+                and re.search(r"\b(?:results?|findings?|we\s+(?:show|find|found|report)|implications?)\b|结果|发现|表明", preceding_text, re.I)
+            )
             if first_paragraph and (
-                front_boundary.match(line) or keyword_line.match(line) or split_body_initial
+                front_boundary.match(line) or keyword_line.match(line) or split_body_initial or split_word_boundary
             ):
                 paragraph_end = index
                 break
@@ -2459,7 +2491,7 @@ class Summarizer:
             source_evidence = self._bound_source_abstract(
                 manager,
                 item["key"],
-                allow_unlabelled=not zotero_abstract_non_substantive,
+                allow_unlabelled=True,
             )
         source_abstract = source_evidence.get("abstract") if source_evidence else None
         source_abstract_ocr_corrupted = self._abstract_appears_ocr_corrupted(source_abstract or "")
@@ -2609,6 +2641,10 @@ class Summarizer:
     @staticmethod
     def _is_non_substantive_abstract(text: str, title: str | None = None) -> bool:
         normalized = " ".join(str(text or "").split())
+        compact_text = re.sub(r"[^a-z0-9]", "", normalized.casefold())
+        compact_title = re.sub(r"[^a-z0-9]", "", str(title or "").casefold())
+        if compact_title and re.fullmatch(re.escape(compact_title) + r"\d{1,3}", compact_text):
+            return True
         if re.match(
             r"^(?:this\s+)?(?:chapter|book|article|report)\s+contains\s+(?:sections?|chapters?)\s+titled\s*:",
             normalized,
