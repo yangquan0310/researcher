@@ -1165,13 +1165,20 @@ class Summarizer:
                 if "".join(label).casefold() == "abstract":
                     lines[index] = line[:len(line) - len(line.lstrip())] + "Abstract"
         text = "\n".join(lines)
+        published_as_abstract = re.search(
+            r"(?im)^[ \t]*Published as:[^\r\n]*\b(?:19|20)\d{2}\b[^\r\n]*"
+            r"\b\d{1,4}\s*[–—-]\s*\d{1,4}\.[ \t]+Abstract\b[ \t]*",
+            text,
+        )
         annual_reviews_start = re.search(r"(?im)^[^\r\n]{0,240}\bAbstract[ \t]*$", text)
         annual_reviews_context = (
             text[max(0, annual_reviews_start.start() - 500):annual_reviews_start.start()]
             if annual_reviews_start
             else ""
         )
-        if annual_reviews_start and re.search(
+        if published_as_abstract:
+            body = text[published_as_abstract.end():]
+        elif annual_reviews_start and re.search(
             r"(?:\bdoi\b|10\.\d{4,9}/)",
             annual_reviews_context + annual_reviews_start.group(0),
             re.I,
@@ -1229,8 +1236,11 @@ class Summarizer:
             # paragraph but omit keywords, copyright, and section headings.
             paragraph_end = re.search(r"\n\s*\n", body)
             if not paragraph_end:
-                return None
-            candidate = body[:paragraph_end.start()].strip()
+                candidate = body.strip()
+                if not published_as_abstract or len(candidate) > 4000:
+                    return None
+            else:
+                candidate = body[:paragraph_end.start()].strip()
             words = re.findall(r"\b[A-Za-z]+\b", candidate)
             cjk = re.findall(r"[\u4e00-\u9fff]", candidate)
             sentences = re.findall(r"[.!?。！？](?:\s|$)", candidate)
