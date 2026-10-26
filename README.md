@@ -152,5 +152,6 @@ Office CLI 可通过 MCP 或 CLI 入口处理 Word、Excel 与 PowerPoint 文件
 
 - [命令手册](docs/manule.md)
 - [通用发布说明](docs/researcher-distribution.md)
+- [架构展望（讨论稿）](docs/roadmap.md)
 - [审计整改说明](docs/researcher-audit-remediation-2026-09-17.md)
 - [开发规范](AGENTS.md)

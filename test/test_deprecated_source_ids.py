@@ -2000,6 +2000,21 @@ heoretical structures within cognitive science come in different forms and intro
             {"role": "editor", "name": "Editor"},
         ])
 
+    def test_summarize_preserves_isbn_separators_in_bibliography(self):
+        item = {
+            "key": "ABCDEFGH",
+            "data": {
+                "itemType": "book",
+                "title": "Practical Meta-Analysis",
+                "ISBN": "9780761921677; 9780761921684",
+            },
+            "identifiers": {"isbn": "97807619216779780761921684"},
+        }
+
+        bibliography = Summarizer(self.cfg)._bibliography(item)
+
+        self.assertEqual(bibliography["isbn"], "9780761921677; 9780761921684")
+
     def test_summarize_splits_comma_separated_authors_stored_in_one_zotero_creator(self):
         item = {
             "key": "ABCDEFGH",
