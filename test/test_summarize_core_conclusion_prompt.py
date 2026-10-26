@@ -34,6 +34,54 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
             )
         )
 
+    def test_review_citing_a_national_survey_does_not_trigger_observational_gate(self):
+        abstract = (
+            "This article introduces key concepts of work-related stress. According to the Japanese "
+            "National Survey of Health, the most frequent stressors are work-related problems. "
+            "Job stress has been linked to adverse health outcomes. Stressful working conditions "
+            "can also impact employee well-being indirectly by contributing to negative health behaviors."
+        )
+        self.assertFalse(
+            Summarizer._has_unsupported_causal_language(
+                abstract,
+                ["综述工作压力与健康结局的关联，并讨论其对员工福祉和健康行为的潜在影响。"],
+            )
+        )
+
+    def test_explicit_survey_design_still_triggers_observational_gate(self):
+        for abstract in (
+            "This cross-sectional survey examined stress and anxiety in 500 employees.",
+            "We conducted a questionnaire study of 500 employees examining stress and anxiety.",
+            "This survey-based study examined stress and anxiety among employees.",
+        ):
+            with self.subTest(abstract=abstract):
+                self.assertTrue(
+                    Summarizer._has_unsupported_causal_language(
+                        abstract, ["工作压力降低员工焦虑。"]
+                    )
+                )
+
+    def test_review_abstract_with_association_and_impact_language_needs_no_repair(self):
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        abstract = (
+            "This article introduces key concepts of work-related stress relevant to psychosomatic "
+            "medicine. According to the Japanese National Survey of Health, the most frequent stressors "
+            "are work-related problems, followed by health-related and financial problems. Job stress "
+            "has been linked to cardiovascular disease, insomnia, depression, and anxiety. Stressful "
+            "working conditions can also impact employee well-being indirectly by contributing to "
+            "negative health behaviors or limiting positive lifestyle changes."
+        )
+        response = {"choices": [{"message": {"content": json.dumps({
+            "one_sentence_summary": "综述工作压力与身心健康结局的关联，并讨论其对员工福祉和健康行为的潜在影响。",
+            "key_points": ["工作压力与心血管疾病、失眠、抑郁及焦虑等不良健康结果相关。"],
+        }, ensure_ascii=False)}}]}
+
+        with patch.object(Summarizer, "_deepseek_completion", return_value=response) as complete:
+            result = summarizer._call_deepseek(abstract)
+
+        self.assertEqual(complete.call_count, 1)
+        self.assertIn("潜在影响", result["one_sentence_summary"])
+
     def test_repairs_causal_language_in_observational_summary(self):
         summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
         abstract = "Participants completed a cross-sectional survey of psychological capital and anxiety."
