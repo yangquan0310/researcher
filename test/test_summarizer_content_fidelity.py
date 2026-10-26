@@ -124,6 +124,18 @@ class SummaryContentFidelityTests(unittest.TestCase):
 
         self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
 
+    def test_does_not_treat_age_phrase_as_one_year_duration(self):
+        evidence = "As people get older, they experience fewer negative emotions."
+        generated = ["老年人体验到的消极情绪较少，这一年龄差异与情绪调节有关。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_still_treats_one_year_as_a_duration(self):
+        evidence = "Participants were followed one year after the intervention."
+        generated = ["参与者在干预一年后接受了随访。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
     def test_does_not_treat_confidence_interval_before_fenbie_as_duration(self):
         evidence = (
             "Based on the 95% confident interval, values less than 0.5, between 0.5 and 0.75, "

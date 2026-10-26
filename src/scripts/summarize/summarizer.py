@@ -651,7 +651,7 @@ class Summarizer:
                     quantities.add(round(amount * cls.TIME_UNIT_SECONDS[unit]))
 
         chinese_pattern = re.compile(
-            r"(?P<amount>\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百]+)\s*(?P<unit>秒钟|秒|分钟|分(?!别|之)|小时|钟头|天|日|星期|礼拜|周|个月|月|年(?!级))"
+            r"(?P<amount>\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百]+)\s*(?P<unit>秒钟|秒|分钟|分(?!别|之)|小时|钟头|天|日|星期|礼拜|周|个月|月|年(?!级|龄))"
         )
         for match in chinese_pattern.finditer(text):
             amount = cls._parse_quantity_number(match.group("amount"))
