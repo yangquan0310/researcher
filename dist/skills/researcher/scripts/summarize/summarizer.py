@@ -81,6 +81,7 @@ class Summarizer:
         "分钟": 60,
         "hour": 3600,
         "hours": 3600,
+        "h": 3600,
         "hr": 3600,
         "hrs": 3600,
         "小时": 3600,
@@ -533,7 +534,8 @@ class Summarizer:
         quantities = set()
         calendar_year_pattern = re.compile(
             r"(?<!\d)(?P<marked>(?:1\d{3}|20\d{2}|21\d{2}))(?!\d)(?=\s*(?:年|years?\b))"
-            r"|\b(?:in|from|since|during|published(?:\s+in)?|year\s*[:=]?)\s*"
+            r"|\b(?:in|from|since|during|published(?:\s+in)?|year\s*[:=]?|before|after|prior\s+to|following|around|by)\s*"
+            r"(?:the\s+)?"
             r"(?P<contextual>(?:1\d{3}|20\d{2}|21\d{2}))(?!\d)",
             re.IGNORECASE,
         )
@@ -571,8 +573,14 @@ class Summarizer:
         english_numbers = "|".join(
             sorted((re.escape(number) for number in cls.ENGLISH_NUMBER_VALUES), key=len, reverse=True)
         )
+        english_amount = rf"(?:\d+(?:\.\d+)?|{english_numbers})"
         english_pattern = re.compile(
-            rf"(?<![A-Za-z0-9])(?P<amount>\d+(?:\.\d+)?|{english_numbers})\s*[- ]?\s*(?P<unit>{english_units})\b",
+            rf"(?<![A-Za-z0-9])(?P<amount>{english_amount})\s*[- ]?\s*(?P<unit>{english_units})\b",
+            re.IGNORECASE,
+        )
+        shared_english_unit_pattern = re.compile(
+            rf"(?<![A-Za-z0-9])(?P<amounts>{english_amount}(?:\s*(?:,\s*(?:and\s*)?|\s+and\s+){english_amount})+)"
+            rf"\s*[- ]?\s*(?P<unit>{english_units})\b",
             re.IGNORECASE,
         )
         for match in english_pattern.finditer(text):
@@ -582,9 +590,17 @@ class Summarizer:
                 if unit in {"year", "years"} and 1000 <= amount <= 2199 and amount.is_integer():
                     continue
                 quantities.add(round(amount * cls.TIME_UNIT_SECONDS[unit]))
+        for match in shared_english_unit_pattern.finditer(text):
+            unit = match.group("unit").casefold()
+            for amount_text in re.finditer(english_amount, match.group("amounts"), re.IGNORECASE):
+                amount = cls._parse_quantity_number(amount_text.group())
+                if amount is not None:
+                    if unit in {"year", "years"} and 1000 <= amount <= 2199 and amount.is_integer():
+                        continue
+                    quantities.add(round(amount * cls.TIME_UNIT_SECONDS[unit]))
 
         chinese_pattern = re.compile(
-            r"(?P<amount>\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百]+)\s*(?P<unit>秒钟|秒|分钟|分|小时|钟头|天|日|星期|礼拜|周|个月|月|年(?!级))"
+            r"(?P<amount>\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百]+)\s*(?P<unit>秒钟|秒|分钟|分(?!别)|小时|钟头|天|日|星期|礼拜|周|个月|月|年(?!级))"
         )
         for match in chinese_pattern.finditer(text):
             amount = cls._parse_quantity_number(match.group("amount"))
