@@ -910,7 +910,7 @@ class Summarizer:
             has_eeg_context = bool(re.search(eeg_context_pattern, value, flags=re.IGNORECASE))
             if has_chinese:
                 value = re.sub(
-                    r"(?<![A-Za-z0-9])pre-potent\s+inhibition(?![A-Za-z0-9])",
+                    r"(?<![A-Za-z0-9])pre-potent\s+inhibition(?![A-Za-z0-9])|前\s*potent\s*抑制",
                     " ",
                     value,
                     flags=re.IGNORECASE,

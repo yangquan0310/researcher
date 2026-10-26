@@ -83,6 +83,14 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
         text = "Pre-potent inhibition accuracy improved after stimulation."
         self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
 
+    def test_chinese_mixed_rendering_of_pre_potent_inhibition_is_allowed(self):
+        text = "结果显示，前potent抑制准确率提高。"
+        self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_english_prose_after_chinese_mixed_term_is_still_rejected(self):
+        text = "前potent抑制 accuracy improved after stimulation。"
+        self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
     def test_potent_outside_the_exact_term_is_still_rejected(self):
         text = "这种 potent effect 在实验中得到观察。"
         self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
@@ -209,7 +217,7 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
             "one_sentence_summary": "研究发现，左侧背外侧前额叶刺激改善了抑制控制和情绪调节。",
             "key_points": [
                 "研究纳入20名重度抑郁障碍女性。",
-                "准确率和反应速度等指标有所改善，pre-potent inhibition 的准确率也提高。",
+                "准确率和反应速度等指标有所改善，前potent抑制的准确率也提高。",
                 "刺激对悲伤与中性面孔条件下的干扰控制产生不同影响。",
             ],
         }, ensure_ascii=False)
@@ -220,7 +228,7 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
             result = summarizer._call_deepseek("English source abstract")
 
         self.assertEqual(completion.call_count, 1)
-        self.assertIn("pre-potent inhibition", result["key_points"][1])
+        self.assertIn("前potent抑制", result["key_points"][1])
 
     def test_model_must_come_from_config(self):
         summarizer = Summarizer({"deepseek": {"api_key": "test-key"}})
