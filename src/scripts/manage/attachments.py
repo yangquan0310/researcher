@@ -398,7 +398,50 @@ class AttachmentManager:
         except Exception as exc:
             extraction_errors.append(str(exc))
 
-        if any(expected in normalize(text) for text in extracted_text):
+        supplement_markers = (
+            "supplementto",
+            "supplementarymaterialfor",
+            "supplementarymaterialto",
+            "supportinginformationfor",
+            "appendixto",
+            "reprintedfrom",
+        )
+        supplement_marker_patterns = (
+            r"\bsupplement\s+to\b",
+            r"\bsupplementary\s+material\s+(?:for|to)\b",
+            r"\bsupporting\s+information\s+for\b",
+            r"\bappendix\s+to\b",
+            r"\breprinted\s+from\b",
+        )
+        title_match_found = False
+        title_match_only_in_supplement_reference = False
+        for text in extracted_text:
+            normalized_text = normalize(text)
+            title_positions = [
+                match.start()
+                for match in re.finditer(re.escape(expected), normalized_text)
+            ]
+            if not title_positions:
+                continue
+            title_match_found = True
+            marker_positions = [
+                normalized_text.find(marker)
+                for marker in supplement_markers
+                if normalized_text.find(marker) >= 0
+            ]
+            if not marker_positions or any(
+                title_position <= min(marker_positions) for title_position in title_positions
+            ):
+                return None
+            title_match_only_in_supplement_reference = True
+        if title_match_only_in_supplement_reference:
+            return {
+                "success": False,
+                "code": "pdf-title-mismatch",
+                "error": "expected title appears only in a supplement or reprint reference, not as the PDF title",
+                "expected_title": expected_title,
+            }
+        if title_match_found:
             return None
         if not any(text.strip() for text in extracted_text):
             return {"success": False, "code": "pdf-title-validation-failed", "error": "could not extract PDF text to verify the expected title", "details": extraction_errors[:2]}
@@ -409,20 +452,36 @@ class AttachmentManager:
         expected_words = [
             word for word in re.findall(r"[^\W_]+", expected_title.casefold()) if word not in stop_words
         ]
+
+        def ordered_title_coverage(candidate: str) -> bool:
+            candidate_words = re.findall(r"[^\W_]+", candidate.casefold())[:5000]
+            if not set(expected_words).issubset(candidate_words):
+                return False
+            previous = [0] * (len(candidate_words) + 1)
+            for expected_word in expected_words:
+                current = [0]
+                for index, candidate_word in enumerate(candidate_words, start=1):
+                    if expected_word == candidate_word:
+                        current.append(previous[index - 1] + 1)
+                    else:
+                        current.append(max(previous[index], current[-1]))
+                previous = current
+            return previous[-1] / len(expected_words) >= 0.75
+
         if 3 <= len(expected_words) <= 250:
-            extracted_words = re.findall(r"[^\W_]+", " ".join(extracted_text).casefold())[:5000]
-            if set(expected_words).issubset(extracted_words):
-                previous = [0] * (len(extracted_words) + 1)
-                for expected_word in expected_words:
-                    current = [0]
-                    for index, extracted_word in enumerate(extracted_words, start=1):
-                        if expected_word == extracted_word:
-                            current.append(previous[index - 1] + 1)
-                        else:
-                            current.append(max(previous[index], current[-1]))
-                    previous = current
-                if previous[-1] / len(expected_words) >= 0.75:
-                    return None
+            for text in extracted_text:
+                normalized_text = normalize(text)
+                for marker_pattern in supplement_marker_patterns:
+                    marker_match = re.search(marker_pattern, text, flags=re.IGNORECASE)
+                    if marker_match and ordered_title_coverage(text[marker_match.end() :][:1000]):
+                        return {
+                            "success": False,
+                            "code": "pdf-title-mismatch",
+                            "error": "expected title appears only in a supplement or reprint reference, not as the PDF title",
+                            "expected_title": expected_title,
+                        }
+            if any(ordered_title_coverage(text) for text in extracted_text):
+                return None
         return {"success": False, "code": "pdf-title-mismatch", "error": "expected title was not found in the first two PDF pages", "expected_title": expected_title}
 
     @staticmethod
