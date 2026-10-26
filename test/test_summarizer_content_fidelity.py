@@ -49,6 +49,18 @@ class SummaryContentFidelityTests(unittest.TestCase):
 
         self.assertTrue(Summarizer._has_unsupported_time_quantities(evidence, generated))
 
+    def test_accepts_year_in_event_date_context(self):
+        evidence = "Right before the 2008 U.S. presidential election, participants browsed political articles."
+        generated = ["研究在2008年美国总统大选前测量参与者接触政治文章的情况。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_accepts_shared_unit_for_coordinated_english_durations(self):
+        evidence = "Functional connectivity differed after 9 and 36 h of training."
+        generated = ["训练9小时和36小时后，功能连接存在差异。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
     def test_does_not_treat_sample_size_as_calendar_year(self):
         evidence = "Across multiple studies (total N = 1,668), we examined persuasion."
         generated = ["多项研究（总样本量1668）检验了说服效果。"]
