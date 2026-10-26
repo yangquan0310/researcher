@@ -55,6 +55,24 @@ class SummaryContentFidelityTests(unittest.TestCase):
 
         self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
 
+    def test_accepts_english_calendar_month_year_as_chinese_year_month(self):
+        evidence = "In April 2022, nursing undergraduates participated in a survey."
+        generated = ["2022年4月，护理本科生参与了一项调查。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_calendar_month_does_not_mask_unsupported_duration(self):
+        evidence = "In April 2022, nursing undergraduates participated in a survey."
+        generated = ["2022年4月开始，参与者接受了4个月随访。"]
+
+        self.assertTrue(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_accepts_calendar_month_alongside_supported_duration(self):
+        evidence = "In April 2022, participants were followed for 4 months."
+        generated = ["参与者于2022年4月开始，并接受了4个月随访。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
     def test_accepts_alternative_calendar_years_in_english_evidence(self):
         evidence = "Participants attended one of 9 courses offered in 1985 or 1986."
         generated = ["参与者参加了1985年或1986年开设的课程。"]

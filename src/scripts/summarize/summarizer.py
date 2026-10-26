@@ -590,6 +590,19 @@ class Summarizer:
             int(match.group("marked") or match.group("contextual"))
             for match in calendar_year_pattern.finditer(text)
         }
+        month_names = (
+            r"Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
+            r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
+        )
+        month_year_pattern = re.compile(
+            rf"\b(?:{month_names})\.?\s+(?P<after>(?:1\d{{3}}|20\d{{2}}|21\d{{2}}))(?!\d)"
+            rf"|\b(?P<before>(?:1\d{{3}}|20\d{{2}}|21\d{{2}}))(?!\d)\s+(?:{month_names})\.?\b",
+            re.IGNORECASE,
+        )
+        calendar_years.update(
+            int(match.group("after") or match.group("before"))
+            for match in month_year_pattern.finditer(text)
+        )
         calendar_year_range_pattern = re.compile(
             r"(?<!\d)(?P<start>(?:1\d{3}|20\d{2}|21\d{2}))\s*"
             r"(?:[-–—~]|至|到|to|through|and|or|或)\s*"
@@ -655,7 +668,19 @@ class Summarizer:
         chinese_pattern = re.compile(
             r"(?P<amount>\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百]+)\s*(?P<unit>秒钟|秒|分钟|分(?!别|之)|小时|钟头|天|日|星期|礼拜|周|个月|月|年(?!级|龄))"
         )
+        calendar_month_spans = [
+            match.span()
+            for match in re.finditer(
+                r"(?<!\d)(?:1\d{3}|20\d{2}|21\d{2})\s*年\s*(?:1[0-2]|0?[1-9])\s*月",
+                text,
+            )
+        ]
         for match in chinese_pattern.finditer(text):
+            if match.group("unit") == "月" and any(
+                start <= match.start() and match.end() <= end
+                for start, end in calendar_month_spans
+            ):
+                continue
             amount = cls._parse_quantity_number(match.group("amount"))
             if match.group("unit") == "年" and amount is not None and 1000 <= amount <= 2199 and amount.is_integer():
                 continue
