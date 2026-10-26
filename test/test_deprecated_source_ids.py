@@ -131,12 +131,32 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
 
         with patch(
             "scripts.summarize.summarizer.urllib.request.urlopen",
-            side_effect=[response, response, response, response, response],
+            side_effect=[response, response, response, response, response, response],
         ) as complete:
-            with self.assertRaisesRegex(RuntimeError, "after two regular, one final, and one evidence-grounded language retry"):
+            with self.assertRaisesRegex(RuntimeError, "after two regular, one final, one evidence-grounded, and one translation-only language retry; detected words: largely"):
                 summarizer._call_deepseek("已核验摘要")
 
-        self.assertEqual(complete.call_count, 5)
+        self.assertEqual(complete.call_count, 6)
+
+    def test_summarize_uses_dedicated_translation_fallback_after_language_retries(self):
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        untranslated = self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"])
+        translated = self._deepseek_http_response("研究总体支持该结论。", ["该结果总体稳健。"])
+
+        with patch(
+            "scripts.summarize.summarizer.urllib.request.urlopen",
+            side_effect=[untranslated, untranslated, untranslated, untranslated, untranslated, translated],
+        ) as complete:
+            result = summarizer._call_deepseek("已核验摘要")
+
+        self.assertEqual(complete.call_count, 6)
+        self.assertEqual(result["one_sentence_summary"], "研究总体支持该结论。")
+        self.assertEqual(result["key_points"], ["该结果总体稳健。"])
+        fallback_request = complete.call_args_list[-1].args[0]
+        fallback_payload = json.loads(fallback_request.data.decode("utf-8"))
+        fallback_prompt = "\n".join(message["content"] for message in fallback_payload["messages"])
+        self.assertIn("仅进行语言转换", fallback_prompt)
+        self.assertNotIn("原始摘要（唯一事实依据）", fallback_prompt)
 
     def test_summarize_uses_final_language_only_retry_after_regular_retries(self):
         summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
