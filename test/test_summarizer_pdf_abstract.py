@@ -423,6 +423,74 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
 
         self.assertEqual(extracted, abstract)
 
+    def test_unlabelled_pdf_abstract_continues_across_page_at_paragraph_boundary(self):
+        title = "In the Fabric of Research: Racial and Gender Stereotypes in Survey Items"
+        first_page = (
+            f"{title}\n"
+            "Sara I. McClelland∗\nUniversity of Michigan\n"
+            "Harley Dutcher\nUniversity of Michigan\n"
+            "Brandon Crawford\nIndiana University\n"
+            "We investigated survey items to assess how stereotypes shape research. "
+            "We analyzed a comprehensive set of items from peer-reviewed studies. "
+            "These items came from published research with representative and nonrepresentative U.S. respondents. "
+            "Our analysis identified three themes in how attitudes are measured. "
+            "We argue these patterns reproduce inequality, prejudice, and discrimination. "
+            "Critical methods, such as item bank analysis, are crucial to discern how this occurs in the\n"
+            "*Correspondence concerning this article should be addressed to Sara McClelland.\n"
+            "Michigan; e-mail: sara@example.edu.\n"
+        )
+        next_page_text = (
+            "2 McClelland, Dutcher, and Crawford\n"
+            "fabric of research methods. In our discussion, we offer suggestions to reduce bias.\n"
+            "Survey items can be understood as tools for collecting public opinion.\n"
+        )
+        next_page_layout = (
+            "2 McClelland,Dutcher,andCrawford\n"
+            "fabric of research methods. In our discussion, we offer suggestions to reduce bias.\n"
+            "\n"
+            "Survey items can be understood as tools for collecting public opinion.\n"
+        )
+
+        extracted = Summarizer._unlabelled_pdf_abstract_with_continuation(
+            first_page, next_page_text, next_page_layout, title
+        )
+
+        self.assertIsNotNone(extracted)
+        self.assertTrue(extracted.startswith("We investigated survey items"))
+        self.assertIn("Critical methods, such as item bank analysis", extracted)
+        self.assertIn("the fabric of research methods", extracted)
+        self.assertTrue(extracted.endswith("reduce bias."))
+        self.assertNotIn("Sara I. McClelland", extracted)
+        self.assertNotIn("University of Michigan", extracted)
+
+    def test_rejects_unlabelled_pdf_page_tail_without_safe_continuation(self):
+        title = "A Study of Survey Items and Social Attitudes"
+        first_page = (
+            f"{title}\nAlex Morgan\nUniversity of Example\n"
+            "We investigated survey items in a large study. We analyzed a comprehensive sample. "
+            "Our analysis found consistent patterns across the measures. "
+            "We argue the findings support this conclusion because the\n"
+            "*Correspondence concerning this article should be addressed to Alex Morgan.\n"
+            "e-mail: alex@example.edu.\n"
+        )
+
+        self.assertIsNone(
+            Summarizer._unlabelled_pdf_abstract_with_continuation(
+                first_page,
+                "2 Author Names\nThis is a new paragraph, not a continuation.\nBody text.\n",
+                "2 Author Names\nThis is a new paragraph, not a continuation.\n\nBody text.\n",
+                title,
+            )
+        )
+        self.assertIsNone(
+            Summarizer._unlabelled_pdf_abstract_with_continuation(
+                first_page,
+                "2 Author Names\nfabric continues the abstract. Body text begins without a paragraph break.\n",
+                "2 Author Names\nfabric continues the abstract. Body text begins without a paragraph break.\n",
+                title,
+            )
+        )
+
     def test_extracts_jstor_text_abstract_before_repeated_title(self):
         title = "Evaluating Structural Equation Models with Unobservable Variables and Measurement Error"
         abstract = (
