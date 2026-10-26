@@ -1,7 +1,9 @@
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
@@ -72,6 +74,76 @@ class SummarizerOcrCorruptionTests(unittest.TestCase):
         )
         self.assertTrue(Summarizer._abstract_appears_ocr_corrupted(extracted))
 
+    def test_flags_pdf_font_mapping_marker_before_sample_count(self):
+        extracted = (
+            "Study 1 recruited N/H1100523 participants and Study 2 recruited N/H1100556 participants. "
+            "The researchers measured relevant outcomes and reported the results in a journal article."
+        )
+        self.assertTrue(Summarizer._abstract_appears_ocr_corrupted(extracted))
+
+    def test_prefers_clean_layout_candidate_over_font_mapping_text_candidate(self):
+        corrupted = (
+            "Across 2 studies (N/H1100523 andN/H1100556), findings consistently showed "
+            "that future time perspective was associated with impatience."
+        )
+        readable = (
+            "Across 2 studies (N!23 and N!56), findings consistently showed "
+            "that future time perspective was associated with impatience."
+        )
+
+        selected = Summarizer._select_pdf_abstract_candidate_pair(corrupted, readable)
+
+        self.assertEqual(selected, readable)
+        self.assertFalse(Summarizer._abstract_appears_ocr_corrupted(selected))
+
+    def test_repairs_pdf_sample_count_separator(self):
+        self.assertEqual(
+            Summarizer._repair_pdf_glyph_artifacts("Across studies (N!23 and N!56)."),
+            "Across studies (N=23 and N=56).",
+        )
+
+    def test_retries_ocr_when_pdf_abstract_contains_font_mapping_artifact(self):
+        corrupted = (
+            "Abstract\nStudy 1 recruited N/H1100523 participants and Study 2 recruited N/H1100556 participants. "
+            "The researchers measured relevant outcomes and reported the results in a journal article.\n"
+            "Keywords: memory"
+        )
+        clean = (
+            "Abstract\nStudy 1 recruited 23 participants and Study 2 recruited 56 participants. "
+            "The researchers measured relevant outcomes and reported the results in a journal article. "
+            "The findings describe the observed association and its implications for future work.\n"
+            "Keywords: memory"
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "sources").mkdir()
+            (root / "raw" / "papers").mkdir(parents=True)
+            (root / "sources" / "example.md").write_text(
+                "---\ntitle: Example study\nraw_path: raw/papers/example.pdf\n---\n", encoding="utf-8"
+            )
+            pdf_path = root / "raw" / "papers" / "example.pdf"
+            pdf_path.write_bytes(b"%PDF-test")
+            manager = SimpleNamespace(
+                list=lambda: [{"zotero_item_key": "ABCDEFGH", "file": "example.md", "title": "Example study"}],
+                sources_dir=root / "sources",
+                wiki_root=root,
+            )
+            extracted = {
+                "success": True,
+                "page_texts": [corrupted],
+                "pdfplumber_page_texts": [corrupted],
+                "layout_page_texts": [],
+                "column_page_abstracts": [None],
+            }
+            ocr = {"success": True, "image_ocr": [{"text": clean}]}
+            with patch.object(self.summarizer, "_extract_pdf", side_effect=[extracted, ocr]) as extract:
+                result = self.summarizer._bound_source_abstract(manager, "ABCDEFGH")
+
+        self.assertEqual(extract.call_count, 2)
+        self.assertTrue(extract.call_args_list[1].kwargs["ocr"])
+        self.assertIn("recruited 23 participants", result["abstract"])
+        self.assertNotIn("H1100", result["abstract"])
+
     def test_preserves_clean_zotero_abstract_when_bound_pdf_is_corrupted(self):
         corrupted_source = (
             "The self2identity and char2acteristics of stu2dents were examined in this study. "
@@ -102,6 +174,22 @@ class SummarizerOcrCorruptionTests(unittest.TestCase):
 
     def test_rejects_corrupted_zotero_abstract_without_clean_fallback(self):
         result, model = self._run()
+
+        self.assertFalse(result["success"])
+        self.assertTrue(result["zotero_abstract_ocr_corrupted"])
+        self.assertIsNone(result["abstract"])
+        self.assertIn(
+            "zotero-abstract-ocr-corrupted",
+            [error.get("code") for error in result["errors"] if isinstance(error, dict)],
+        )
+        model.assert_not_called()
+
+    def test_rejects_font_mapping_sample_counts_without_clean_fallback(self):
+        corrupted = (
+            "The study recruited N/H1100523 participants and later recruited N/H1100556 participants. "
+            "The researchers measured relevant outcomes and reported the results in a journal article."
+        )
+        result, model = self._run(zotero_abstract=corrupted)
 
         self.assertFalse(result["success"])
         self.assertTrue(result["zotero_abstract_ocr_corrupted"])
