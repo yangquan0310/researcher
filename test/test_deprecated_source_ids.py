@@ -829,6 +829,72 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertTrue(result["zotero_abstract_non_substantive"])
         call_deepseek.assert_called_once_with(source_abstract)
 
+    def test_short_chapter_title_fragment_is_non_substantive_and_allows_bound_pdf_fallback(self):
+        summarizer = Summarizer(self.cfg)
+        item = {
+            "key": "ABCDEFGH",
+            "data": {
+                "title": "Ego Identity: An Overview",
+                "itemType": "bookSection",
+                "abstractNote": "Ego Identity: An Overview - 1",
+                "creators": [],
+            },
+            "identifiers": {},
+        }
+        source_abstract = (
+            "This chapter reviews Erikson's theory of ego identity and Marcia's identity status model. "
+            "It examines measurement, family relationships, development, and evidence from identity research."
+        )
+        generated = {"one_sentence_summary": "本章综述自我认同理论及身份地位研究。", "key_points": ["梳理理论与测量证据。"]}
+        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
+                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+                patch.object(summarizer, "_bound_source_abstract", return_value={
+                    "abstract": source_abstract,
+                    "path": "raw/books/chapter.pdf",
+                    "source_type": "pdf",
+                }) as bound_abstract, \
+                patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek:
+            result = summarizer.summarize("ABCDEFGH")
+
+        self.assertTrue(result["zotero_abstract_non_substantive"])
+        self.assertEqual(result["abstract_source"], "source_pdf_abstract")
+        self.assertEqual(result["abstract"], source_abstract)
+        self.assertTrue(bound_abstract.call_args.kwargs["allow_unlabelled"])
+        call_deepseek.assert_called_once_with(source_abstract)
+
+    def test_short_chapter_title_fragment_never_generates_without_pdf_abstract(self):
+        summarizer = Summarizer(self.cfg)
+        item = {
+            "key": "ABCDEFGH",
+            "data": {
+                "title": "Ego Identity: An Overview",
+                "itemType": "bookSection",
+                "abstractNote": "Ego Identity: An Overview - 1",
+                "creators": [],
+            },
+            "identifiers": {},
+        }
+        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
+                patch.object(WikiSourceManager, "pdf", return_value=None), \
+                patch.object(summarizer, "_bound_source_abstract", return_value={
+                    "abstract": None,
+                    "path": "raw/books/chapter.pdf",
+                    "error": "未发现独立摘要段",
+                    "error_code": "source-pdf-abstract-not-found",
+                }) as bound_abstract, \
+                patch.object(summarizer, "_call_deepseek") as call_deepseek:
+            result = summarizer.summarize("ABCDEFGH")
+
+        self.assertFalse(result["success"])
+        self.assertTrue(result["zotero_abstract_non_substantive"])
+        self.assertIsNone(result["abstract"])
+        self.assertTrue(bound_abstract.call_args.kwargs["allow_unlabelled"])
+        self.assertIn(
+            "source-pdf-abstract-not-found",
+            [error.get("code") for error in result["errors"] if isinstance(error, dict)],
+        )
+        call_deepseek.assert_not_called()
+
     def test_summarize_rejects_zotero_section_listing_without_abstract_fallback(self):
         summarizer = Summarizer(self.cfg)
         item = {
@@ -1933,6 +1999,42 @@ heoretical structures within cognitive science come in different forms and intro
             {"role": "translator", "name": "Translator"},
             {"role": "editor", "name": "Editor"},
         ])
+
+    def test_summarize_splits_comma_separated_authors_stored_in_one_zotero_creator(self):
+        item = {
+            "key": "ABCDEFGH",
+            "data": {
+                "itemType": "bookSection",
+                "title": "Theory of Mind and Moral Cognition",
+                "creators": [{
+                    "creatorType": "author",
+                    "firstName": "Kristin Hansen Lagattuta, Hannah J.",
+                    "lastName": "Kramer",
+                }],
+            },
+        }
+
+        bibliography = Summarizer(self.cfg)._bibliography(item)
+
+        self.assertEqual(bibliography["authors"], ["Lagattuta, Kristin Hansen", "Kramer, Hannah J."])
+
+    def test_summarize_does_not_split_an_individual_comma_separated_given_name(self):
+        item = {
+            "key": "ABCDEFGH",
+            "data": {
+                "itemType": "bookSection",
+                "title": "A Book Chapter",
+                "creators": [{
+                    "creatorType": "author",
+                    "firstName": "Jean, Luc",
+                    "lastName": "Picard",
+                }],
+            },
+        }
+
+        bibliography = Summarizer(self.cfg)._bibliography(item)
+
+        self.assertEqual(bibliography["authors"], ["Picard, Jean, Luc"])
 
     def test_summarize_classifies_book_section_and_report(self):
         self.assertEqual(Summarizer._source_type("bookSection"), "book-chapter")

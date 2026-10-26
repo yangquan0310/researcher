@@ -61,6 +61,21 @@ class SummaryContentFidelityTests(unittest.TestCase):
 
         self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
 
+    def test_accepts_abbreviated_calendar_year_ranges_from_source(self):
+        evidence = (
+            "Kraut et al. (1998) reported effects among new Internet users in 1995–96. "
+            "A 3-year follow-up was conducted, followed by a longitudinal survey in 1998–99."
+        )
+        generated = ["1995年至1996年间出现相关影响；三年后追踪，并于1998至1999年开展调查。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_abbreviated_calendar_year_range_does_not_allow_unrelated_years(self):
+        evidence = "The follow-up covered 1995–96."
+        generated = ["随访覆盖1995至1996年，并在1999年结束。"]
+
+        self.assertTrue(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
     def test_does_not_treat_sample_size_as_calendar_year(self):
         evidence = "Across multiple studies (total N = 1,668), we examined persuasion."
         generated = ["多项研究（总样本量1668）检验了说服效果。"]
