@@ -230,7 +230,7 @@ class Summarizer:
             "issue": str(data.get("issue") or "").strip() or None,
             "pages": str(data.get("pages") or "").strip() or None,
             "doi": identifiers.get("doi") or None,
-            "isbn": identifiers.get("isbn") or None,
+            "isbn": str(data.get("ISBN") or identifiers.get("isbn") or "").strip() or None,
             "arxiv": identifiers.get("arxiv") or None,
             "pmid": identifiers.get("pmid") or None,
             "url": str(data.get("url") or "").strip() or None,
