@@ -650,6 +650,16 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
 
         self.assertTrue(Summarizer._is_non_substantive_abstract(biography))
 
+    def test_rejects_publisher_only_book_description_as_abstract(self):
+        description = '"The Oxford Handbook of the Self" published on by Oxford University Press.'
+
+        self.assertTrue(
+            Summarizer._is_non_substantive_abstract(
+                description,
+                title="The Oxford Handbook of the Self",
+            )
+        )
+
     def test_keeps_substantive_chinese_book_abstract(self):
         abstract = (
             "本书以戏剧为隐喻分析日常面对面互动中的印象管理。"

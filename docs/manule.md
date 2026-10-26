@@ -62,6 +62,8 @@ python src/scripts/main.py search --keyword "认知负荷" --sources cnki,semant
 
 PDF 首页面的编辑、审稿与通讯作者信息会在识别摘要前剔除。无标签段落若仅表达未来写作计划（如 “In this paper we shall present/develop”），且无关键词边界或研究结果线索，不作为摘要输入模型，避免把引言首段误当摘要。
 
+Zotero 中仅含“书名 published on by 出版社”式自动书目说明的文本不视为实质摘要；若唯一绑定的本地原文也没有可核验摘要，命令必须结构化失败，不能根据题录生成泛化内容。
+
 从 source 绑定 PDF 提取摘要时，会比较 `pypdf` 与 `pdfplumber` 的文本候选；若英文词界粘连，优先采用词界更完整的候选。
 
 两种候选质量评分接近时优先采用 `pdfplumber` 版面提取结果，避免把 PDF 字距造成的词内误插空格误判为更多有效 token；只有 `pypdf` 候选明显更优时才优先采用。该启发式仍须对照原文核验。
