@@ -346,6 +346,7 @@ class Summarizer:
             "不得将普通中文术语缩成非通用简称；例如 socio-cultural context 应完整译为‘社会文化情境’，不得写成‘社文背景’。"
             "精神分析结构模型术语须准确区分：id=本我、ego=自我、superego=超我；原文并列 ego and superego 时必须译为‘自我与超我’，不得混译为‘自我与本我’。"
             "领域构念须按原文语境准确翻译并保持一致；在社会评价语境中，assertiveness 应译为“主张性”，不得译为“自信”。"
+            "统计方法术语 bootstrapping 必须译为“自助法”，不得保留英文词形。"
         )
         payload = {
             "model": model,
@@ -373,6 +374,7 @@ class Summarizer:
         timeout = int(settings.get("timeout") or 60)
         raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, payload)
         summary, points = self._parse_deepseek_summary(raw)
+        summary, points = self._translate_known_statistical_terms(summary, points)
         language_repair_attempts = 0
         final_language_repair_attempts = 0
         time_quantity_repair_attempts = 0
@@ -442,6 +444,7 @@ class Summarizer:
             ]
             raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, repair_payload)
             summary, points = self._parse_deepseek_summary(raw)
+            summary, points = self._translate_known_statistical_terms(summary, points)
             if needs_language_repair and language_repair_attempts < self.LANGUAGE_REPAIR_RETRIES:
                 language_repair_attempts += 1
             elif needs_language_repair and final_language_repair_attempts < self.LANGUAGE_FINAL_REPAIR_RETRIES:
@@ -488,6 +491,7 @@ class Summarizer:
             ]
             raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, final_payload)
             summary, points = self._parse_deepseek_summary(raw)
+            summary, points = self._translate_known_statistical_terms(summary, points)
 
         if self._has_untranslated_english_prose([summary, *points]):
             translation_payload = dict(payload)
@@ -511,6 +515,7 @@ class Summarizer:
             ]
             raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, translation_payload)
             summary, points = self._parse_deepseek_summary(raw)
+            summary, points = self._translate_known_statistical_terms(summary, points)
 
         if self._has_untranslated_english_prose([summary, *points]):
             detected_words = self._untranslated_english_words([summary, *points])[:12]
@@ -764,6 +769,13 @@ class Summarizer:
         ):
             raise RuntimeError("DeepSeek JSON does not match the required summary structure")
         return summary.strip(), [point.strip() for point in points]
+
+    @staticmethod
+    def _translate_known_statistical_terms(summary: str, points: list[str]) -> tuple[str, list[str]]:
+        def translate(text: str) -> str:
+            return re.sub(r"(?<![A-Za-z])bootstrapping(?![A-Za-z])", "自助法", text, flags=re.IGNORECASE)
+
+        return translate(summary), [translate(point) for point in points]
 
     @classmethod
     def _has_untranslated_english_prose(cls, values: list[str]) -> bool:
