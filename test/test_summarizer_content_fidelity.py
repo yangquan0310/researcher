@@ -37,6 +37,18 @@ class SummaryContentFidelityTests(unittest.TestCase):
 
         self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
 
+    def test_accepts_supported_calendar_year_range(self):
+        evidence = "Studies published between 1993 and 1996 were reviewed."
+        generated = ["研究回顾了1995年发表的研究。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_still_rejects_calendar_year_outside_supported_range(self):
+        evidence = "Studies published between 1993 and 1996 were reviewed."
+        generated = ["研究回顾了1998年发表的研究。"]
+
+        self.assertTrue(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
     def test_repairs_unsupported_duration_using_source_evidence(self):
         evidence = "Participants avoided phone use for 30 minutes before bedtime during a 4-week intervention."
         wrong = completion(

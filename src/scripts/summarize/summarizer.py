@@ -504,6 +504,20 @@ class Summarizer:
     @classmethod
     def _extract_time_quantities(cls, text: str) -> set[int]:
         quantities = set()
+        calendar_year_pattern = re.compile(r"(?<!\d)(?P<start>(?:1\d{3}|20\d{2}|21\d{2}))(?!\d)")
+        calendar_years = {int(match.group("start")) for match in calendar_year_pattern.finditer(text)}
+        calendar_year_range_pattern = re.compile(
+            r"(?<!\d)(?P<start>(?:1\d{3}|20\d{2}|21\d{2}))\s*"
+            r"(?:[-–—~]|至|到|to|through|and)\s*"
+            r"(?P<end>(?:1\d{3}|20\d{2}|21\d{2}))(?!\d)",
+            re.IGNORECASE,
+        )
+        for match in calendar_year_range_pattern.finditer(text):
+            start, end = int(match.group("start")), int(match.group("end"))
+            if start <= end and end - start <= 100:
+                calendar_years.update(range(start, end + 1))
+        # Negative values keep calendar years distinct from durations stored in seconds.
+        quantities.update(-year for year in calendar_years)
         if re.search(r"\bhalf(?:\s+an?)?[- ]hour\b|\bhalf\s+an?\s+hours?\b", text, re.IGNORECASE):
             quantities.add(1800)
         if "半小时" in text:
@@ -528,6 +542,8 @@ class Summarizer:
             amount = cls._parse_quantity_number(match.group("amount"))
             unit = match.group("unit").casefold()
             if amount is not None:
+                if unit in {"year", "years"} and 1000 <= amount <= 2199 and amount.is_integer():
+                    continue
                 quantities.add(round(amount * cls.TIME_UNIT_SECONDS[unit]))
 
         chinese_pattern = re.compile(
@@ -535,6 +551,8 @@ class Summarizer:
         )
         for match in chinese_pattern.finditer(text):
             amount = cls._parse_quantity_number(match.group("amount"))
+            if match.group("unit") == "年" and amount is not None and 1000 <= amount <= 2199 and amount.is_integer():
+                continue
             if amount is not None:
                 quantities.add(round(amount * cls.TIME_UNIT_SECONDS[match.group("unit")]))
         return quantities
