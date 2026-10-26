@@ -139,6 +139,30 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
         self.assertIn("自助法", result["key_points"][1])
         self.assertNotIn("bootstrapping", json.dumps(result, ensure_ascii=False).lower())
 
+    def test_logistic_regression_is_translated_without_exempting_english_prose(self):
+        self.assertTrue(Summarizer._has_untranslated_english_prose(["采用 logistic 回归分析预测因素。"]))
+        content = json.dumps({
+            "one_sentence_summary": "研究采用 logistic 回归分析，发现每日使用时长与成瘾风险相关。",
+            "key_points": [
+                "研究使用问卷评估医学生的手机使用与心理状态。",
+                "单因素 logistic regression 显示睡眠质量与成瘾风险相关。",
+                "多因素模型中时长和抑郁仍与成瘾独立相关。",
+            ],
+        }, ensure_ascii=False)
+        response = {"choices": [{"message": {"content": content}}]}
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+
+        with patch.object(Summarizer, "_deepseek_completion", return_value=response) as completion:
+            result = summarizer._call_deepseek("English source abstract")
+
+        serialized = json.dumps(result, ensure_ascii=False).lower()
+        self.assertEqual(completion.call_count, 1)
+        self.assertIn("逻辑回归", serialized)
+        self.assertNotIn("logistic", serialized)
+        self.assertTrue(Summarizer._has_untranslated_english_prose([
+            "本研究采用 logistic regression identifies associated factors。"
+        ]))
+
     def test_chinese_summary_with_package_name_does_not_trigger_retry(self):
         content = json.dumps({
             "one_sentence_summary": "本书介绍如何在整洁数据框架中使用 tidytext 包开展文本分析。",

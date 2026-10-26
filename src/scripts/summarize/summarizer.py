@@ -892,7 +892,19 @@ class Summarizer:
     @staticmethod
     def _translate_known_statistical_terms(summary: str, points: list[str]) -> tuple[str, list[str]]:
         def translate(text: str) -> str:
-            return re.sub(r"(?<![A-Za-z])bootstrapping(?![A-Za-z])", "自助法", text, flags=re.IGNORECASE)
+            text = re.sub(r"(?<![A-Za-z])bootstrapping(?![A-Za-z])", "自助法", text, flags=re.IGNORECASE)
+            text = re.sub(
+                r"(?<![A-Za-z])logistic\s+regression\s+model(?![A-Za-z])",
+                "逻辑回归模型",
+                text,
+                flags=re.IGNORECASE,
+            )
+            return re.sub(
+                r"(?<![A-Za-z])logistic(?:\s+regression)?\s*回归|(?<![A-Za-z])logistic\s+regression(?![A-Za-z])",
+                "逻辑回归",
+                text,
+                flags=re.IGNORECASE,
+            )
 
         return translate(summary), [translate(point) for point in points]
 
