@@ -54,6 +54,9 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         repair_payload = complete.call_args_list[1].args[3]
         repair_prompt = "\n".join(message["content"] for message in repair_payload["messages"])
         self.assertIn("因果措辞改为关联或预测表述", repair_prompt)
+        repair_system = repair_payload["messages"][0]["content"]
+        self.assertIn("只修正用户指出的具体问题", repair_system)
+        self.assertNotIn("不得改变结论、范围或事实", repair_system)
 
     def test_rejects_observational_causal_claim_after_repair_retries(self):
         summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
