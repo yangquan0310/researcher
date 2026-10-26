@@ -347,6 +347,7 @@ class Summarizer:
             "精神分析结构模型术语须准确区分：id=本我、ego=自我、superego=超我；原文并列 ego and superego 时必须译为‘自我与超我’，不得混译为‘自我与本我’。"
             "领域构念须按原文语境准确翻译并保持一致；在社会评价语境中，assertiveness 应译为“主张性”，不得译为“自信”。"
             "统计方法术语 bootstrapping 必须译为“自助法”，不得保留英文词形。"
+            "在 EEG 脑电语境中，若摘要将 tonic 与 phasic 并列描述 alpha/theta 功率变化，tonic 表示持续性变化，phasic 表示事件相关变化；tonic 不得误译为‘紧张性’。"
         )
         payload = {
             "model": model,
@@ -534,8 +535,32 @@ class Summarizer:
                 f"{self.SUMMARY_COMPRESSION_RETRIES} regular and {self.SUMMARY_FINAL_COMPRESSION_RETRIES} final "
                 f"compression retries (last candidate: {last_count} characters)"
             )
+        summary, points = self._correct_eeg_tonic_phasic_translation(abstract, summary, points)
         summary, points = self._correct_superego_translation(abstract, summary, points)
         return {"one_sentence_summary": summary, "key_points": [point.strip() for point in points][:7]}
+
+    @staticmethod
+    def _correct_eeg_tonic_phasic_translation(
+        evidence: str, summary: str, points: list[str]
+    ) -> tuple[str, list[str]]:
+        lower_evidence = evidence.lower()
+        has_eeg = re.search(r"\b(?:eeg|electroencephalograph\w*)\b", lower_evidence)
+        has_band = re.search(r"\b(?:alpha|theta)\b", lower_evidence)
+        has_tonic_phasic_pair = all(
+            re.search(rf"\b{term}\b", lower_evidence) for term in ("tonic", "phasic")
+        )
+        if not (has_eeg and has_band and has_tonic_phasic_pair):
+            return summary, points
+
+        def correct(text: str) -> str:
+            text = re.sub(
+                r"紧张性(?=(?:升高|上升|增加|提高|下降|降低|减少))",
+                "持续",
+                text,
+            )
+            return re.sub(r"紧张性(?=(?:变化|改变|功率))", "持续性", text)
+
+        return correct(summary), [correct(point) for point in points]
 
     @staticmethod
     def _summary_character_count(summary: str) -> int:
