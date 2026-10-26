@@ -49,6 +49,12 @@ class SummaryContentFidelityTests(unittest.TestCase):
 
         self.assertTrue(Summarizer._has_unsupported_time_quantities(evidence, generated))
 
+    def test_does_not_treat_sample_size_as_calendar_year(self):
+        evidence = "Across multiple studies (total N = 1,668), we examined persuasion."
+        generated = ["多项研究（总样本量1668）检验了说服效果。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
     def test_repairs_unsupported_duration_using_source_evidence(self):
         evidence = "Participants avoided phone use for 30 minutes before bedtime during a 4-week intervention."
         wrong = completion(
