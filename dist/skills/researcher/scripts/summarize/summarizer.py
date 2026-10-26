@@ -529,8 +529,16 @@ class Summarizer:
     @classmethod
     def _extract_time_quantities(cls, text: str) -> set[int]:
         quantities = set()
-        calendar_year_pattern = re.compile(r"(?<!\d)(?P<start>(?:1\d{3}|20\d{2}|21\d{2}))(?!\d)")
-        calendar_years = {int(match.group("start")) for match in calendar_year_pattern.finditer(text)}
+        calendar_year_pattern = re.compile(
+            r"(?<!\d)(?P<marked>(?:1\d{3}|20\d{2}|21\d{2}))(?!\d)(?=\s*(?:年|years?\b))"
+            r"|\b(?:in|from|since|during|published(?:\s+in)?|year\s*[:=]?)\s*"
+            r"(?P<contextual>(?:1\d{3}|20\d{2}|21\d{2}))(?!\d)",
+            re.IGNORECASE,
+        )
+        calendar_years = {
+            int(match.group("marked") or match.group("contextual"))
+            for match in calendar_year_pattern.finditer(text)
+        }
         calendar_year_range_pattern = re.compile(
             r"(?<!\d)(?P<start>(?:1\d{3}|20\d{2}|21\d{2}))\s*"
             r"(?:[-–—~]|至|到|to|through|and)\s*"
