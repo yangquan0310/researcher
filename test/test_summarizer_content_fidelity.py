@@ -55,6 +55,36 @@ class SummaryContentFidelityTests(unittest.TestCase):
 
         self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
 
+    def test_accepts_alternative_calendar_years_in_english_evidence(self):
+        evidence = "Participants attended one of 9 courses offered in 1985 or 1986."
+        generated = ["参与者参加了1985年或1986年开设的课程。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_accepts_alternative_calendar_years_with_shared_chinese_marker(self):
+        evidence = "课程分别于1985或1986年开设。"
+        generated = ["研究样本来自1985年或1986年的课程。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_still_rejects_year_outside_alternatives(self):
+        evidence = "Participants attended one of 9 courses offered in 1985 or 1986."
+        generated = ["参与者来自1987年的课程。"]
+
+        self.assertTrue(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_does_not_treat_chinese_fraction_as_minutes(self):
+        evidence = "One-third of the subjects were full-time students."
+        generated = ["被试中三分之一为全日制学生。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_accepts_chinese_prior_year_as_equivalent_to_year_prior(self):
+        evidence = "Most others were employed full-time during the year prior to the course."
+        generated = ["其余多数在课程前一年从事全职工作。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
     def test_accepts_shared_unit_for_coordinated_english_durations(self):
         evidence = "Functional connectivity differed after 9 and 36 h of training."
         generated = ["训练9小时和36小时后，功能连接存在差异。"]
