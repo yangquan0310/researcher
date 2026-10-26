@@ -442,6 +442,32 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
 
         self.assertEqual(Summarizer._unlabelled_text_front_page_abstract(text, title), abstract)
 
+    def test_unlabelled_apa_abstract_excludes_multiple_authors_on_one_line(self):
+        title = "Memory for Serial Order Across Domains: An Overview of the Literature"
+        abstract = (
+            "From vocabulary learning to imitating sequences of motor actions, memory for serial order supports many activities. "
+            "Here we review verbal, visual, and spatial short-term memory research. "
+            "We propose a competitive queuing mechanism to explain shared patterns. "
+            "Evidence suggests verbal serial order is well characterized, while visual and spatial mechanisms remain unclear. "
+            "These differences motivate further empirical research across domains."
+        )
+        text = "\n".join(
+            [
+                title,
+                "Mark J. Hurlstone",
+                "University of York and University of Western Australia",
+                "Graham J. Hitch and Alan D. Baddeley",
+                "University of York",
+                abstract,
+                "Keywords: short-term memory, serial order",
+                "In a seminal article, researchers drew attention to serial order.",
+            ]
+        )
+
+        candidate = Summarizer._unlabelled_text_front_page_abstract(text, title)
+
+        self.assertEqual(candidate, abstract)
+
     def test_rejects_pre_title_paragraph_without_author_page_boundary(self):
         title = "A Study of Social Judgement in Everyday Settings"
         introduction = (
