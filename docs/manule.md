@@ -58,7 +58,9 @@ python src/scripts/main.py search --keyword "认知负荷" --sources cnki,semant
 
 摘要中文化须核对领域术语。精神分析结构模型中的 `id`、`ego`、`superego` 分别译为“本我”“自我”“超我”；原文明确并列 `ego and superego` 时应译为“自我与超我”，不得将 `superego` 混译为“本我”。
 
-当 Zotero 摘要不可用时，命令先解析唯一绑定 source 的 `raw_path`：PDF 提取失败后检查配套全文 TXT，最后才尝试 PDF OCR；若路径指向 TXT，则直接解析。BioC/JATS XML 仅从明确标记的摘要节点提取，不以正文段落代替摘要；受大小上限约束，仅剥离简单外部 DOCTYPE 引用，并拒绝实体声明和无法安全处理的 DTD。TXT/XML 候选须通过摘要边界、长度和句数校验，返回中记录实际证据路径。
+当 Zotero 摘要不可用时，命令先解析唯一绑定 source 的 `raw_path`：PDF 提取失败后检查配套全文 TXT，最后才尝试 PDF OCR；若路径指向 TXT，则直接解析。BioC/JATS XML 仅从明确标记的摘要节点提取，不以正文段落代替摘要；受大小上限约束，仅剥离简单外部 DOCTYPE 引用，并拒绝实体声明和无法安全处理的 DTD。TXT/XML 候选须通过摘要边界、长度和句数校验，返回中记录实际证据路径。JSTOR 等全文导出若将摘要排在分页符后的作者行之后、重复题名之前，TXT 提取器仅在确认分页边界、作者行、摘要内容线索及题名后的正文时接受该摘要，其他无标签段落继续失败关闭。
+
+PDF 首页面的编辑、审稿与通讯作者信息会在识别摘要前剔除。无标签段落若仅表达未来写作计划（如 “In this paper we shall present/develop”），且无关键词边界或研究结果线索，不作为摘要输入模型，避免把引言首段误当摘要。
 
 从 source 绑定 PDF 提取摘要时，会比较 `pypdf` 与 `pdfplumber` 的文本候选；若英文词界粘连，优先采用词界更完整的候选。
 

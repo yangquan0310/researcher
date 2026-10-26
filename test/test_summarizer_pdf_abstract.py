@@ -423,6 +423,82 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
 
         self.assertEqual(extracted, abstract)
 
+    def test_extracts_jstor_text_abstract_before_repeated_title(self):
+        title = "Evaluating Structural Equation Models with Unobservable Variables and Measurement Error"
+        abstract = (
+            "The statistical tests used in the analysis of structural equation models with unobservable variables and measurement error are examined. "
+            "A drawback of the commonly applied chi square test is that it may indicate an increasing correspondence between the hypothesized model and observed data as measurement properties and relationships decline. "
+            "The risk of making a Type II error can be substantial even when the sample size is large, and current testing methods cannot assess a model's explanatory power. "
+            "To overcome these problems, the authors develop and apply a testing system based on measures of shared variance within the structural model, measurement model, and overall model."
+        )
+        text = (
+            "Citation and archive metadata before the page break.\n\f"
+            "CLAES FORNELL AND DAVID F. LARCKER*\n"
+            "Department of Marketing, University of Example\n"
+            f"{abstract}\n"
+            "Evaluating Structural Equation Models with\nUnobservable Variables and Measurement\nError\n"
+            "As a result, researchers have begun to realize the advantages of structural equation models.\n"
+        )
+
+        self.assertEqual(Summarizer._unlabelled_text_front_page_abstract(text, title), abstract)
+
+    def test_rejects_pre_title_paragraph_without_author_page_boundary(self):
+        title = "A Study of Social Judgement in Everyday Settings"
+        introduction = (
+            "Participants encounter many kinds of social information in everyday settings. "
+            "Earlier work has described how people organize impressions and attend to familiar cues. "
+            "The present study concerns the broad context in which those experiences take place. "
+            "Several features of daily interaction are relevant to this topic, including the timing of contact, the familiarity of other people, and the setting in which conversations occur. "
+            "These considerations provide background for the questions examined in the following sections."
+        )
+        text = f"{introduction}\n{title}\nAlex Morgan\nIntroduction\nBody text follows.\n"
+
+        self.assertIsNone(Summarizer._unlabelled_text_front_page_abstract(text, title))
+
+    def test_extracts_frontiers_abstract_after_editor_and_reviewer_metadata(self):
+        title = "The dynamics of decision making in risky choice: an eye-tracking analysis"
+        abstract = (
+            "Research on risky choice increasingly examines the cognitive processes that produce decisions. "
+            "In two studies, we measured attention and pupil dilation while participants chose between gambles. "
+            "We show that attention to outcomes increases with probability and value, and shifts toward the later chosen gamble during the decision. "
+            "Pupil dilation increases over time and with expected value, while search remains mostly within gambles. "
+            "The findings support aspects of automatic integration models but show that existing models do not explain the full pattern."
+        )
+        text = (
+            "ORIGINAL RESEARCH ARTICLE\npublished: 01 October 2012\ndoi: 10.3389/fpsyg.2012.00335\n"
+            "The dynamics of decision making in risky choice: an\neye-tracking analysis\n"
+            "Susann Fiedler and Andreas Glöckner\n"
+            "Max Planck Institute for Research on Collective Goods, Bonn, Germany\n"
+            "Edited by:\nMarius Usher, Tel-Aviv University,\nIsrael\n"
+            "Reviewed by:\nJoseph G. Johnson, Miami University,\nUSA\n"
+            "Neil Stewart, University of Warwick,\nUK\n"
+            "*Correspondence:\nSusann Fiedler, Max Planck Institute\ne-mail: fiedler@example.org\n"
+            f"{abstract}\nKeywords: risky choice, eye tracking\nINTRODUCTION\nBody text follows.\n"
+        )
+
+        self.assertEqual(Summarizer._unlabelled_text_front_page_abstract(text, title), abstract)
+
+    def test_rejects_festinger_style_future_intent_introduction_as_abstract(self):
+        title = "A Theory of Social Comparison Processes"
+        introduction = (
+            "In this paper we shall present a further development of a previously published theory concerning opinion influence processes in social groups. "
+            "This further development has enabled us to extend the theory to deal with other areas, in addition to opinion formation, in which social comparison is important. "
+            "Specifically, we shall develop below how the theory applies to the appraisal and evaluation of abilities as well as opinions."
+        )
+        text = (
+            f"{title}\nLeon Festinger\n\n{introduction}\n\n"
+            "Such theories and hypotheses in the area of social psychology are frequently viewed in terms of how plausible they seem.\n"
+        )
+
+        self.assertIsNone(Summarizer._unlabelled_text_front_page_abstract(text, title))
+        layout_text = (
+            f"                 {title}\n"
+            "                     Leon Festinger\n"
+            f"       {introduction}\n"
+            "       Such theories and hypotheses are frequently viewed in terms of plausibility.\n"
+        )
+        self.assertIsNone(Summarizer._unlabelled_front_page_abstract(layout_text, title))
+
     def test_extracts_unlabelled_abstract_whose_scope_signal_is_experiment_results(self):
         title = "Feeling Close: Emotional Intensity Reduces Perceived Psychological Distance"
         abstract = (
