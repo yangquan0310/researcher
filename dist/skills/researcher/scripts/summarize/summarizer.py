@@ -102,6 +102,8 @@ class Summarizer:
         "月": 2592000,
         "year": 31536000,
         "years": 31536000,
+        "decade": 315360000,
+        "decades": 315360000,
         "年": 31536000,
     }
 
@@ -551,6 +553,8 @@ class Summarizer:
                 calendar_years.update(range(start, end + 1))
         # Negative values keep calendar years distinct from durations stored in seconds.
         quantities.update(-year for year in calendar_years)
+        if re.search(r"\b(?:a|one|the\s+past|past|last|previous)\s+decade\b", text, re.IGNORECASE):
+            quantities.add(10 * cls.TIME_UNIT_SECONDS["year"])
         if re.search(r"\bhalf(?:\s+an?)?[- ]hour\b|\bhalf\s+an?\s+hours?\b", text, re.IGNORECASE):
             quantities.add(1800)
         if "半小时" in text:
