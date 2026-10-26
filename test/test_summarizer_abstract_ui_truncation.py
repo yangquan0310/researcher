@@ -20,6 +20,17 @@ class AbstractUiTruncationTests(unittest.TestCase):
         text = "引文中的省略号……只是原文标点；其后还有完整叙述和结论。"
         self.assertFalse(Summarizer._abstract_appears_truncated(text))
 
+    def test_rejects_abstract_cut_off_at_single_letter_inside_word(self):
+        text = (
+            "Introduction Antioxidants in traditional foods may protect against "
+            "several diseases; catechins contain flavonoids with the potential "
+            "effect to protect against various d"
+        )
+        self.assertTrue(Summarizer._abstract_appears_truncated(text))
+
+    def test_keeps_short_abstract_with_single_letter_category(self):
+        self.assertFalse(Summarizer._abstract_appears_truncated("This brief abstract compares group a"))
+
     def test_rejects_chinese_abstract_cut_off_at_clause_opener(self):
         text = "当上述条件1、2不能满足时，可采用数据变换；当条件4不满足时，当"
         self.assertTrue(Summarizer._abstract_appears_truncated(text))

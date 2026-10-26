@@ -2146,6 +2146,10 @@ class Summarizer:
         if re.search(r"\b[A-Za-z]{2,}[-‐‑–][A-Za-z]\s*$", text):
             return True
 
+        # Zotero previews can cut off in the middle of an English word.
+        if len(text) >= 100 and re.search(r"\s+[a-z]\s*$", text):
+            return True
+
         # Common Chinese conjunctions and unfinished phrase heads signal a cut-off abstract.
         return bool(re.search(r"(?:共同|并且|以及|包括|例如|其中|及其|或者|和|与|及|或|但|而|当|在|对|为|是|的)\s*$", text))
 
