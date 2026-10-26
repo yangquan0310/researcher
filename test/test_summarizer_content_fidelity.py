@@ -55,6 +55,12 @@ class SummaryContentFidelityTests(unittest.TestCase):
 
         self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
 
+    def test_accepts_decade_as_equivalent_to_ten_years(self):
+        evidence = "Research interest over the past decade has shifted toward social support."
+        generated = ["过去十年的研究兴趣已转向社会支持。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
     def test_repairs_unsupported_duration_using_source_evidence(self):
         evidence = "Participants avoided phone use for 30 minutes before bedtime during a 4-week intervention."
         wrong = completion(
