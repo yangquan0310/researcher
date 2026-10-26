@@ -50,7 +50,7 @@
 
 DOI 规范化必须完整保留 DOI 后缀内部合法字符，包括旧式 DOI 中的 `<`、`>`；只剥离 URL 参数及明确处于末尾的引文标点，避免 `pull` 将 Zotero DOI 截断后误报字段差异。
 
-当 Zotero 摘要缺失或疑似截断时，`summarize` 先解析唯一绑定 source 的 `raw_path` PDF；未得到合格摘要后，再依次检查按 source ID slug 命名的 `raw/<slug>-zotero-fulltext.txt` 与 `raw/papers/<slug>-zotero-fulltext.txt`，只有 PDF 与全文 TXT 均未提供可用摘要时才进入 PDF OCR。若 `raw_path` 直接指向 TXT，则直接解析该文件。全文 TXT 候选仍须通过摘要边界、长度和句数校验。除末尾省略号及网页“展开全部/阅读全文”等预览残留外，未闭合括号、以连字符连接的单字母残片结尾（如 `college-a`），以及以常见中文连接词或未完词组结尾（如“共同”“以及”“包括”“当”）也标记为疑似截断；这是启发式检测，未命中不等于摘要已确认完整。若 Zotero 摘要语法完整但不超过 180 字符且至多 2 句，命令也会尝试解析已绑定原文；PDF 会在前 12 页中按 source 标题定位无标签摘要，并在必要时处理前页的其他文章信息和摘要后的拆行正文首字母。只有通过边界与内容校验、至少 160 字符、长度不少于 Zotero 摘要 2 倍且至少多 2 句的原文候选，才替代 Zotero 摘要。未达到该标准时仍使用 Zotero 值，避免误拒合法短摘要；结果字段 `zotero_abstract_incomplete_vs_source` 表明是否因原文更完整而切换。
+当 Zotero 摘要缺失或疑似截断时，`summarize` 先解析唯一绑定 source 的 `raw_path` PDF；未得到合格摘要后，再依次检查按 source ID slug 命名的 `raw/<slug>-zotero-fulltext.txt` 与 `raw/papers/<slug>-zotero-fulltext.txt`，只有 PDF 与全文 TXT 均未提供可用摘要时才进入 PDF OCR。若 `raw_path` 直接指向 TXT，则直接解析该文件。全文 TXT 候选仍须通过摘要边界、长度和句数校验。除末尾省略号及网页“展开全部/阅读全文”等预览残留外，未闭合括号、以连字符连接的单字母残片结尾（如 `college-a`）、较长且无句末标点并以孤立小写单字母结尾（如 `various d`），以及以常见中文连接词或未完词组结尾（如“共同”“以及”“包括”“当”）也标记为疑似截断；这是启发式检测，未命中不等于摘要已确认完整。若 Zotero 摘要语法完整但不超过 180 字符且至多 2 句，命令也会尝试解析已绑定原文；PDF 会在前 12 页中按 source 标题定位无标签摘要，并在必要时处理前页的其他文章信息和摘要后的拆行正文首字母。只有通过边界与内容校验、至少 160 字符、长度不少于 Zotero 摘要 2 倍且至少多 2 句的原文候选，才替代 Zotero 摘要。未达到该标准时仍使用 Zotero 值，避免误拒合法短摘要；结果字段 `zotero_abstract_incomplete_vs_source` 表明是否因原文更完整而切换。
 
 若 Zotero `abstractNote` 明确只是章节目录（如 `This chapter contains sections titled:`），或仅为 `null`、`none`、`undefined`、`n/a` 等空值标记，则将其视为缺失/非实质摘要；目录回退时只接受唯一绑定 source 的 PDF/TXT 中带明确摘要边界的内容，不以首页正文段落启发式代替摘要。空值标记会触发绑定原文回退；仍无实质摘要时返回结构化错误，不将空值标记、目录或正文片段交给模型。
 
