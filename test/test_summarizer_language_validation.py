@@ -19,6 +19,11 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
         text = "本书介绍如何在 tidy data framework 中开展 text analysis。"
         self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
 
+    def test_ignores_domain_name_but_still_checks_surrounding_prose(self):
+        self.assertFalse(Summarizer._has_untranslated_english_prose(["项目主页见 https://example.org/research。"]))
+        self.assertFalse(Summarizer._has_untranslated_english_prose(["项目主页见 example.org/research。"]))
+        self.assertTrue(Summarizer._has_untranslated_english_prose(["The project is described at https://example.org/research."]))
+
     def test_package_name_without_chinese_classifier_is_not_exempt(self):
         text = "tidytext provides tools for text analysis."
         self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
@@ -46,6 +51,10 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
     def test_oddball_english_prose_is_still_rejected(self):
         text = "The oddball task was used to study self-relevance."
         self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_allows_eeg_band_names_only_in_chinese_band_context(self):
+        self.assertFalse(Summarizer._has_untranslated_english_prose(["beta波段与alpha功率均有变化。theta节律及delta振荡也被分析。"]))
+        self.assertTrue(Summarizer._has_untranslated_english_prose(["Beta oscillations and alpha power were analyzed."]))
 
     def test_radiotracer_name_in_chinese_prose_is_allowed(self):
         text = "受试者接受[18F]fallypride PET扫描以评估多巴胺受体可用性。"
