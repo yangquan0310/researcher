@@ -254,6 +254,63 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         self.assertEqual(Summarizer._pdf_column_abstract(page), abstract)
         self.assertAlmostEqual(page.crop_bbox[2], page.width / 2)
 
+    def test_extracts_spaced_abstract_label_sharing_row_with_article_info(self):
+        abstract = (
+            "We propose a method for quickly calculating first-passage time densities in Wiener diffusion models. "
+            "Two infinite-series expansions converge quickly in different time ranges, and the authors derive error bounds "
+            "for their finite truncations. The bounds show that no more than eight terms are required, enabling more "
+            "complex diffusion-model extensions."
+        )
+        letters = "articleinfoabstract"
+        words = [
+            {"text": letter, "x0": 32 + index * 9, "x1": 37 + index * 9, "top": 261, "bottom": 271}
+            for index, letter in enumerate(letters)
+        ]
+        words.extend([
+            {"text": "We", "x0": 196, "x1": 207, "top": 285, "bottom": 293},
+            {"text": "propose", "x0": 209, "x1": 237, "top": 285, "bottom": 293},
+            {"text": "Keywords", "x0": 32, "x1": 63, "top": 338, "bottom": 345},
+            {"text": "Introduction", "x0": 32, "x1": 77, "top": 480, "bottom": 489},
+        ])
+
+        class Crop:
+            def extract_text(self, **kwargs):
+                return f"a b s t r a c t\n{abstract}\n© 2009 Elsevier Inc. All rights reserved.\n1. Introduction\nBody text."
+
+        class Page:
+            width = 595
+            height = 791
+
+            def extract_words(self, **kwargs):
+                return words
+
+            def crop(self, bbox):
+                self.crop_bbox = bbox
+                return Crop()
+
+        page = Page()
+        self.assertEqual(Summarizer._pdf_column_abstract(page), abstract)
+        self.assertLess(page.crop_bbox[0], 200)
+        self.assertEqual(page.crop_bbox[2], page.width)
+
+    def test_prefers_clean_spaced_column_abstract_over_digit_joined_text_candidate(self):
+        clean = (
+            "The method calculates first-passage time densities in Wiener diffusion models. "
+            "The bounds show that no more than eight terms are required for accurate calculations. "
+            "These results make extensions of the model computationally tractable."
+        )
+        damaged = clean.replace("no more than eight terms", "nomorethan8terms")
+        self.assertTrue(Summarizer._abstract_appears_ocr_corrupted(damaged))
+        self.assertFalse(Summarizer._abstract_appears_ocr_corrupted(clean))
+
+        selected = Summarizer._select_pdf_page_abstract(
+            [f"Abstract\n{damaged}\nKeywords: diffusion"],
+            [f"Abstract\n{damaged}\nKeywords: diffusion"],
+            [clean],
+        )
+
+        self.assertEqual(selected, clean)
+
     def test_stops_column_abstract_at_body_paragraph_gap_after_inline_em_dash_label(self):
         abstract = (
             "One of the key principles underlying rational models of decision making is that a decision maker should never "

@@ -1210,13 +1210,53 @@ class Summarizer:
             if re.match(r"(?i)^abstract(?:[—–-].*)?$", str(word.get("text", "")).strip())
             and float(word.get("top", page.height)) < float(page.height) * 0.55
         ]
+        spaced_letters = [
+            word for word in words
+            if len(str(word.get("text", "")).strip()) == 1
+            and str(word.get("text", "")).strip().isalpha()
+            and float(word.get("top", page.height)) < float(page.height) * 0.55
+        ]
+        rows: list[dict] = []
+        for word in sorted(spaced_letters, key=lambda item: (float(item.get("top", 0)), float(item.get("x0", 0)))):
+            word_top = float(word.get("top", 0))
+            row = next((item for item in rows if abs(word_top - item["top"]) <= 2.5), None)
+            if row is None:
+                row = {"top": word_top, "words": []}
+                rows.append(row)
+            row["words"].append(word)
+        for row in rows:
+            row_words = sorted(row["words"], key=lambda item: float(item.get("x0", 0)))
+            for start in range(len(row_words) - 7):
+                sequence = row_words[start:start + 8]
+                if "".join(str(word.get("text", "")).strip().casefold() for word in sequence) != "abstract":
+                    continue
+                if any(
+                    float(current.get("x0", 0)) - float(previous.get("x1", 0)) > 20
+                    for previous, current in zip(sequence, sequence[1:])
+                ):
+                    continue
+                labels.append({
+                    "text": "Abstract",
+                    "x0": float(sequence[0].get("x0", 0)),
+                    "top": min(float(word.get("top", 0)) for word in sequence),
+                    "bottom": max(float(word.get("bottom", word.get("top", 0))) for word in sequence),
+                    "spaced_label": True,
+                })
+                break
         for label in sorted(labels, key=lambda word: float(word.get("top", 0))):
             is_left = float(label.get("x0", 0)) < midpoint
-            column_words = [
-                word for word in words
-                if (float(word.get("x0", 0)) < midpoint) == is_left
-                and float(word.get("top", 0)) >= float(label.get("top", 0))
-            ]
+            if label.get("spaced_label"):
+                column_words = [
+                    word for word in words
+                    if float(word.get("x0", 0)) >= float(label.get("x0", 0)) - 2
+                    and float(word.get("top", 0)) >= float(label.get("top", 0))
+                ]
+            else:
+                column_words = [
+                    word for word in words
+                    if (float(word.get("x0", 0)) < midpoint) == is_left
+                    and float(word.get("top", 0)) >= float(label.get("top", 0))
+                ]
             keyword_words = [
                 word for word in column_words
                 if float(word.get("top", 0)) > float(label.get("top", 0))
@@ -1260,12 +1300,17 @@ class Summarizer:
                         paragraph_top = current
                         break
 
-            x0, x1 = (0, midpoint) if is_left else (midpoint, float(page.width))
+            if label.get("spaced_label"):
+                x0, x1 = max(0, float(label.get("x0", 0)) - 2), float(page.width)
+            else:
+                x0, x1 = (0, midpoint) if is_left else (midpoint, float(page.width))
             top = max(0, float(label.get("top", 0)) - 1)
             if paragraph_top is not None:
                 bottom = max(top + 1, paragraph_top - 1)
             elif boundary:
                 bottom = min(float(page.height), float(boundary.get("bottom", boundary.get("top", 0))) + 1)
+            elif label.get("spaced_label"):
+                bottom = float(page.height)
             else:
                 continue
             try:
