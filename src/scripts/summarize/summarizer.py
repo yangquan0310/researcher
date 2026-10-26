@@ -1547,9 +1547,10 @@ class Summarizer:
             r"plain\s+language\s+summary)\b"
         )
         front_boundary = re.compile(
-            r"(?i)^\s*(?:(?:keywords?|key\s+words?|key\s+points?)\b|关键词|关键字|"
-            r"(?:public\s+signi(?:fi|ﬁ)cance\s+statement|impact\s+statement|plain\s+language\s+summary|"
-            r"introduction|background|literature\s+review|method(?:s|ology)?|results?|discussion|conclusions?)\b)"
+            r"(?i)^\s*(?:(?:keywords?|key\s+words?|key\s+points?)\b.*|关键词.*|关键字.*|"
+            r"(?:public\s+signi(?:fi|ﬁ)cance\s+statement|impact\s+statement|plain\s+language\s+summary)\b.*|"
+            r"(?:\d{1,2}(?:\.\d+)*[.)]?\s*)?"
+            r"(?:introduction|background|literature\s+review|method(?:s|ology)?|results?|discussion|conclusions?)\s*:?\s*$)"
         )
         keyword_line = re.compile(
             r"(?i)^\s*(?:(?:keywords?|key\s+words?|key\s+points?)\b|关键词|关键字)\s*[:：]?.*$|"
@@ -1643,7 +1644,7 @@ class Summarizer:
                 cleaned,
             )
             author_name = re.sub(r"\s+\d{1,2}\s*$", "", cleaned)
-            author_name = re.sub(r"[*†‡]", "", author_name)
+            author_name = re.sub(r"[*†‡∗]", "", author_name)
             author_name = re.sub(r"\band\b", " ", author_name, flags=re.I)
             author_name = re.sub(r"\s+", " ", author_name).strip()
             compact_cjk = re.sub(r"\s+", "", cleaned)
@@ -1765,7 +1766,10 @@ class Summarizer:
                 if re.match(r"(?i)^\s*e-?mail\s*:", line):
                     correspondence_metadata = False
                 continue
-            if re.match(r"(?i)^\s*\*?correspondence\s*:", line):
+            if re.match(r"(?i)^[*∗†‡]?\s*correspondence\b", line):
+                if first_paragraph:
+                    paragraph_end = index
+                    break
                 correspondence_metadata = True
                 continue
             split_body_initial = (
@@ -1883,12 +1887,32 @@ class Summarizer:
             for index in range(title_end + 1, front_page_end):
                 candidate_heading = lines[index].strip()
                 heading_words = re.findall(r"[A-Za-z]+|[\u4e00-\u9fff]+", candidate_heading)
+                heading_connectors = {
+                    "a", "an", "and", "as", "at", "by", "for", "from", "in", "of", "on", "or", "the", "to", "with"
+                }
+                title_case_heading = all(
+                    word[0].isupper() or word.casefold() in heading_connectors
+                    for word in heading_words if word
+                )
+                prose_starters = {
+                    "although", "because", "however", "our", "these", "they", "this", "those", "we"
+                }
+                dangling_words = heading_connectors | {
+                    "are", "be", "been", "being", "can", "could", "has", "have", "is", "may", "might", "was", "were", "will", "would"
+                }
+                sentence_case_heading = (
+                    bool(heading_words)
+                    and heading_words[0].casefold() not in prose_starters
+                    and heading_words[-1].casefold() not in dangling_words
+                )
+                heading_case = candidate_heading.isupper() or title_case_heading or sentence_case_heading
                 if (
                     2 <= len(heading_words) <= 12
                     and len(candidate_heading) <= 100
                     and not re.search(r"[0-9,;:!?。！？@]", candidate_heading)
                     and not re.search(r"[.!?。！？]$", candidate_heading)
                     and re.match(r"^[A-Z\u4e00-\u9fff]", candidate_heading)
+                    and heading_case
                     and preceding_words >= 60
                     and preceding_sentences >= 2
                 ):
@@ -1911,7 +1935,7 @@ class Summarizer:
             first = block[0]
             words = re.findall(r"[A-Za-z]+", first)
             author_tokens = [
-                token.strip(",;*") for token in first.replace("&", " and ").split()
+                token.strip(",;*†‡∗") for token in first.replace("&", " and ").split()
                 if token.casefold() != "and"
                 and not re.fullmatch(r"[0-9¹²³⁴⁵⁶⁷⁸⁹⁰]+", token.strip(",;*"))
             ]
@@ -1961,6 +1985,66 @@ class Summarizer:
         if Summarizer._is_future_plan_introduction(abstract) and not has_keyword_boundary:
             return None
         return abstract
+
+    @staticmethod
+    def _unlabelled_pdf_abstract_with_continuation(
+        first_page_text: str,
+        next_page_text: str,
+        next_page_layout: str,
+        title: str,
+    ) -> str | None:
+        """Join an unlabelled abstract only across a clear page continuation."""
+        abstract = Summarizer._unlabelled_text_front_page_abstract(first_page_text, title)
+        if not abstract or re.search(r"[.!?。！？][\"'’”）)\]]?\s*$", abstract):
+            return abstract
+
+        lines = (next_page_layout or "").splitlines()
+        first = next((index for index, line in enumerate(lines) if line.strip()), None)
+        if first is None:
+            return None
+
+        if re.match(r"^\d{1,3}\s+[A-Z][A-Za-z,.'’& -]{4,}$", lines[first].strip()):
+            first += 1
+        while first < len(lines) and not lines[first].strip():
+            first += 1
+        if first >= len(lines) or not re.match(r"^[\"'“‘(]*[a-z]", lines[first].strip()):
+            return None
+
+        continuation_layout_lines = []
+        index = first
+        while index < len(lines) and lines[index].strip():
+            continuation_layout_lines.append(lines[index].strip())
+            index += 1
+        if index >= len(lines) or not any(line.strip() for line in lines[index + 1:]):
+            return None
+
+        text_lines = (next_page_text or "").splitlines()
+        text_first = next((i for i, line in enumerate(text_lines) if line.strip()), None)
+        if text_first is None:
+            return None
+        if re.match(r"^\d{1,3}\s+[A-Z][A-Za-z,.'’& -]{4,}$", text_lines[text_first].strip()):
+            text_first += 1
+        text_continuation_lines = []
+        for line in text_lines[text_first:]:
+            if line.strip():
+                text_continuation_lines.append(line.strip())
+            if len(text_continuation_lines) == len(continuation_layout_lines):
+                break
+        if len(text_continuation_lines) != len(continuation_layout_lines):
+            return None
+
+        continuation = " ".join(text_continuation_lines)
+        continuation = re.sub(r"(?<=\w)-\s+(?=\w)", "", continuation)
+        if not re.search(r"[.!?。！？][\"'’”）)\]]?\s*$", continuation):
+            return None
+
+        combined = re.sub(r"\s+", " ", f"{abstract.rstrip()} {continuation}").strip()
+        words = re.findall(r"\b[A-Za-z]+\b", combined)
+        cjk_count = len(re.findall(r"[\u4e00-\u9fff]", combined))
+        sentence_count = len(re.findall(r"[.!?。！？](?:\s|$)", combined))
+        if not (60 <= len(words) <= 250 or 100 <= cjk_count <= 600) or sentence_count < 3:
+            return None
+        return combined
 
     @staticmethod
     def _unlabelled_front_page_abstract(layout_text: str, title: str) -> str | None:
@@ -2405,9 +2489,20 @@ class Summarizer:
             abstract = None
         if not abstract and allow_unlabelled:
             page_texts = extracted.get("page_texts") or []
-            for page_text in page_texts:
+            layout_pages = extracted.get("layout_page_texts") or []
+            for page_index, page_text in enumerate(page_texts):
                 for title in titles:
                     abstract = self._unlabelled_text_front_page_abstract(page_text, title)
+                    if abstract and not re.search(r"[.!?。！？][\"'’”）)\]]?\s*$", abstract):
+                        if page_index + 1 < len(layout_pages):
+                            abstract = self._unlabelled_pdf_abstract_with_continuation(
+                                page_text,
+                                page_texts[page_index + 1],
+                                layout_pages[page_index + 1],
+                                title,
+                            )
+                        else:
+                            abstract = None
                     abstract = discard_mapping_artifact(abstract)
                     if abstract:
                         break
