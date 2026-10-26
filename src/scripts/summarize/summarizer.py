@@ -29,8 +29,81 @@ class Summarizer:
     SUMMARY_FINAL_COMPRESSION_RETRIES = 3
     LANGUAGE_REPAIR_RETRIES = 2
     LANGUAGE_FINAL_REPAIR_RETRIES = 1
+    TIME_QUANTITY_REPAIR_RETRIES = 2
+    TIME_QUANTITY_FINAL_REPAIR_RETRIES = 1
     JSON_RESPONSE_RETRIES = 2
     ENGLISH_NAME_PARTICLES = {"al", "da", "de", "del", "den", "der", "di", "du", "la", "le", "van", "von"}
+    ENGLISH_NUMBER_VALUES = {
+        "zero": 0,
+        "one": 1,
+        "a": 1,
+        "an": 1,
+        "two": 2,
+        "three": 3,
+        "four": 4,
+        "five": 5,
+        "six": 6,
+        "seven": 7,
+        "eight": 8,
+        "nine": 9,
+        "ten": 10,
+        "eleven": 11,
+        "twelve": 12,
+        "thirteen": 13,
+        "fourteen": 14,
+        "fifteen": 15,
+        "sixteen": 16,
+        "seventeen": 17,
+        "eighteen": 18,
+        "nineteen": 19,
+        "twenty": 20,
+        "thirty": 30,
+        "forty": 40,
+        "fifty": 50,
+        "sixty": 60,
+        "seventy": 70,
+        "eighty": 80,
+        "ninety": 90,
+        "hundred": 100,
+    }
+    TIME_UNIT_SECONDS = {
+        "second": 1,
+        "seconds": 1,
+        "sec": 1,
+        "secs": 1,
+        "秒": 1,
+        "秒钟": 1,
+        "minute": 60,
+        "minutes": 60,
+        "min": 60,
+        "mins": 60,
+        "分": 60,
+        "分钟": 60,
+        "hour": 3600,
+        "hours": 3600,
+        "hr": 3600,
+        "hrs": 3600,
+        "小时": 3600,
+        "钟头": 3600,
+        "day": 86400,
+        "days": 86400,
+        "天": 86400,
+        "日": 86400,
+        "week": 604800,
+        "weeks": 604800,
+        "wk": 604800,
+        "wks": 604800,
+        "周": 604800,
+        "星期": 604800,
+        "礼拜": 604800,
+        "month": 2592000,
+        "months": 2592000,
+        "个月": 2592000,
+        "月": 2592000,
+        "year": 31536000,
+        "years": 31536000,
+        "年": 31536000,
+    }
 
     def __init__(self, cfg: dict | None = None):
         self.cfg = cfg or config()
@@ -284,12 +357,15 @@ class Summarizer:
         summary, points = self._parse_deepseek_summary(raw)
         language_repair_attempts = 0
         final_language_repair_attempts = 0
+        time_quantity_repair_attempts = 0
+        final_time_quantity_repair_attempts = 0
         compression_repair_attempts = 0
         final_compression_attempts = 0
         while True:
             needs_language_repair = self._has_untranslated_english_prose([summary, *points])
+            needs_time_quantity_repair = self._has_unsupported_time_quantities(abstract, [summary, *points])
             needs_compression = self._summary_character_count(summary) > self.SUMMARY_MAX_CHARS
-            if not needs_language_repair and not needs_compression:
+            if not needs_language_repair and not needs_time_quantity_repair and not needs_compression:
                 break
 
             corrections = []
@@ -303,6 +379,20 @@ class Summarizer:
             ):
                 corrections.append(
                     "这是最后一次语言修正。逐项检查 one_sentence_summary 和 key_points，把所有普通英文句子及解释性短语译为自然中文；只保留确有必要的人名、专名、模型名、缩写、方法标签和标识符。不得改变事实、结论、范围、数字或要点数量，也不得增加内容。"
+                )
+            if (
+                needs_time_quantity_repair
+                and time_quantity_repair_attempts < self.TIME_QUANTITY_REPAIR_RETRIES
+            ):
+                corrections.append(
+                    "核对 one_sentence_summary 和 key_points 中每个明确的时长数值与原始摘要。只保留原摘要支持的数值及等值单位换算；不得把分钟改成小时、改变干预周期或凭常识补数值。"
+                )
+            elif (
+                needs_time_quantity_repair
+                and final_time_quantity_repair_attempts < self.TIME_QUANTITY_FINAL_REPAIR_RETRIES
+            ):
+                corrections.append(
+                    "这是最后一次时长事实修正。逐项对照原始摘要，纠正所有不受支持或换算错误的时长数值；例如 30 minutes 只能写作 30 分钟，不能改成 4 小时。无法从摘要确认的时长应删除，不得猜测。"
                 )
             if needs_compression and compression_repair_attempts < self.SUMMARY_COMPRESSION_RETRIES:
                 corrections.append(
@@ -325,6 +415,8 @@ class Summarizer:
                     "content": (
                         "请按要求修正下列 JSON，仍只返回规定结构的 JSON，不要解释：\n- "
                         + "\n- ".join(corrections)
+                        + "\n\n原始摘要（唯一事实依据）：\n"
+                        + abstract
                         + "\n\n"
                         + json.dumps({"one_sentence_summary": summary, "key_points": points}, ensure_ascii=False)
                     ),
@@ -336,14 +428,56 @@ class Summarizer:
                 language_repair_attempts += 1
             elif needs_language_repair and final_language_repair_attempts < self.LANGUAGE_FINAL_REPAIR_RETRIES:
                 final_language_repair_attempts += 1
+            if needs_time_quantity_repair:
+                if time_quantity_repair_attempts < self.TIME_QUANTITY_REPAIR_RETRIES:
+                    time_quantity_repair_attempts += 1
+                elif final_time_quantity_repair_attempts < self.TIME_QUANTITY_FINAL_REPAIR_RETRIES:
+                    final_time_quantity_repair_attempts += 1
             if needs_compression:
                 if compression_repair_attempts < self.SUMMARY_COMPRESSION_RETRIES:
                     compression_repair_attempts += 1
                 elif final_compression_attempts < self.SUMMARY_FINAL_COMPRESSION_RETRIES:
                     final_compression_attempts += 1
+        has_untranslated_english = self._has_untranslated_english_prose([summary, *points])
+        has_unsupported_time_quantities = self._has_unsupported_time_quantities(abstract, [summary, *points])
+        if has_untranslated_english or has_unsupported_time_quantities:
+            final_corrections = []
+            if has_untranslated_english:
+                final_corrections.append(
+                    "只把普通英文行文译成自然中文，不改变事实、结论或数字；必要专名和缩写可保留。"
+                )
+            if has_unsupported_time_quantities:
+                final_corrections.append(
+                    "逐项核对摘要里的明确时长，修正所有摘要不支持的数值和单位换算；无法确认的时长应删除，不得猜测。"
+                )
+            final_payload = dict(payload)
+            final_payload["messages"] = [
+                {
+                    "role": "system",
+                    "content": system_prompt + "这是最后一次字段级纠错，只允许翻译或纠正有原摘要依据的时长；不得增加、删改其他事实。",
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        "请只按以下要求修正现有 JSON，并只返回规定结构的 JSON：\n- "
+                        + "\n- ".join(final_corrections)
+                        + "\n\n原始摘要（唯一事实依据）：\n"
+                        + abstract
+                        + "\n\n待修正 JSON：\n"
+                        + json.dumps({"one_sentence_summary": summary, "key_points": points}, ensure_ascii=False)
+                    ),
+                },
+            ]
+            raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, final_payload)
+            summary, points = self._parse_deepseek_summary(raw)
+
         if self._has_untranslated_english_prose([summary, *points]):
             raise RuntimeError(
-                "DeepSeek summary still contains untranslated English prose after two regular and one final language-only retry"
+                "DeepSeek summary still contains untranslated English prose after two regular, one final, and one evidence-grounded language retry"
+            )
+        if self._has_unsupported_time_quantities(abstract, [summary, *points]):
+            raise RuntimeError(
+                "DeepSeek summary contains unsupported time quantities after two regular and one final evidence-grounded repair"
             )
         if self._summary_character_count(summary) > self.SUMMARY_MAX_CHARS:
             last_count = self._summary_character_count(summary)
@@ -358,6 +492,85 @@ class Summarizer:
     @staticmethod
     def _summary_character_count(summary: str) -> int:
         return sum(not character.isspace() for character in summary)
+
+    @classmethod
+    def _has_unsupported_time_quantities(cls, evidence: str, values: list[str]) -> bool:
+        evidence_quantities = cls._extract_time_quantities(evidence)
+        output_quantities = set()
+        for value in values:
+            output_quantities.update(cls._extract_time_quantities(value))
+        return bool(output_quantities - evidence_quantities)
+
+    @classmethod
+    def _extract_time_quantities(cls, text: str) -> set[int]:
+        quantities = set()
+        if re.search(r"\bhalf(?:\s+an?)?[- ]hour\b|\bhalf\s+an?\s+hours?\b", text, re.IGNORECASE):
+            quantities.add(1800)
+        if "半小时" in text:
+            quantities.add(1800)
+        if "一刻钟" in text:
+            quantities.add(900)
+        english_units = "|".join(
+            sorted(
+                (re.escape(unit) for unit in cls.TIME_UNIT_SECONDS if unit.isascii()),
+                key=len,
+                reverse=True,
+            )
+        )
+        english_numbers = "|".join(
+            sorted((re.escape(number) for number in cls.ENGLISH_NUMBER_VALUES), key=len, reverse=True)
+        )
+        english_pattern = re.compile(
+            rf"(?<![A-Za-z0-9])(?P<amount>\d+(?:\.\d+)?|{english_numbers})\s*[- ]?\s*(?P<unit>{english_units})\b",
+            re.IGNORECASE,
+        )
+        for match in english_pattern.finditer(text):
+            amount = cls._parse_quantity_number(match.group("amount"))
+            unit = match.group("unit").casefold()
+            if amount is not None:
+                quantities.add(round(amount * cls.TIME_UNIT_SECONDS[unit]))
+
+        chinese_pattern = re.compile(
+            r"(?P<amount>\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百]+)\s*(?P<unit>秒钟|秒|分钟|分|小时|钟头|天|日|星期|礼拜|周|个月|月|年)"
+        )
+        for match in chinese_pattern.finditer(text):
+            amount = cls._parse_quantity_number(match.group("amount"))
+            if amount is not None:
+                quantities.add(round(amount * cls.TIME_UNIT_SECONDS[match.group("unit")]))
+        return quantities
+
+    @classmethod
+    def _parse_quantity_number(cls, value: str) -> float | None:
+        try:
+            return float(value)
+        except ValueError:
+            pass
+        english_value = cls.ENGLISH_NUMBER_VALUES.get(value.casefold())
+        if english_value is not None:
+            return float(english_value)
+
+        digits = {"零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
+                  "六": 6, "七": 7, "八": 8, "九": 9}
+        if not any(character in "十百" for character in value):
+            try:
+                return float("".join(str(digits[character]) for character in value))
+            except KeyError:
+                return None
+
+        total = 0
+        current = 0
+        for character in value:
+            if character in digits:
+                current = digits[character]
+            elif character == "十":
+                total += (current or 1) * 10
+                current = 0
+            elif character == "百":
+                total += (current or 1) * 100
+                current = 0
+            else:
+                return None
+        return float(total + current)
 
     @staticmethod
     def _correct_superego_translation(evidence: str, summary: str, points: list[str]) -> tuple[str, list[str]]:

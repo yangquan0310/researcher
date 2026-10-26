@@ -131,12 +131,12 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
 
         with patch(
             "scripts.summarize.summarizer.urllib.request.urlopen",
-            side_effect=[response, response, response, response],
+            side_effect=[response, response, response, response, response],
         ) as complete:
-            with self.assertRaisesRegex(RuntimeError, "after two regular and one final language-only retry"):
+            with self.assertRaisesRegex(RuntimeError, "after two regular, one final, and one evidence-grounded language retry"):
                 summarizer._call_deepseek("已核验摘要")
 
-        self.assertEqual(complete.call_count, 4)
+        self.assertEqual(complete.call_count, 5)
 
     def test_summarize_uses_final_language_only_retry_after_regular_retries(self):
         summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})

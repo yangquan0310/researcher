@@ -1,0 +1,105 @@
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
+
+from scripts.summarize.summarizer import Summarizer
+
+
+def completion(summary: str, points: list[str]) -> dict:
+    content = json.dumps(
+        {"one_sentence_summary": summary, "key_points": points},
+        ensure_ascii=False,
+    )
+    return {"choices": [{"message": {"content": content}}]}
+
+
+class SummaryContentFidelityTests(unittest.TestCase):
+    def test_rejects_time_quantity_changed_from_thirty_minutes_to_four_hours(self):
+        evidence = "Participants avoided phone use for 30 minutes before bedtime during a 4-week intervention."
+        generated = ["研究要求参与者睡前四小时停止使用手机，并持续四周。"]
+
+        self.assertTrue(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_accepts_time_quantities_supported_by_evidence(self):
+        evidence = "Participants avoided phone use for 30 minutes before bedtime during a 4-week intervention."
+        generated = ["研究要求参与者睡前30分钟停止使用手机，干预持续四周。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_accepts_half_hour_paraphrase_of_thirty_minutes(self):
+        evidence = "Participants avoided phone use for half an hour before bedtime."
+        generated = ["研究要求参与者睡前30分钟停止使用手机。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_repairs_unsupported_duration_using_source_evidence(self):
+        evidence = "Participants avoided phone use for 30 minutes before bedtime during a 4-week intervention."
+        wrong = completion(
+            "研究发现睡前四小时限制手机使用可改善睡眠。",
+            ["干预要求睡前30分钟不使用手机。", "研究持续四周。", "样本随机分组。"],
+        )
+        corrected = completion(
+            "研究发现睡前30分钟限制手机使用可改善睡眠。",
+            ["干预要求睡前30分钟不使用手机。", "研究持续四周。", "样本随机分组。"],
+        )
+        summarizer = Summarizer({"summarize": {"api_key": "test-key", "model": "deepseek-flash"}})
+
+        with patch.object(Summarizer, "_deepseek_completion", side_effect=[wrong, corrected]) as call:
+            result = summarizer._call_deepseek(evidence)
+
+        self.assertEqual(call.call_count, 2)
+        self.assertIn("30分钟", result["one_sentence_summary"])
+        repair_prompt = call.call_args.args[3]["messages"][1]["content"]
+        self.assertIn(evidence, repair_prompt)
+
+    def test_fails_closed_if_duration_mismatch_survives_repairs(self):
+        evidence = "Participants avoided phone use for 30 minutes before bedtime during a 4-week intervention."
+        wrong = completion(
+            "研究发现睡前四小时限制手机使用可改善睡眠。",
+            ["干预要求睡前30分钟不使用手机。", "研究持续四周。", "样本随机分组。"],
+        )
+        summarizer = Summarizer({"summarize": {"api_key": "test-key", "model": "deepseek-flash"}})
+
+        with patch.object(Summarizer, "_deepseek_completion", return_value=wrong):
+            with self.assertRaisesRegex(RuntimeError, "unsupported time quantities"):
+                summarizer._call_deepseek(evidence)
+
+    def test_final_language_retry_receives_abstract_context(self):
+        evidence = "The study compared how adults recall personally experienced events across age groups."
+        english = completion(
+            "The study found that older adults recalled more knowledge-based memories.",
+            [
+                "Older adults relied more on accumulated knowledge.",
+                "The result was associated with default-executive coupling.",
+                "The study examined autobiographical memory.",
+            ],
+        )
+        chinese = completion(
+            "研究发现，老年人回忆个人经历时更依赖知识化信息。",
+            [
+                "老年人更多依赖积累的知识。",
+                "这一结果与默认网络和执行控制网络的耦合有关。",
+                "研究考察了自传体记忆。",
+            ],
+        )
+        summarizer = Summarizer({"summarize": {"api_key": "test-key", "model": "deepseek-flash"}})
+
+        with patch.object(Summarizer, "_deepseek_completion", side_effect=[english, english, english, english, chinese]) as call:
+            try:
+                result = summarizer._call_deepseek(evidence)
+            except RuntimeError:
+                result = None
+
+        self.assertEqual(call.call_count, 5)
+        self.assertIsNotNone(result)
+        self.assertIn("老年人", result["one_sentence_summary"])
+        self.assertIn(evidence, call.call_args.args[3]["messages"][1]["content"])
+
+
+if __name__ == "__main__":
+    unittest.main()
