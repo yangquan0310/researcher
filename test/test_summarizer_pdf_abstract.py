@@ -705,6 +705,20 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
 
         self.assertEqual(Summarizer._abstract_section(text), abstract)
 
+    def test_extracts_abstract_after_published_as_citation_on_same_line(self):
+        abstract = (
+            "This commentary reviews international evidence about a developing research area. "
+            "The authors identify important studies omitted from a prior historical account and discuss their relevance. "
+            "They also challenge unsupported claims and call for conclusions to be grounded in empirical evidence."
+        )
+        text = (
+            "Published as: Example, A., Researcher, B., & Scholar, C. (2020). A commentary on research. "
+            "Journal of Examples, 12, 193–195.  Abstract  "
+            f"{abstract}"
+        )
+
+        self.assertEqual(Summarizer._abstract_section(text), abstract)
+
     def test_recovers_chinese_abstract_heading_split_across_lines(self):
         abstract = (
             "本研究通过访谈考察网络使用中的自我扩展，并据此编制测量工具。"
