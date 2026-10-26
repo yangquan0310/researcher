@@ -799,6 +799,53 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "A follow-up study found an association with long-term outcomes."
         ))
 
+    def test_link_only_zotero_abstract_is_non_substantive(self):
+        self.assertTrue(Summarizer._is_non_substantive_abstract(
+            "http://linkinghub.elsevier.com/retrieve/pii/S0278262610001673"
+        ))
+        self.assertTrue(Summarizer._is_non_substantive_abstract(
+            "[Publisher page](https://example.org/article)"
+        ))
+        self.assertTrue(Summarizer._is_non_substantive_abstract(
+            '<a href="https://example.org/article">Read article</a>'
+        ))
+        self.assertFalse(Summarizer._is_non_substantive_abstract(
+            "The study is available at https://example.org/article and tests recall."
+        ))
+
+    def test_summarize_uses_bound_abstract_for_link_only_zotero_abstract(self):
+        summarizer = Summarizer(self.cfg)
+        item = {
+            "key": "ABCDEFGH",
+            "data": {
+                "title": "Time perception and physiological arousal",
+                "itemType": "journalArticle",
+                "abstractNote": "http://linkinghub.elsevier.com/retrieve/pii/S0278262610001673",
+                "creators": [],
+            },
+            "identifiers": {"doi": "10.1016/j.bandc.2010.11.012"},
+        }
+        source_abstract = (
+            "This study tests how emotion regulation affects time perception and physiological arousal. "
+            "Nineteen participants estimated neutral and negative sounds while skin conductance was recorded."
+        )
+        generated = {"one_sentence_summary": "研究发现情绪注意改变时距判断。", "key_points": ["实验记录皮肤电反应。"]}
+        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
+                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+                patch.object(summarizer, "_bound_source_abstract", return_value={
+                    "abstract": source_abstract,
+                    "path": "raw/papers/test.pdf",
+                    "source_type": "pdf",
+                }), \
+                patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek:
+            result = summarizer.summarize("ABCDEFGH")
+
+        self.assertTrue(result["success"])
+        self.assertTrue(result["zotero_abstract_non_substantive"])
+        self.assertEqual(result["abstract_source"], "source_pdf_abstract")
+        self.assertEqual(result["abstract"], source_abstract)
+        call_deepseek.assert_called_once_with(source_abstract)
+
     def test_summarize_uses_bound_abstract_instead_of_zotero_section_listing(self):
         summarizer = Summarizer(self.cfg)
         item = {

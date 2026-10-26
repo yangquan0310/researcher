@@ -98,7 +98,7 @@ python src/scripts/main.py manage summarize --item-key RM4V9XK8 [--abstract "已
 
 摘要和关键内容必须保留原文的类别边界及数量所修饰的对象；例如原文说“20种研究工具”时，不得改写成“20种量表”，除非原文明确限定为量表。
 
-另外返回 `abstract`（原始可核验摘要）、`zotero_attachment`、`abstract_source` 与 `deepseek`。作者简介、生平资料和目录式章节说明不作为论文摘要；如果 Zotero 的 `abstractNote` 不符合来源摘要特征，命令应拒绝将其交给模型，改从已绑定原文提取，提取不到时返回结构化失败。若 Zotero 不可用、条目不存在、摘要缺失或 DeepSeek 调用失败，仍返回已取得的字段，并通过 `success: false`、`error` 与 `errors` 说明原因。
+另外返回 `abstract`（原始可核验摘要）、`zotero_attachment`、`abstract_source` 与 `deepseek`。作者简介、生平资料、目录式章节说明和仅含 URL/Markdown/HTML 链接的 `abstractNote` 不作为论文摘要；如果 Zotero 的 `abstractNote` 不符合来源摘要特征，命令应拒绝将其交给模型，改从已绑定原文提取，提取不到时返回结构化失败。若 Zotero 不可用、条目不存在、摘要缺失或 DeepSeek 调用失败，仍返回已取得的字段，并通过 `success: false`、`error` 与 `errors` 说明原因。
 
 摘要末尾的省略号、未闭合括号、连字符后的单字母残片、较长且无句末标点并以孤立小写单字母结束（如 `various d`），以及“共同”“以及”“包括”等明显未完的中文词组会被标记为疑似截断；若绑定原文中也找不到合格摘要，命令返回结构化失败，不把可疑片段当作完整摘要交给模型。
 

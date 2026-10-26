@@ -2735,6 +2735,14 @@ class Summarizer:
     @staticmethod
     def _is_non_substantive_abstract(text: str, title: str | None = None) -> bool:
         normalized = " ".join(str(text or "").split())
+        link_only_patterns = (
+            r"(?:https?://|www\.)[^\s<>]+",
+            r"\[[^\]]{1,300}\]\((?:https?://|www\.)[^)\s]+\)",
+            r"<a\b[^>]*>.*?</a>",
+        )
+        if any(re.fullmatch(pattern, normalized, re.IGNORECASE) for pattern in link_only_patterns):
+            return True
+
         compact_text = re.sub(r"[^a-z0-9]", "", normalized.casefold())
         compact_title = re.sub(r"[^a-z0-9]", "", str(title or "").casefold())
         if compact_title and re.fullmatch(re.escape(compact_title) + r"\d{1,3}", compact_text):
