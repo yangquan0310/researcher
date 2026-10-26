@@ -472,8 +472,33 @@ class Summarizer:
             summary, points = self._parse_deepseek_summary(raw)
 
         if self._has_untranslated_english_prose([summary, *points]):
+            translation_payload = dict(payload)
+            translation_payload["messages"] = [
+                {
+                    "role": "system",
+                    "content": (
+                        "你是中文学术文本编辑。只将输入 JSON 中普通英文解释性文字译为自然中文；"
+                        "不得改变、删除或增加事实、数字、限定条件及要点数量。"
+                        "人名、专名、标题、量表、软件、模型名、缩写和标识符可保留。"
+                        "必须仅返回字段结构不变的 JSON。"
+                    ),
+                },
+                {
+                    "role": "user",
+                    "content": (
+                        "仅进行语言转换，不重做摘要、不补充原文未出现的信息：\n"
+                        + json.dumps({"one_sentence_summary": summary, "key_points": points}, ensure_ascii=False)
+                    ),
+                },
+            ]
+            raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, translation_payload)
+            summary, points = self._parse_deepseek_summary(raw)
+
+        if self._has_untranslated_english_prose([summary, *points]):
+            detected_words = self._untranslated_english_words([summary, *points])[:12]
             raise RuntimeError(
-                "DeepSeek summary still contains untranslated English prose after two regular, one final, and one evidence-grounded language retry"
+                "DeepSeek summary still contains untranslated English prose after two regular, one final, one evidence-grounded, and one translation-only language retry; detected words: "
+                + ", ".join(detected_words)
             )
         if self._has_unsupported_time_quantities(abstract, [summary, *points]):
             raise RuntimeError(
@@ -695,6 +720,10 @@ class Summarizer:
 
     @classmethod
     def _has_untranslated_english_prose(cls, values: list[str]) -> bool:
+        return bool(cls._untranslated_english_words(values))
+
+    @classmethod
+    def _untranslated_english_words(cls, values: list[str]) -> list[str]:
         text = "\n".join(values)
         text = re.sub(r"(?<![A-Za-z0-9])\[18F\]\s*fallypride(?![A-Za-z0-9])", " ", text, flags=re.IGNORECASE)
         text = re.sub(
@@ -703,6 +732,7 @@ class Summarizer:
             text,
             flags=re.IGNORECASE,
         )
+        text = re.sub(r"(?<![A-Za-z0-9])SCD[- ]plus(?![A-Za-z0-9])", " ", text, flags=re.IGNORECASE)
         text = re.sub(r"(?<![A-Za-z0-9])rstan(?![A-Za-z0-9])", " ", text, flags=re.IGNORECASE)
         text = re.sub(r"(?<![A-Za-z0-9])n\s*[-‐‑‒–—]?\s*back(?![A-Za-z])", " ", text, flags=re.IGNORECASE)
         text = re.sub(
@@ -729,7 +759,9 @@ class Summarizer:
             text,
         )
         words = re.findall(r"(?<![A-Za-z])[a-z][a-z'-]{2,}(?![A-Za-z])", text)
-        return any(word.casefold() not in cls.ENGLISH_NAME_PARTICLES for word in words)
+        return list(dict.fromkeys(
+            word.casefold() for word in words if word.casefold() not in cls.ENGLISH_NAME_PARTICLES
+        ))
 
     def _find_source(self, source_id: str) -> Path | None:
         if not self.sources_dir.exists():
