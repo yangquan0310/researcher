@@ -455,7 +455,8 @@ class Summarizer:
             repair_payload["messages"] = [
                 {
                     "role": "system",
-                    "content": system_prompt + "这次是输出修正：不得改变结论、范围或事实。",
+                    "content": system_prompt
+                    + "这次是输出修正：只修正用户指出的具体问题；若涉及观察性研究的因果边界，可按证据降低结论强度；其他事实、数值、路径和显著性保持不变。",
                 },
                 {
                     "role": "user",
