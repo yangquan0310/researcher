@@ -935,7 +935,7 @@ class Summarizer:
             flags=re.IGNORECASE,
         )
         text = re.sub(
-            r"(?<![A-Za-z0-9])(?:MNE[- ]Python|NumPy|SciPy|matplotlib|Mayavi|Nibabel)(?![A-Za-z0-9])",
+            r"(?<![A-Za-z0-9])(?:lavaan|Mplus|MNE[- ]Python|NumPy|SciPy|matplotlib|Mayavi|Nibabel)(?![A-Za-z0-9])",
             " ",
             text,
             flags=re.IGNORECASE,
