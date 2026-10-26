@@ -31,6 +31,7 @@ class Summarizer:
     LANGUAGE_FINAL_REPAIR_RETRIES = 1
     TIME_QUANTITY_REPAIR_RETRIES = 2
     TIME_QUANTITY_FINAL_REPAIR_RETRIES = 1
+    CAUSAL_LANGUAGE_REPAIR_RETRIES = 2
     JSON_RESPONSE_RETRIES = 2
     ENGLISH_NAME_PARTICLES = {"al", "da", "de", "del", "den", "der", "di", "du", "la", "le", "van", "von"}
     ENGLISH_NUMBER_VALUES = {
@@ -343,7 +344,7 @@ class Summarizer:
             "说明性内容必须使用中文；只允许保留必要的人名、专名、模型名、缩写、标识符和紧邻中文‘范式/任务’的 oddball 方法标签，不得夹杂英文连接词、副词或解释性短语。"
             "必须保留原摘要的判断强度、范围、限定条件和不确定性；不得把‘关注不足’强化成‘严重缺乏’等更强结论。"
             "涉及中介分析时，必须保留原文检验的具体路径；不得把链式中介中的变量写成独立中介，除非摘要明确报告该变量的独立间接效应。摘要明确报告不显著的路径时必须保留该结果，不得从一般结论推断中介显著。"
-            "只有输入明确说明研究设计时才据此限定因果表述；若明确为横断面研究，只能表述关联或预测，不得写成因果效应。"
+            "若明确为横断面研究，只能表述关联或预测，不得写成因果效应。问卷调查或观察性证据默认只表述关联或预测；统计中介不自动代表因果机制。只有摘要明确提供足以支持因果解释的研究设计与证据时，才使用因果措辞。"
             "列举分类和数量时必须保留原摘要的类别名称与数量修饰范围；例如原文为‘研究工具共20种’时，不得概括为‘20种量表’，除非摘要明确说明这20种均为量表。不得从代表性例子推断总类别。"
             "不得将普通中文术语缩成非通用简称；例如 socio-cultural context 应完整译为‘社会文化情境’，不得写成‘社文背景’。"
             "精神分析结构模型术语须准确区分：id=本我、ego=自我、superego=超我；原文并列 ego and superego 时必须译为‘自我与超我’，不得混译为‘自我与本我’。"
@@ -382,13 +383,20 @@ class Summarizer:
         final_language_repair_attempts = 0
         time_quantity_repair_attempts = 0
         final_time_quantity_repair_attempts = 0
+        causal_language_repair_attempts = 0
         compression_repair_attempts = 0
         final_compression_attempts = 0
         while True:
             needs_language_repair = self._has_untranslated_english_prose([summary, *points])
             needs_time_quantity_repair = self._has_unsupported_time_quantities(abstract, [summary, *points])
+            needs_causal_language_repair = self._has_unsupported_causal_language(abstract, [summary, *points])
             needs_compression = self._summary_character_count(summary) > self.SUMMARY_MAX_CHARS
-            if not needs_language_repair and not needs_time_quantity_repair and not needs_compression:
+            if (
+                not needs_language_repair
+                and not needs_time_quantity_repair
+                and not needs_causal_language_repair
+                and not needs_compression
+            ):
                 break
 
             corrections = []
@@ -416,6 +424,13 @@ class Summarizer:
             ):
                 corrections.append(
                     "这是最后一次时长事实修正。逐项对照原始摘要，纠正所有不受支持或换算错误的时长数值；例如 30 minutes 只能写作 30 分钟，不能改成 4 小时。无法从摘要确认的时长应删除，不得猜测。"
+                )
+            if (
+                needs_causal_language_repair
+                and causal_language_repair_attempts < self.CAUSAL_LANGUAGE_REPAIR_RETRIES
+            ):
+                corrections.append(
+                    "原始摘要属于问卷调查、观察性、相关性或横断面证据。将 one_sentence_summary 和 key_points 中的导致、降低、改善等因果措辞改为关联或预测表述；统计中介只描述为模型中的间接路径，不表述为因果机制。保留原文报告的路径与显著性，不改变其他事实。"
                 )
             if needs_compression and compression_repair_attempts < self.SUMMARY_COMPRESSION_RETRIES:
                 corrections.append(
@@ -457,6 +472,8 @@ class Summarizer:
                     time_quantity_repair_attempts += 1
                 elif final_time_quantity_repair_attempts < self.TIME_QUANTITY_FINAL_REPAIR_RETRIES:
                     final_time_quantity_repair_attempts += 1
+            if needs_causal_language_repair:
+                causal_language_repair_attempts += 1
             if needs_compression:
                 if compression_repair_attempts < self.SUMMARY_COMPRESSION_RETRIES:
                     compression_repair_attempts += 1
@@ -530,6 +547,10 @@ class Summarizer:
             raise RuntimeError(
                 "DeepSeek summary contains unsupported time quantities after two regular and one final evidence-grounded repair"
             )
+        if self._has_unsupported_causal_language(abstract, [summary, *points]):
+            raise RuntimeError(
+                "DeepSeek summary contains causal wording unsupported by observational evidence after two evidence-grounded repairs"
+            )
         if self._summary_character_count(summary) > self.SUMMARY_MAX_CHARS:
             last_count = self._summary_character_count(summary)
             raise RuntimeError(
@@ -575,6 +596,30 @@ class Summarizer:
         for value in values:
             output_quantities.update(cls._extract_time_quantities(value))
         return bool(output_quantities - evidence_quantities)
+
+    @classmethod
+    def _has_unsupported_causal_language(cls, evidence: str, values: list[str]) -> bool:
+        observational_design = re.search(
+            r"\b(?:cross[\s-]?sectional|observational|correlational|survey|questionnaire)\b|横断面|观察性|相关性|问卷调查|调查问卷",
+            evidence,
+            re.IGNORECASE,
+        )
+        experimental_design = re.search(
+            r"\b(?:randomi[sz]ed|experiment(?:al)?|intervention|controlled\s+trial|clinical\s+trial|manipulat(?:ed|ion))\b|随机(?:对照)?实验|干预研究|实验研究",
+            evidence,
+            re.IGNORECASE,
+        )
+        if not observational_design or experimental_design:
+            return False
+
+        causal_pattern = re.compile(
+            r"导致|造成|促使|引发|降低|减少|提高|提升|改善|增加|增强|缓解|加剧|削弱|影响|促进|抑制|预防|保护|"
+            r"\b(?:cause[sd]?|causal(?:ly)?|lead(?:s|ing)?\s+to|reduc(?:e|es|ed|ing)|decreas(?:e|es|ed|ing)|"
+            r"increas(?:e|es|ed|ing)|improv(?:e|es|ed|ing)|alleviat(?:e|es|ed|ing)|mitigat(?:e|es|ed|ing)|"
+            r"enhanc(?:e|es|ed|ing)|worsen(?:s|ed|ing)?|prevent(?:s|ed|ing)?|promot(?:e|es|ed|ing)|affect(?:s|ed|ing)?)\b",
+            re.IGNORECASE,
+        )
+        return any(causal_pattern.search(value) for value in values)
 
     @classmethod
     def _extract_time_quantities(cls, text: str) -> set[int]:

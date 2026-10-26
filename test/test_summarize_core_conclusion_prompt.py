@@ -12,6 +12,63 @@ from scripts.summarize.summarizer import Summarizer
 
 
 class SummarizeCoreConclusionPromptTests(unittest.TestCase):
+    def test_detects_causal_wording_for_observational_survey_evidence(self):
+        abstract = "Participants completed a survey examining social support and anxiety symptoms."
+
+        self.assertTrue(
+            Summarizer._has_unsupported_causal_language(
+                abstract,
+                ["社会支持可有效降低焦虑症状。", "心理资本能够改善心理健康。"],
+            )
+        )
+        self.assertFalse(
+            Summarizer._has_unsupported_causal_language(
+                abstract,
+                ["社会支持与较低焦虑相关。", "社会支持可以正向预测幸福感。"],
+            )
+        )
+        self.assertFalse(
+            Summarizer._has_unsupported_causal_language(
+                "Participants completed a randomized experiment testing an intervention.",
+                ["该干预降低了焦虑症状。"],
+            )
+        )
+
+    def test_repairs_causal_language_in_observational_summary(self):
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        abstract = "Participants completed a cross-sectional survey of psychological capital and anxiety."
+        causal = {"choices": [{"message": {"content": json.dumps({
+            "one_sentence_summary": "心理资本可有效降低焦虑。",
+            "key_points": ["调查结果显示心理资本减少焦虑症状。"],
+        }, ensure_ascii=False)}}]}
+        corrected = {"choices": [{"message": {"content": json.dumps({
+            "one_sentence_summary": "心理资本与较低焦虑相关。",
+            "key_points": ["心理资本在统计模型中呈现与焦虑相关的间接路径。"],
+        }, ensure_ascii=False)}}]}
+
+        with patch.object(Summarizer, "_deepseek_completion", side_effect=[causal, corrected]) as complete:
+            result = summarizer._call_deepseek(abstract)
+
+        self.assertEqual(complete.call_count, 2)
+        self.assertEqual(result["one_sentence_summary"], "心理资本与较低焦虑相关。")
+        repair_payload = complete.call_args_list[1].args[3]
+        repair_prompt = "\n".join(message["content"] for message in repair_payload["messages"])
+        self.assertIn("因果措辞改为关联或预测表述", repair_prompt)
+
+    def test_rejects_observational_causal_claim_after_repair_retries(self):
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        abstract = "Participants completed a cross-sectional survey of psychological capital and anxiety."
+        response = {"choices": [{"message": {"content": json.dumps({
+            "one_sentence_summary": "心理资本可有效降低焦虑。",
+            "key_points": ["心理资本会减少焦虑症状。"],
+        }, ensure_ascii=False)}}]}
+
+        with patch.object(Summarizer, "_deepseek_completion", side_effect=[response] * 3) as complete:
+            with self.assertRaisesRegex(RuntimeError, "causal wording unsupported by observational evidence"):
+                summarizer._call_deepseek(abstract)
+
+        self.assertEqual(complete.call_count, 3)
+
     def test_prompt_preserves_mediation_path_structure_and_study_design_limits(self):
         summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
         response = MagicMock()
@@ -35,6 +92,7 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         system_prompt = payload["messages"][0]["content"]
         self.assertIn("不得把链式中介中的变量写成独立中介", system_prompt)
         self.assertIn("若明确为横断面研究，只能表述关联或预测，不得写成因果效应", system_prompt)
+        self.assertIn("问卷调查或观察性证据默认只表述关联或预测", system_prompt)
 
     def test_prompt_prioritizes_findings_over_topic_or_design(self):
         with tempfile.TemporaryDirectory() as wiki_root:
