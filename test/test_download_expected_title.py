@@ -68,6 +68,36 @@ class DownloadExpectedTitleTests(unittest.TestCase):
             )
         self.assertEqual(result["code"], "pdf-title-mismatch")
 
+    def test_cited_article_title_does_not_validate_a_supplement_pdf(self):
+        extracted = (
+            "Multilevel Modeling in R, Using the nlme Package. William T. Hoyt and David A. Kenny. "
+            "March 21, 2013. Supplement to Kenny and Hoyt (2009), Multiple levels of analysis in psychotherapy research."
+        )
+        with self._mock_pdf_extractors(extracted):
+            result = AttachmentManager._invalid_pdf_title(
+                b"%PDF-1.7", "Multiple levels of analysis in psychotherapy research"
+            )
+        self.assertEqual(result["code"], "pdf-title-mismatch")
+
+    def test_reordered_cited_title_does_not_validate_a_supplement_pdf(self):
+        extracted = (
+            "Multilevel Modeling in R. Supplement to Kenny and Hoyt (2009): "
+            "Multiple levels of analysis article in psychotherapy research."
+        )
+        with self._mock_pdf_extractors(extracted):
+            result = AttachmentManager._invalid_pdf_title(
+                b"%PDF-1.7", "Multiple levels of analysis in psychotherapy research"
+            )
+        self.assertEqual(result["code"], "pdf-title-mismatch")
+
+    def test_document_title_may_itself_begin_with_supplement_to(self):
+        extracted = "Supplement to a model of memory and attention"
+        with self._mock_pdf_extractors(extracted):
+            result = AttachmentManager._invalid_pdf_title(
+                b"%PDF-1.7", "Supplement to a model of memory and attention"
+            )
+        self.assertIsNone(result)
+
 
 if __name__ == "__main__":
     unittest.main()
