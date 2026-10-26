@@ -908,6 +908,13 @@ class Summarizer:
         for value in values:
             has_chinese = bool(re.search(r"[\u4e00-\u9fff]", value))
             has_eeg_context = bool(re.search(eeg_context_pattern, value, flags=re.IGNORECASE))
+            if has_chinese:
+                value = re.sub(
+                    r"(?<![A-Za-z0-9])pre-potent\s+inhibition(?![A-Za-z0-9])",
+                    " ",
+                    value,
+                    flags=re.IGNORECASE,
+                )
             if has_chinese and has_eeg_context:
                 value = re.sub(band_pattern, " ", value, flags=re.IGNORECASE)
             normalized_values.append(value)
