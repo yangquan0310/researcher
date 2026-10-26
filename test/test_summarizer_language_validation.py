@@ -63,6 +63,13 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
         text = "混淆new liberalism与neoliberalism两种新自由主义概念。"
         self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
 
+    def test_scd_plus_term_in_chinese_prose_is_allowed(self):
+        self.assertFalse(Summarizer._has_untranslated_english_prose(["SCD plus 特征可提高临床研究中阿尔茨海默病病理的可能性。"]))
+        self.assertFalse(Summarizer._has_untranslated_english_prose(["SCD-plus 特征在研究中用于提高可比性。"]))
+
+    def test_scd_plus_exemption_does_not_allow_english_prose(self):
+        self.assertTrue(Summarizer._has_untranslated_english_prose(["SCD plus predicts preclinical Alzheimer's disease."]))
+
     def test_english_prose_about_bilingual_neoliberalism_terms_is_still_rejected(self):
         text = "New liberalism and neoliberalism describe different traditions."
         self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
