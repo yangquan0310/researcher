@@ -59,6 +59,32 @@ class SummarizerTerminologyTests(unittest.TestCase):
         self.assertEqual(result["one_sentence_summary"], "本我推动冲动。")
         self.assertEqual(result["key_points"], ["本我属于人格结构。"])
 
+    def test_corrects_tonic_as_tension_in_eeg_tonic_phasic_context(self):
+        abstract = (
+            "EEG power has tonic and phasic changes. A tonic increase in alpha power "
+            "and a phasic event-related decrease in alpha power are discussed."
+        )
+        response = self._response(
+            "α功率紧张性升高，并伴随事件相关变化。",
+            ["静息时α功率紧张性升高。", "事件相关α功率下降。"],
+        )
+        summarizer = Summarizer({"summarize": {"api_key": "test-key", "model": "deepseek-flash"}})
+
+        with patch("scripts.summarize.summarizer.urllib.request.urlopen", return_value=response):
+            result = summarizer._call_deepseek(abstract)
+
+        self.assertEqual(result["one_sentence_summary"], "α功率持续升高，并伴随事件相关变化。")
+        self.assertEqual(result["key_points"], ["静息时α功率持续升高。", "事件相关α功率下降。"])
+
+    def test_does_not_rewrite_tonic_wording_without_eeg_evidence(self):
+        abstract = "The tonic increase in muscle tension was measured during the task."
+        summary = "肌肉紧张性升高与任务有关。"
+        points = ["记录了任务中的肌肉紧张性变化。"]
+
+        corrected = Summarizer._correct_eeg_tonic_phasic_translation(abstract, summary, points)
+
+        self.assertEqual(corrected, (summary, points))
+
 
 if __name__ == "__main__":
     unittest.main()
