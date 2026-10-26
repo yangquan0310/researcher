@@ -845,6 +845,63 @@ Social relations are a critical element in adaptation and well-being. This artic
         Social relations are a critical element in adaptation and well-being. This article provides an overview of theories, methods, and empirical evidence."""
         self.assertIsNone(Summarizer._unlabelled_front_page_abstract(layout_text, title))
 
+    def test_extracts_kroger_layout_with_keywords_before_lowercase_abstract_label(self):
+        abstract = (
+            "The present study was designed to examine developmental patterns of identity status change through meta-analysis. "
+            "Results from longitudinal studies showed progressive identity status changes were more common than regressive changes. "
+            "Cross-sectional studies showed identity achievement rose over late adolescence and young adulthood."
+        )
+        text = (
+            "Identity status change during adolescence and young adulthood: A meta-analysis\n"
+            "Jane Kroger, Monica Martinussen, and James E. Marcia\n"
+            "Keywords:\nIdentity status\nIdentity development\nYoung adulthood\n"
+            f"abstract\n{abstract}\n"
+            "/C2112009 The Association for Professionals in Services for Adolescents. Published by Elsevier\n"
+            "Ltd. All rights reserved.\n"
+            "Erikson described identity formation as a slow process of ego growth."
+        )
+
+        self.assertEqual(Summarizer._abstract_section(text), abstract)
+
+    def test_extracts_kraut_unlabelled_abstract_before_interleaved_body_text(self):
+        title = "Internet Paradox: A Social Technology That Reduces Social Involvement and Psychological Well-Being"
+        abstract = (
+            "The Internet could change the lives of average citizens as much as did the telephone in the early part of the "
+            "20th century and television in the 1950s and 1960s. Researchers and social critics are debating whether the "
+            "Internet is improving or harming participation in community life and social relationships. This research examined "
+            "the social and psychological impact of the Internet on 169 people in 73 households during their first 1 to 2 years "
+            "online. We used longitudinal data to examine the effects of the Internet on social involvement and psychological "
+            "well-being. Greater Internet use was associated with declines in family communication, smaller social circles, and "
+            "increases in depression and loneliness. These findings have implications for research, public policy, and technology design."
+        )
+        text = (
+            f"{title}\nRobert Kraut, Michael Patterson, Vicki Lundmark, Sara Kiesler, and colleagues\n"
+            "Carnegie Mellon University\n"
+            f"{abstract}\n"
+            "F ifteen years ago, computers were mainly the province of science, engineering, and business.\n"
+            "Many scholars debated whether the Internet would improve or harm social life."
+        )
+
+        self.assertEqual(Summarizer._unlabelled_text_front_page_abstract(text, title), abstract)
+
+    def test_skips_researchgate_author_metadata_before_labeled_abstract_text(self):
+        title = "It’s About Time: How Integral Affect Increases Impatience"
+        abstract = (
+            "Affect is integral to most decisions involving temptation. This investigation uses a delay discounting task to test "
+            "whether integral affect is related to impatient behavior. Across two studies, positive affect changed time perception. "
+            "Participants judged future durations to be longer for options associated with high positive affect. The results suggest "
+            "that time judgment may influence impatient choices without changing discounting itself."
+        )
+        text = (
+            f"{title}\nCorinna Laube and Wouter van den Bos\n"
+            "Max Planck Institute for Human Development, Berlin, Germany\n"
+            f"{abstract}\n"
+            "Keywords: delay discounting, integral affect, time perception, impatience\n"
+            "Imagine the following scenario: You have an important exam coming up tomorrow."
+        )
+
+        self.assertEqual(Summarizer._unlabelled_text_front_page_abstract(text, title), abstract)
+
 
 if __name__ == "__main__":
     unittest.main()
