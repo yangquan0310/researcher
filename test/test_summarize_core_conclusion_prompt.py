@@ -147,8 +147,11 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
             "between sleep quality and depressive symptoms."
         )
         response = {"choices": [{"message": {"content": json.dumps({
-            "one_sentence_summary": "智能手机成瘾与抑郁症状存在间接关联。",
-            "key_points": ["未调整模型中，智能手机成瘾解释了睡眠质量对抑郁症状间接影响的约三分之一。"],
+            "one_sentence_summary": "智能手机成瘾与睡眠质量对抑郁症状具有间接影响。",
+            "key_points": [
+                "未调整模型中，智能手机成瘾解释了睡眠质量对抑郁症状间接影响的约三分之一。",
+                "摘要指出需通过纵向研究进一步探究该关系，以开发有效的预防和治疗方案。",
+            ],
         }, ensure_ascii=False)}}]}
 
         with patch.object(Summarizer, "_deepseek_completion", return_value=response) as complete:
@@ -156,8 +159,16 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
 
         self.assertEqual(complete.call_count, 1)
         self.assertEqual(
+            result["one_sentence_summary"],
+            "智能手机成瘾与睡眠质量对抑郁症状存在模型间接关联。",
+        )
+        self.assertEqual(
             result["key_points"][0],
             "未调整模型中，智能手机成瘾解释了睡眠质量对抑郁症状间接关联的约三分之一。",
+        )
+        self.assertEqual(
+            result["key_points"][1],
+            "摘要指出需通过纵向研究进一步探究该关系，以开发有效的预防和治疗方案。",
         )
 
     def test_observational_mediation_normalizer_does_not_allow_causal_sentence(self):
@@ -170,6 +181,22 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
 
         self.assertEqual(summary, "睡眠质量间接影响抑郁症状。")
         self.assertTrue(Summarizer._has_unsupported_causal_language(evidence, [summary, *points]))
+
+    def test_observational_gate_ignores_prevention_noun_but_not_causal_verb(self):
+        evidence = "Participants completed a cross-sectional survey about health."
+
+        self.assertFalse(
+            Summarizer._has_unsupported_causal_language(
+                evidence,
+                ["未来研究可开发有效的预防和治疗方案。"],
+            )
+        )
+        self.assertTrue(
+            Summarizer._has_unsupported_causal_language(
+                evidence,
+                ["该方案预防了抑郁症状。"],
+            )
+        )
 
     def test_rejects_observational_causal_claim_after_repair_retries(self):
         summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
