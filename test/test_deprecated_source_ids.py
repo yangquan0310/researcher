@@ -2062,6 +2062,32 @@ heoretical structures within cognitive science come in different forms and intro
 
         self.assertEqual(bibliography["isbn"], "9780761921677; 9780761921684")
 
+    def test_summarize_removes_entire_signed_url_query_from_bibliography(self):
+        item = {
+            "key": "ABCDEFGH",
+            "data": {
+                "itemType": "journalArticle",
+                "title": "Example",
+                "url": "https://example.org/paper.pdf?X-Amz-Credential=secret&X-Amz-Signature=private&X-Amz-Expires=60",
+            },
+        }
+
+        bibliography = Summarizer(self.cfg)._bibliography(item)
+
+        self.assertEqual(bibliography["url"], "https://example.org/paper.pdf")
+
+    def test_summarize_removes_auth_query_credentials_but_keeps_public_parameters(self):
+        url = "https://example.org/item?id=123&access_token=private&view=full"
+
+        result = Summarizer._safe_bibliography_url(url)
+
+        self.assertEqual(result, "https://example.org/item?id=123&view=full")
+
+    def test_summarize_removes_url_userinfo_and_preserves_regular_url(self):
+        result = Summarizer._safe_bibliography_url("https://alice:private@example.org/item?view=full#abstract")
+
+        self.assertEqual(result, "https://example.org/item?view=full#abstract")
+
     def test_summarize_splits_comma_separated_authors_stored_in_one_zotero_creator(self):
         item = {
             "key": "ABCDEFGH",

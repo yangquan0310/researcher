@@ -8,6 +8,7 @@
 - 只读返回 JSON 信封；业务字段包括 `yaml`、`bibliography`、`abstract`、`abstract_source`、`abstract_evidence_path`、`one_sentence_summary`、`key_points` 和 `errors`。命令不创建或覆盖 source 页面，也不修改 Zotero。
 - `yaml`、`bibliography`、`one_sentence_summary`、`key_points` 分别对应 source 的 YAML、题录、一句话总结和关键内容；这些是待核验的候选内容，不是已完成的笔记。
 - `bibliography.isbn` 保留 Zotero `ISBN` 字段中的原始分隔形式；内部用于身份匹配的规范化值不得用于替代题录显示值，多种 ISBN 必须保持边界可辨。
+- `bibliography.url` 输出前会移除 URL 中的认证凭据；识别为签名链接时移除整个查询串。脱敏后的链接只作题录提示，不能保证仍可访问。
 
 ## 摘要证据
 

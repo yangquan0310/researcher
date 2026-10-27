@@ -11,6 +11,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 from scripts.utils import WIKI_REPORTS, WIKI_SOURCES, config, frontmatter
 from scripts.manage import WikiSourceManager
@@ -212,6 +213,48 @@ class Summarizer:
         suffix = title_slug or item_key.lower()
         return f"source.zotero-{item_key.lower()}-{suffix}" if title_slug else f"source.zotero-{suffix}"
 
+    @staticmethod
+    def _safe_bibliography_url(value: object) -> str | None:
+        """移除题录 URL 中的认证信息，避免将短期访问凭据返回给调用方。"""
+        raw = str(value or "").strip()
+        if not raw:
+            return None
+        try:
+            parsed = urlsplit(raw)
+        except ValueError:
+            return None
+
+        netloc = parsed.netloc.rsplit("@", 1)[-1]
+        signature_keys = {
+            "signature", "sig", "awsaccesskeyid", "xamzsignature", "xamzcredential",
+            "xamzalgorithm", "xamzdate", "xamzexpires", "xamzsignedheaders",
+            "xgoogsignature", "xgoogcredential", "xgoogdate", "xgoogexpires",
+            "xgoogsignedheaders", "googleaccessid",
+        }
+        credential_keys = {
+            "accesstoken", "auth", "authorization", "bearer", "clientsecret",
+            "credential", "password", "passwd", "secret", "token", "apikey",
+            "xamzsecuritytoken",
+        }
+        query_parts = parsed.query.split("&") if parsed.query else []
+        normalized_keys = [
+            re.sub(r"[^a-z0-9]", "", unquote_plus(part.partition("=")[0]).casefold())
+            for part in query_parts
+        ]
+        if any(key in signature_keys for key in normalized_keys):
+            query = ""
+        else:
+            query = "&".join(
+                part for part, key in zip(query_parts, normalized_keys)
+                if key not in credential_keys
+            )
+
+        fragment = parsed.fragment
+        normalized_fragment = re.sub(r"[^a-z0-9]", "", unquote_plus(fragment).casefold())
+        if any(key in normalized_fragment for key in credential_keys | signature_keys):
+            fragment = ""
+        return urlunsplit((parsed.scheme, netloc, parsed.path, query, fragment))
+
     def _bibliography(self, item: dict) -> dict:
         data = item.get("data") or {}
         identifiers = item.get("identifiers") or {}
@@ -236,7 +279,7 @@ class Summarizer:
             "isbn": str(data.get("ISBN") or identifiers.get("isbn") or "").strip() or None,
             "arxiv": identifiers.get("arxiv") or None,
             "pmid": identifiers.get("pmid") or None,
-            "url": str(data.get("url") or "").strip() or None,
+            "url": self._safe_bibliography_url(data.get("url")),
             "thesis_type": str(data.get("thesisType") or "").strip() or None,
             "zotero_item_key": item.get("key") or None,
             "zotero_citekey": item.get("citekey") or None,
