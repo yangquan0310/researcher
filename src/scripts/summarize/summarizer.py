@@ -643,7 +643,10 @@ class Summarizer:
             r"enhanc(?:e|es|ed|ing)|worsen(?:s|ed|ing)?|prevent(?:s|ed|ing)?|promot(?:e|es|ed|ing)|affect(?:s|ed|ing)?)\b",
             re.IGNORECASE,
         )
-        return any(causal_pattern.search(value) for value in values)
+        non_causal_nouns = re.compile(
+            r"(?:有效的|必要的|可行的)?预防(?:和|与|及)?(?:治疗)?(?:方案|措施|策略|方法|手段)"
+        )
+        return any(causal_pattern.search(non_causal_nouns.sub("", value)) for value in values)
 
     @staticmethod
     def _normalize_observational_mediation_effects(
@@ -663,9 +666,13 @@ class Summarizer:
             r"间接影响的(?=\s*(?:(?:约|约为|接近|约占)\s*)?"
             r"(?:\d+(?:\.\d+)?\s*[％%]|[零一二两三四五六七八九十百]+分之[零一二两三四五六七八九十百]+))"
         )
+        mediation_relation = re.compile(r"具有间接影响")
         return (
-            statistical_percentage.sub("间接关联的", summary),
-            [statistical_percentage.sub("间接关联的", point) for point in points],
+            mediation_relation.sub("存在模型间接关联", statistical_percentage.sub("间接关联的", summary)),
+            [
+                mediation_relation.sub("存在模型间接关联", statistical_percentage.sub("间接关联的", point))
+                for point in points
+            ],
         )
 
     @classmethod
