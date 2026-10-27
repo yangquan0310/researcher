@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import unicodedata
 import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -1005,10 +1006,23 @@ class Summarizer:
             " ",
             text,
         )
-        words = re.findall(r"(?<![A-Za-z])[a-z][a-z'-]{2,}(?![A-Za-z])", text)
+        words = []
+        for match in re.finditer(r"(?<![A-Za-z])[a-z][a-z'-]{2,}(?![A-Za-z])", text):
+            starts_inside_latin_word = (
+                match.start() > 0 and cls._is_unicode_latin_letter(text[match.start() - 1])
+            )
+            ends_inside_latin_word = (
+                match.end() < len(text) and cls._is_unicode_latin_letter(text[match.end()])
+            )
+            if not starts_inside_latin_word and not ends_inside_latin_word:
+                words.append(match.group())
         return list(dict.fromkeys(
             word.casefold() for word in words if word.casefold() not in cls.ENGLISH_NAME_PARTICLES
         ))
+
+    @staticmethod
+    def _is_unicode_latin_letter(character: str) -> bool:
+        return character.isalpha() and "LATIN" in unicodedata.name(character, "")
 
     def _find_source(self, source_id: str) -> Path | None:
         if not self.sources_dir.exists():
