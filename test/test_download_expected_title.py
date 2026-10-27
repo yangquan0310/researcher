@@ -1,8 +1,9 @@
 import sys
+import tempfile
 import unittest
 from types import ModuleType, SimpleNamespace
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -39,6 +40,32 @@ class DownloadExpectedTitleTests(unittest.TestCase):
         ])
         self.assertEqual(args.expected_title, "Verified paper title")
         self.assertEqual(args.referer, "https://example.test/article")
+
+    def test_remote_download_sends_user_agent_and_same_origin_referer(self):
+        with tempfile.TemporaryDirectory() as root:
+            manager = AttachmentManager({"manage": {"wiki_root": root}})
+            response = MagicMock()
+            response.__enter__.return_value = response
+            response.read.return_value = b"%PDF-1.7 test"
+            response.headers = {"Content-Type": "application/pdf"}
+            opener = MagicMock()
+            opener.open.return_value = response
+            with (
+                patch("urllib.request.build_opener", return_value=opener),
+                patch.object(manager, "_invalid_pdf_download", return_value=None),
+                patch.object(manager, "_invalid_pdf_title", return_value=None),
+                patch.object(manager, "_invalid_xml_download", return_value=None),
+            ):
+                result = manager.download(
+                    "https://example.test/paper.pdf",
+                    "raw/papers/paper.pdf",
+                    referer="https://example.test/article",
+                )
+
+        self.assertTrue(result["success"], result)
+        request = opener.open.call_args.args[0]
+        self.assertEqual(request.get_header("User-agent"), "Mozilla/5.0")
+        self.assertEqual(request.get_header("Referer"), "https://example.test/article")
 
     def test_invalid_expected_title_is_rejected(self):
         result = AttachmentManager._invalid_pdf_title(b"%PDF-1.7", "   ")
