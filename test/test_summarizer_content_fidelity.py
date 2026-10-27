@@ -37,6 +37,12 @@ class SummaryContentFidelityTests(unittest.TestCase):
 
         self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
 
+    def test_accepts_a_second_or_two_paraphrased_as_one_or_two_seconds(self):
+        evidence = "The percept remains visible for a second or two."
+        generated = ["该表象可持续一两秒。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
     def test_accepts_supported_calendar_year_range(self):
         evidence = "Studies published between 1993 and 1996 were reviewed."
         generated = ["研究回顾了1995年发表的研究。"]
@@ -108,6 +114,21 @@ class SummaryContentFidelityTests(unittest.TestCase):
         generated = ["被试中三分之一为全日制学生。"]
 
         self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_does_not_treat_hrsd_score_ranges_as_minutes(self):
+        evidence = (
+            "Depression severity was classified by HRSD scores: mild-moderate (14-19), "
+            "severe (20-23), and very severe (24 or higher)."
+        )
+        generated = ["HRSD评分区间分别为14–19分、20–23分和24分以上。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_still_checks_minutes_near_scale_score_context(self):
+        evidence = "Participants completed the HRSD scale."
+        generated = ["HRSD评分后，参与者等待30分。"]
+
+        self.assertTrue(Summarizer._has_unsupported_time_quantities(evidence, generated))
 
     def test_accepts_chinese_prior_year_as_equivalent_to_year_prior(self):
         evidence = "Most others were employed full-time during the year prior to the course."

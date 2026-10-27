@@ -152,6 +152,8 @@ python skills/scripts/main.py manage summarize --item-key RM4V9XK8
 
 ### 单篇摘要 JSON
 
+- 中文“分”只有在时间语境中才按分钟校验；同一句明确讨论量表、评分或分数区间（如 HRSD 14–19 分、20–23 分）时按量表分值处理。明确时长单位“分钟”仍须照常校验。英语 “a second or two” 与中文“一两秒”等约数表达按两个候选时长值提取，避免把量词拼接成一个数值。
+
 - 运行 `manage summarize --item-key <key>`；可用 `--abstract` 提供已核验摘要。命令只读，不创建或覆盖 source 页面。
 - 返回 JSON 信封及 `yaml`、`bibliography`、`abstract`、`one_sentence_summary`、`key_points`；分别用于 source 的 YAML、题录、一句话总结和关键内容。
 - 摘要证据优先取已核验的输入或 Zotero `abstractNote`；缺失、疑似截断或乱码时，从唯一绑定 source 的 `raw_path` 提取 PDF、TXT 或 BioC/JATS XML，并记录证据路径。必要时才尝试 PDF OCR。
