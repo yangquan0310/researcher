@@ -659,7 +659,10 @@ class Summarizer:
         if not mediation_evidence or not observational_design:
             return summary, points
 
-        statistical_percentage = re.compile(r"间接影响的(?=\s*\d+(?:\.\d+)?\s*%)")
+        statistical_percentage = re.compile(
+            r"间接影响的(?=\s*(?:(?:约|约为|接近|约占)\s*)?"
+            r"(?:\d+(?:\.\d+)?\s*[％%]|[零一二两三四五六七八九十百]+分之[零一二两三四五六七八九十百]+))"
+        )
         return (
             statistical_percentage.sub("间接关联的", summary),
             [statistical_percentage.sub("间接关联的", point) for point in points],
