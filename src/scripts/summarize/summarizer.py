@@ -958,6 +958,10 @@ class Summarizer:
     def _untranslated_english_words(cls, values: list[str]) -> list[str]:
         band_pattern = r"(?<![A-Za-z0-9])(?:alpha|beta|theta|delta)(?![A-Za-z0-9])"
         eeg_context_pattern = r"脑电|EEG|波段|频带|频段|频率|功率|振荡|节律"
+        has_5httlpr_context = any(
+            re.search(r"5[-‐‑‒–— ]?HTTLPR", value, flags=re.IGNORECASE)
+            for value in values
+        )
         normalized_values = []
         for value in values:
             has_chinese = bool(re.search(r"[\u4e00-\u9fff]", value))
@@ -966,6 +970,21 @@ class Summarizer:
                 value = re.sub(
                     r"(?<![A-Za-z0-9])pre-potent\s+inhibition(?![A-Za-z0-9])|前\s*potent\s*抑制",
                     " ",
+                    value,
+                    flags=re.IGNORECASE,
+                )
+
+                def is_genotype_label(match: re.Match[str]) -> bool:
+                    context = value[max(0, match.start() - 36):min(len(value), match.end() + 36)]
+                    return has_5httlpr_context and bool(re.search(
+                        r"5[-‐‑‒–— ]?HTTLPR|基因型|等位基因|纯合|长等位|短等位|组|型",
+                        context,
+                        flags=re.IGNORECASE,
+                    ))
+
+                value = re.sub(
+                    r"(?<![A-Za-z0-9])lala(?![A-Za-z0-9])",
+                    lambda match: " " if is_genotype_label(match) else match.group(),
                     value,
                     flags=re.IGNORECASE,
                 )
