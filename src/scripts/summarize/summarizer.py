@@ -771,9 +771,25 @@ class Summarizer:
                     if unit in {"year", "years"} and 1000 <= amount <= 2199 and amount.is_integer():
                         continue
                     quantities.add(round(amount * cls.TIME_UNIT_SECONDS[unit]))
+        for match in re.finditer(
+            r"\b(?P<unit>second|minute|hour|day|week|month|year)\s+or\s+two\b",
+            text,
+            re.IGNORECASE,
+        ):
+            unit_seconds = cls.TIME_UNIT_SECONDS[match.group("unit").casefold()]
+            quantities.update((unit_seconds, 2 * unit_seconds))
 
         chinese_pattern = re.compile(
             r"(?P<amount>\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百]+)\s*(?P<unit>秒钟|秒|分钟|分(?!别|之)|小时|钟头|天|日|星期|礼拜|周|个月|月|年(?!级|龄))"
+        )
+        score_context_pattern = re.compile(
+            r"\b(?:HRSD|HAM-?D|CES-D|SDS|BDI)\b|量表|评分|分数|得分|severity\s+scores?",
+            re.IGNORECASE,
+        )
+        duration_context_pattern = re.compile(
+            r"持续|等待|等候|间隔|经过|历时|耗时|用时|时长|随访|期间|"
+            r"\b(?:for|during|after|before|lasted|follow-up)\b",
+            re.IGNORECASE,
         )
         calendar_month_spans = [
             match.span()
@@ -783,10 +799,37 @@ class Summarizer:
             )
         ]
         for match in chinese_pattern.finditer(text):
+            if match.group("unit") == "分":
+                sentence_start = max(
+                    (text.rfind(boundary, 0, match.start()) for boundary in "。！？；;!?"),
+                    default=-1,
+                ) + 1
+                sentence_ends = [
+                    position
+                    for boundary in "。！？；;!?"
+                    if (position := text.find(boundary, match.end())) >= 0
+                ]
+                sentence_end = min(sentence_ends, default=len(text))
+                context_start = max(sentence_start, match.start() - 48)
+                context_end = min(sentence_end, match.end() + 12)
+                nearby_start = max(sentence_start, match.start() - 12)
+                nearby_end = min(sentence_end, match.end() + 12)
+                if (
+                    score_context_pattern.search(text[context_start:context_end])
+                    and not duration_context_pattern.search(text[nearby_start:nearby_end])
+                ):
+                    continue
             if match.group("unit") == "月" and any(
                 start <= match.start() and match.end() <= end
                 for start, end in calendar_month_spans
             ):
+                continue
+            if re.fullmatch(r"[一两三四五六七八九]{2}", match.group("amount")):
+                unit_seconds = cls.TIME_UNIT_SECONDS[match.group("unit")]
+                quantities.update(
+                    round(cls._parse_quantity_number(digit) * unit_seconds)
+                    for digit in match.group("amount")
+                )
                 continue
             amount = cls._parse_quantity_number(match.group("amount"))
             if match.group("unit") == "年" and amount is not None and 1000 <= amount <= 2199 and amount.is_integer():
