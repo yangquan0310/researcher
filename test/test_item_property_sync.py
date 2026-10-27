@@ -429,13 +429,42 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertTrue(result["consistent"])
         self.assertEqual(result["items"][0]["changes"], {})
 
-    def test_pull_does_not_clear_source_when_zotero_field_is_empty(self):
-        self.item["data"]["DOI"] = ""
+    def test_pull_writes_non_conflicting_fields_when_zotero_field_is_empty(self):
+        original = self.source.read_text(encoding="utf-8")
+        self.source.write_text(
+            original.replace("title: Old title", "title: New title")
+            .replace("zotero_publication_title: Old Journal\n", "")
+            .replace("zotero_doi: 10.1234/old", "zotero_doi: 10.1234/new")
+            .replace("zotero_doi:", "zotero_issn: 1671-6981\nzotero_doi:"),
+            encoding="utf-8",
+        )
+        self.item["data"].update({
+            "publicationTitle": "心理科学",
+            "volume": "38",
+            "issue": "6",
+            "pages": "1445-1451",
+            "ISSN": "",
+        })
+
+        preview = self.manager.pull(source_file="sources/example.md")
+        self.assertTrue(preview["success"], preview)
+        self.assertFalse(preview["consistent"])
+        self.assertEqual(preview["conflicts"][0]["field"], "zotero_issn")
+        self.assertEqual(preview["stats"]["fields_changed"], 4)
+
         result = self.manager.pull(source_file="sources/example.md", yes=True, dry_run=False)
-        self.assertFalse(result["success"])
-        self.assertEqual(result["errors"][0]["code"], "unresolved-empty-zotero-fields")
+        self.assertTrue(result["success"], result)
+        self.assertFalse(result["dry_run"])
+        self.assertFalse(result["consistent"])
+        self.assertEqual(result["conflicts"][0]["field"], "zotero_issn")
+        self.assertEqual(result["stats"], {"fields_changed": 4, "written": True})
         meta, _ = frontmatter(self.source.read_text(encoding="utf-8"))
-        self.assertEqual(meta["zotero_doi"], "10.1234/old")
+        self.assertEqual(meta["zotero_issn"], "1671-6981")
+        self.assertEqual(meta["zotero_publication_title"], "心理科学")
+        self.assertEqual(meta["zotero_volume"], "38")
+        self.assertEqual(meta["zotero_issue"], "6")
+        self.assertEqual(meta["zotero_pages"], "1445-1451")
+        self.assertEqual(meta["zotero_doi"], "10.1234/new")
 
     def test_push_previews_item_fields_without_writing(self):
         result = self.manager.push(source_file="sources/example.md")
