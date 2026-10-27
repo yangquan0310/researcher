@@ -269,6 +269,40 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "config.json 的 summarize.model"):
             summarizer._call_deepseek("已核验摘要")
 
+    def test_allows_lala_as_5httlpr_genotype_in_chinese_prose(self):
+        text = "结果显示，5-HTTLPR 基因型中的 lala 纯合组更易受框架效应影响。"
+        self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_lala_genotype_label_exemption_does_not_allow_english_prose(self):
+        text = "5-HTTLPR 基因型中的 lala homozygotes showed stronger framing effects。"
+        self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_lala_without_genotype_context_is_not_exempt(self):
+        text = "研究将 lala 作为实验标签，并分析后续结果。"
+        self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_lala_is_not_exempt_for_other_genotype_without_5httlpr(self):
+        text = "研究比较了 lala 纯合型并分析后续结果。"
+        self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
+    def test_chinese_summary_with_5httlpr_genotype_does_not_trigger_retry(self):
+        content = json.dumps({
+            "one_sentence_summary": "研究发现，5-HTTLPR 的 ss 组比 lala 纯合组更易受框架效应影响。",
+            "key_points": [
+                "研究比较短等位基因和长等位基因纯合者。",
+                "lala 组表现出不同的杏仁核反应。",
+                "结果涉及收益与损失框架下的选择。",
+            ],
+        }, ensure_ascii=False)
+        response = {"choices": [{"message": {"content": content}}]}
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+
+        with patch.object(Summarizer, "_deepseek_completion", return_value=response) as completion:
+            result = summarizer._call_deepseek("English source abstract")
+
+        self.assertEqual(completion.call_count, 1)
+        self.assertIn("lala", json.dumps(result, ensure_ascii=False))
+
 
 if __name__ == "__main__":
     unittest.main()
