@@ -148,7 +148,7 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         )
         response = {"choices": [{"message": {"content": json.dumps({
             "one_sentence_summary": "智能手机成瘾与抑郁症状存在间接关联。",
-            "key_points": ["未调整模型中，智能手机成瘾解释了睡眠质量对抑郁症状间接影响的36.5%。"],
+            "key_points": ["未调整模型中，智能手机成瘾解释了睡眠质量对抑郁症状间接影响的约三分之一。"],
         }, ensure_ascii=False)}}]}
 
         with patch.object(Summarizer, "_deepseek_completion", return_value=response) as complete:
@@ -157,7 +157,7 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         self.assertEqual(complete.call_count, 1)
         self.assertEqual(
             result["key_points"][0],
-            "未调整模型中，智能手机成瘾解释了睡眠质量对抑郁症状间接关联的36.5%。",
+            "未调整模型中，智能手机成瘾解释了睡眠质量对抑郁症状间接关联的约三分之一。",
         )
 
     def test_observational_mediation_normalizer_does_not_allow_causal_sentence(self):
