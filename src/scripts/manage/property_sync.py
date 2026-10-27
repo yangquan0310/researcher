@@ -288,8 +288,6 @@ class ItemPropertySync:
                 conflicts.append({"field": source_field, "issue": "zotero-field-empty", "message": "Zotero 为空；未清除 source 已有值"})
         changes = {field: {"before": meta.get(field), "after": value} for field, value in proposed.items() if not self._same_value(meta.get(field), value)}
         preview = {"file": row["file"], "zotero_item_key": row["zotero_item_key"], "changes": changes}
-        if conflicts and yes and not dry_run:
-            return {"success": False, "action": "pull", "dry_run": True, "consistent": False, "items": [preview], "conflicts": conflicts, "errors": [{"code": "unresolved-empty-zotero-fields", "message": "先裁定 Zotero 空字段与 source 已有值的冲突"}]}
         written = bool(changes and yes and not dry_run)
         if written:
             self._write_source_fields(path, {field: change["after"] for field, change in changes.items()})

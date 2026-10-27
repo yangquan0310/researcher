@@ -257,6 +257,8 @@ python src/scripts/main.py manage add --item-key TSGZHJMK --overwrite --no-fullt
 
 从 Zotero 顶层书目条目拉取已映射属性，更新唯一绑定的 `sources/` 页 YAML。默认只预览；指定 `--yes` 才写入。不会覆盖 source 正文、Zotero 子笔记或附件。
 
+Zotero 对应字段为空而 source 已有值时，pull 保留 source 原值并报告该字段冲突；`--yes` 仍可写入其他无冲突字段。该次结果保留冲突并返回 `consistent: false`，供后续逐字段核对。
+
 ### 参数
 
 | 参数 | 类型 | 必填 | 默认值 | 说明 |
