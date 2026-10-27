@@ -613,7 +613,7 @@ class Summarizer:
     @classmethod
     def _has_unsupported_causal_language(cls, evidence: str, values: list[str]) -> bool:
         observational_design = re.search(
-            r"\b(?:cross[\s-]?sectional|observational|correlational)\b|"
+            r"\b(?:cross[\s-]?sectional|observational|correlational)\s+(?:study|research|design|survey)\b|"
             r"\b(?:survey|questionnaire)[\s-]+(?:based|study|research|design)\b|"
             r"\b(?:conducted|administered|completed|distributed|collected)\s+"
             r"(?:a\s+|an\s+|the\s+)?(?:cross[\s-]?sectional\s+)?(?:survey|questionnaire)\b|"
