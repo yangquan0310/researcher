@@ -43,6 +43,18 @@ class SummaryContentFidelityTests(unittest.TestCase):
 
         self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
 
+    def test_accepts_years_from_parenthetical_author_citation(self):
+        evidence = "Gray (1976, 1982) described the BIS theory, which evolved over the past 30 years."
+        generated = ["Gray于1976年和1982年提出BIS理论，该理论过去30年持续演变。"]
+
+        self.assertFalse(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
+    def test_parenthetical_author_citation_does_not_allow_unlisted_year(self):
+        evidence = "Gray (1976, 1982) described the BIS theory."
+        generated = ["Gray于1984年提出BIS理论。"]
+
+        self.assertTrue(Summarizer._has_unsupported_time_quantities(evidence, generated))
+
     def test_still_rejects_calendar_year_outside_supported_range(self):
         evidence = "Studies published between 1993 and 1996 were reviewed."
         generated = ["研究回顾了1998年发表的研究。"]
