@@ -8,6 +8,7 @@
 - 只读返回 JSON 信封；业务字段包括 `yaml`、`bibliography`、`abstract`、`abstract_source`、`abstract_evidence_path`、`one_sentence_summary`、`key_points` 和 `errors`。命令不创建或覆盖 source 页面，也不修改 Zotero。
 - `yaml`、`bibliography`、`one_sentence_summary`、`key_points` 分别对应 source 的 YAML、题录、一句话总结和关键内容；这些是待核验的候选内容，不是已完成的笔记。
 - `bibliography.isbn` 保留 Zotero `ISBN` 字段中的原始分隔形式；内部用于身份匹配的规范化值不得用于替代题录显示值，多种 ISBN 必须保持边界可辨。
+- `bibliography.url` 输出前会移除 URL 中的认证凭据；识别为签名链接时移除整个查询串。脱敏后的链接只作题录提示，不能保证仍可访问。
 
 ## 摘要证据
 
@@ -27,6 +28,8 @@
 - PDF 字体映射残留（例如 `/H` 后紧接异常长数字串）视为疑似 OCR/字符映射损坏，不得将该摘要交给模型补猜数字；解析器应尝试可用 OCR，若仍没有干净摘要则结构化失败。
 
 ## 生成与类型
+
+- 中文“分”只有在时间语境中才按分钟校验；同一句明确讨论量表、评分或分数区间（如 HRSD 14–19 分、20–23 分）时按量表分值处理。明确时长单位“分钟”仍须照常校验。英语 “a second or two” 与中文“一两秒”等约数表达按两个候选时长值提取，避免把量词拼接成一个数值。
 
 - 摘要服务由 `config.json` 的 `summarize` 组配置，密钥使用 `SUMMARIZE_API_KEY`；不使用旧式专属变量名。`summarize.max_tokens` 配置单次摘要请求的最大生成 token 数，默认 `100000`；`summarize.thinking_enabled` 控制是否开启模型思考模式，默认 `false`。
 - 提示模型将一句话总结控制在约 60 字，代码硬性检查不超过 80 字；提示模型列出 3–7 条关键内容，代码最多保留 7 条，但不强制最少 3 条。保留范围、数量修饰和不确定性，不补造原摘要未给出的结果。

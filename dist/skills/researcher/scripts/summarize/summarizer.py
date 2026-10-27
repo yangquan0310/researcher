@@ -11,6 +11,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 from scripts.utils import WIKI_REPORTS, WIKI_SOURCES, config, frontmatter
 from scripts.manage import WikiSourceManager
@@ -212,6 +213,48 @@ class Summarizer:
         suffix = title_slug or item_key.lower()
         return f"source.zotero-{item_key.lower()}-{suffix}" if title_slug else f"source.zotero-{suffix}"
 
+    @staticmethod
+    def _safe_bibliography_url(value: object) -> str | None:
+        """移除题录 URL 中的认证信息，避免将短期访问凭据返回给调用方。"""
+        raw = str(value or "").strip()
+        if not raw:
+            return None
+        try:
+            parsed = urlsplit(raw)
+        except ValueError:
+            return None
+
+        netloc = parsed.netloc.rsplit("@", 1)[-1]
+        signature_keys = {
+            "signature", "sig", "awsaccesskeyid", "xamzsignature", "xamzcredential",
+            "xamzalgorithm", "xamzdate", "xamzexpires", "xamzsignedheaders",
+            "xgoogsignature", "xgoogcredential", "xgoogdate", "xgoogexpires",
+            "xgoogsignedheaders", "googleaccessid",
+        }
+        credential_keys = {
+            "accesstoken", "auth", "authorization", "bearer", "clientsecret",
+            "credential", "password", "passwd", "secret", "token", "apikey",
+            "xamzsecuritytoken",
+        }
+        query_parts = parsed.query.split("&") if parsed.query else []
+        normalized_keys = [
+            re.sub(r"[^a-z0-9]", "", unquote_plus(part.partition("=")[0]).casefold())
+            for part in query_parts
+        ]
+        if any(key in signature_keys for key in normalized_keys):
+            query = ""
+        else:
+            query = "&".join(
+                part for part, key in zip(query_parts, normalized_keys)
+                if key not in credential_keys
+            )
+
+        fragment = parsed.fragment
+        normalized_fragment = re.sub(r"[^a-z0-9]", "", unquote_plus(fragment).casefold())
+        if any(key in normalized_fragment for key in credential_keys | signature_keys):
+            fragment = ""
+        return urlunsplit((parsed.scheme, netloc, parsed.path, query, fragment))
+
     def _bibliography(self, item: dict) -> dict:
         data = item.get("data") or {}
         identifiers = item.get("identifiers") or {}
@@ -236,7 +279,7 @@ class Summarizer:
             "isbn": str(data.get("ISBN") or identifiers.get("isbn") or "").strip() or None,
             "arxiv": identifiers.get("arxiv") or None,
             "pmid": identifiers.get("pmid") or None,
-            "url": str(data.get("url") or "").strip() or None,
+            "url": self._safe_bibliography_url(data.get("url")),
             "thesis_type": str(data.get("thesisType") or "").strip() or None,
             "zotero_item_key": item.get("key") or None,
             "zotero_citekey": item.get("citekey") or None,
@@ -771,9 +814,25 @@ class Summarizer:
                     if unit in {"year", "years"} and 1000 <= amount <= 2199 and amount.is_integer():
                         continue
                     quantities.add(round(amount * cls.TIME_UNIT_SECONDS[unit]))
+        for match in re.finditer(
+            r"\b(?P<unit>second|minute|hour|day|week|month|year)\s+or\s+two\b",
+            text,
+            re.IGNORECASE,
+        ):
+            unit_seconds = cls.TIME_UNIT_SECONDS[match.group("unit").casefold()]
+            quantities.update((unit_seconds, 2 * unit_seconds))
 
         chinese_pattern = re.compile(
             r"(?P<amount>\d+(?:\.\d+)?|[零〇一二两三四五六七八九十百]+)\s*(?P<unit>秒钟|秒|分钟|分(?!别|之)|小时|钟头|天|日|星期|礼拜|周|个月|月|年(?!级|龄))"
+        )
+        score_context_pattern = re.compile(
+            r"\b(?:HRSD|HAM-?D|CES-D|SDS|BDI)\b|量表|评分|分数|得分|severity\s+scores?",
+            re.IGNORECASE,
+        )
+        duration_context_pattern = re.compile(
+            r"持续|等待|等候|间隔|经过|历时|耗时|用时|时长|随访|期间|"
+            r"\b(?:for|during|after|before|lasted|follow-up)\b",
+            re.IGNORECASE,
         )
         calendar_month_spans = [
             match.span()
@@ -783,10 +842,37 @@ class Summarizer:
             )
         ]
         for match in chinese_pattern.finditer(text):
+            if match.group("unit") == "分":
+                sentence_start = max(
+                    (text.rfind(boundary, 0, match.start()) for boundary in "。！？；;!?"),
+                    default=-1,
+                ) + 1
+                sentence_ends = [
+                    position
+                    for boundary in "。！？；;!?"
+                    if (position := text.find(boundary, match.end())) >= 0
+                ]
+                sentence_end = min(sentence_ends, default=len(text))
+                context_start = max(sentence_start, match.start() - 48)
+                context_end = min(sentence_end, match.end() + 12)
+                nearby_start = max(sentence_start, match.start() - 12)
+                nearby_end = min(sentence_end, match.end() + 12)
+                if (
+                    score_context_pattern.search(text[context_start:context_end])
+                    and not duration_context_pattern.search(text[nearby_start:nearby_end])
+                ):
+                    continue
             if match.group("unit") == "月" and any(
                 start <= match.start() and match.end() <= end
                 for start, end in calendar_month_spans
             ):
+                continue
+            if re.fullmatch(r"[一两三四五六七八九]{2}", match.group("amount")):
+                unit_seconds = cls.TIME_UNIT_SECONDS[match.group("unit")]
+                quantities.update(
+                    round(cls._parse_quantity_number(digit) * unit_seconds)
+                    for digit in match.group("amount")
+                )
                 continue
             amount = cls._parse_quantity_number(match.group("amount"))
             if match.group("unit") == "年" and amount is not None and 1000 <= amount <= 2199 and amount.is_integer():
