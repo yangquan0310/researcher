@@ -630,7 +630,9 @@ class AttachmentManager:
         try:
             for attempt in range(3):
                 try:
-                    headers = {"Referer": referer} if referer else {}
+                    headers = {"User-Agent": "Mozilla/5.0"}
+                    if referer:
+                        headers["Referer"] = referer
                     request = urllib.request.Request(remote_url, headers=headers)
                     opener = self._remote_url_auth_opener(remote_url, scope_referer=bool(referer))
                     if referer and opener is None:
