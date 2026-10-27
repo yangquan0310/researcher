@@ -140,6 +140,37 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         self.assertIn("只修正用户指出的具体问题", repair_system)
         self.assertNotIn("不得改变结论、范围或事实", repair_system)
 
+    def test_normalizes_mediation_percentage_without_causal_retry(self):
+        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        abstract = (
+            "This cross-sectional study tested whether smartphone addiction mediates the association "
+            "between sleep quality and depressive symptoms."
+        )
+        response = {"choices": [{"message": {"content": json.dumps({
+            "one_sentence_summary": "智能手机成瘾与抑郁症状存在间接关联。",
+            "key_points": ["未调整模型中，智能手机成瘾解释了睡眠质量对抑郁症状间接影响的36.5%。"],
+        }, ensure_ascii=False)}}]}
+
+        with patch.object(Summarizer, "_deepseek_completion", return_value=response) as complete:
+            result = summarizer._call_deepseek(abstract)
+
+        self.assertEqual(complete.call_count, 1)
+        self.assertEqual(
+            result["key_points"][0],
+            "未调整模型中，智能手机成瘾解释了睡眠质量对抑郁症状间接关联的36.5%。",
+        )
+
+    def test_observational_mediation_normalizer_does_not_allow_causal_sentence(self):
+        evidence = "This cross-sectional study tested mediation between sleep quality and depression."
+        summary, points = Summarizer._normalize_observational_mediation_effects(
+            evidence,
+            "睡眠质量间接影响抑郁症状。",
+            ["睡眠质量间接影响抑郁症状。"],
+        )
+
+        self.assertEqual(summary, "睡眠质量间接影响抑郁症状。")
+        self.assertTrue(Summarizer._has_unsupported_causal_language(evidence, [summary, *points]))
+
     def test_rejects_observational_causal_claim_after_repair_retries(self):
         summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
         abstract = "Participants completed a cross-sectional survey of psychological capital and anxiety."
