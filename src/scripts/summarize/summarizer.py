@@ -690,6 +690,13 @@ class Summarizer:
             int(match.group("marked") or match.group("contextual"))
             for match in calendar_year_pattern.finditer(text)
         }
+        citation_year_pattern = re.compile(
+            r"\(\s*((?:1\d{3}|20\d{2}|21\d{2})(?:\s*[,;]\s*(?:1\d{3}|20\d{2}|21\d{2}))*)\s*\)"
+        )
+        for match in citation_year_pattern.finditer(text):
+            calendar_years.update(
+                int(year) for year in re.findall(r"(?:1\d{3}|20\d{2}|21\d{2})", match.group(1))
+            )
         month_names = (
             r"Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
             r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?"
