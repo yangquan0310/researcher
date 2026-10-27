@@ -28,6 +28,15 @@ class SummarizerLanguageValidationTests(unittest.TestCase):
         text = "tidytext provides tools for text analysis."
         self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
 
+    def test_unicode_latin_names_are_not_split_into_english_suffixes(self):
+        for name in ("Eskişehir", "İstanbul", "Göteborg", "Örebro"):
+            with self.subTest(name=name):
+                self.assertFalse(Summarizer._has_untranslated_english_prose([f"研究在{name}地区开展。"]))
+
+    def test_english_prose_after_unicode_latin_names_is_still_rejected(self):
+        text = "Eskişehir students completed the survey."
+        self.assertTrue(Summarizer._has_untranslated_english_prose([text]))
+
     def test_software_names_are_allowed_in_chinese_prose_without_classifier(self):
         text = "作者提供了 lavaan（R）和 Mplus 的注释代码。"
         self.assertFalse(Summarizer._has_untranslated_english_prose([text]))
