@@ -379,6 +379,7 @@ class Summarizer:
         timeout = int(settings.get("timeout") or 60)
         raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, payload)
         summary, points = self._parse_deepseek_summary(raw)
+        summary, points = self._normalize_observational_mediation_effects(abstract, summary, points)
         summary, points = self._translate_known_statistical_terms(summary, points)
         language_repair_attempts = 0
         final_language_repair_attempts = 0
@@ -472,6 +473,7 @@ class Summarizer:
             ]
             raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, repair_payload)
             summary, points = self._parse_deepseek_summary(raw)
+            summary, points = self._normalize_observational_mediation_effects(abstract, summary, points)
             summary, points = self._translate_known_statistical_terms(summary, points)
             if needs_language_repair and language_repair_attempts < self.LANGUAGE_REPAIR_RETRIES:
                 language_repair_attempts += 1
@@ -524,6 +526,7 @@ class Summarizer:
             ]
             raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, final_payload)
             summary, points = self._parse_deepseek_summary(raw)
+            summary, points = self._normalize_observational_mediation_effects(abstract, summary, points)
             summary, points = self._translate_known_statistical_terms(summary, points)
 
         if self._has_untranslated_english_prose([summary, *points]):
@@ -548,6 +551,7 @@ class Summarizer:
             ]
             raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, translation_payload)
             summary, points = self._parse_deepseek_summary(raw)
+            summary, points = self._normalize_observational_mediation_effects(abstract, summary, points)
             summary, points = self._translate_known_statistical_terms(summary, points)
 
         if self._has_untranslated_english_prose([summary, *points]):
@@ -640,6 +644,26 @@ class Summarizer:
             re.IGNORECASE,
         )
         return any(causal_pattern.search(value) for value in values)
+
+    @staticmethod
+    def _normalize_observational_mediation_effects(
+        evidence: str, summary: str, points: list[str]
+    ) -> tuple[str, list[str]]:
+        mediation_evidence = re.search(r"\bmediat(?:e|ed|es|ion|ing)\b|中介", evidence, re.IGNORECASE)
+        observational_design = re.search(
+            r"\b(?:cross[\s-]?sectional|observational|correlational)\s+(?:study|research|design|survey)\b|"
+            r"横断面(?:研究|调查)|观察性研究|相关性研究|问卷调查(?:研究|数据|样本)|调查问卷(?:研究|数据|样本)",
+            evidence,
+            re.IGNORECASE,
+        )
+        if not mediation_evidence or not observational_design:
+            return summary, points
+
+        statistical_percentage = re.compile(r"间接影响的(?=\s*\d+(?:\.\d+)?\s*%)")
+        return (
+            statistical_percentage.sub("间接关联的", summary),
+            [statistical_percentage.sub("间接关联的", point) for point in points],
+        )
 
     @classmethod
     def _extract_time_quantities(cls, text: str) -> set[int]:
