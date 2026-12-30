@@ -44,14 +44,40 @@ def cmd_search(args, cfg):
     mgr = SearchManager(cfg)
     kwargs = {
         "keyword": args.keyword,
-        "limit": args.limit,
         "year_min": args.year_min,
         "year_max": args.year_max,
     }
-    if args.source:
+    if args.source is not None:
         kwargs["source"] = args.source
-    elif args.sources:
-        kwargs["sources"] = args.sources.split(",")
+    elif args.sources is not None:
+        kwargs["sources"] = [name.strip() for name in args.sources.split(",")]
+    if args.limit is not None:
+        if args.limit < 1:
+            raise ValueError("结果数须为正整数")
+        kwargs["limit"] = args.limit
+    if args.year_min is not None and args.year_max is not None and args.year_min > args.year_max:
+        raise ValueError("起始年份不能晚于结束年份")
+    if args.keyword is not None and not args.keyword.strip():
+        raise ValueError("关键词不能为空")
+    if args.source != "wanfang":
+        if args.vector or any(v is not None for v in (args.doc_id, args.collection, args.collections, args.start)):
+            raise ValueError("万方专用参数需要 --source wanfang")
+    elif args.doc_id is not None:
+        if not args.doc_id.strip() or not args.collection or args.vector or any(
+            v is not None for v in (args.collections, args.start, args.year_min, args.year_max)
+        ):
+            raise ValueError("万方详情请同时指定 --collection 和 --doc-id，不可与检索条件混用")
+        kwargs.update(doc_id=args.doc_id.strip(), collection=args.collection.strip())
+    else:
+        if args.collection is not None:
+            raise ValueError("--collection 仅用于详情，检索请用 --collections")
+        if args.vector and any(v is not None for v in (args.start, args.year_min, args.year_max)):
+            raise ValueError("万方语义检索不支持起始位置和年份筛选")
+        if args.collections is not None:
+            kwargs["collections"] = [name.strip() for name in args.collections.split(",")]
+        if args.start is not None:
+            kwargs["start"] = args.start
+        kwargs["vector"] = args.vector
     return mgr.search(**kwargs)
 
 
@@ -175,10 +201,17 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="module", required=True, parser_class=JsonArgumentParser)
 
     p = sub.add_parser("search", help="文献检索")
-    p.add_argument("--keyword", required=True)
-    p.add_argument("--source", help="cnki/semantic_scholar/google_scholar/arxiv")
-    p.add_argument("--sources", help="多源，逗号分隔")
-    p.add_argument("--limit", type=int, default=20)
+    query = p.add_mutually_exclusive_group(required=True)
+    query.add_argument("--keyword", help="检索关键词或自然语言问题")
+    query.add_argument("--doc-id", help="万方文献 ID，配合 --collection 查询详情")
+    source = p.add_mutually_exclusive_group()
+    source.add_argument("--source", choices=("wanfang", "semantic_scholar", "arxiv"))
+    source.add_argument("--sources", help="多个来源，逗号分隔")
+    p.add_argument("--collection", help="万方详情的单个资源库名")
+    p.add_argument("--collections", help="万方检索的资源库名，逗号分隔")
+    p.add_argument("--vector", action="store_true", help="万方全文语义检索")
+    p.add_argument("--start", type=int, help="万方关键词检索偏移量，从 0 开始")
+    p.add_argument("--limit", type=int, help="每个来源的结果数上限")
     p.add_argument("--year-min", type=int)
     p.add_argument("--year-max", type=int)
     p.set_defaults(handler=cmd_search)

@@ -4,7 +4,7 @@
 
 ## 能力边界
 
-- 外部检索：通过 Jina、Exa、Tavily MCP 发现网页与研究线索，并用 Semantic Scholar 检索和核验论文与引用元数据。
+- 外部检索：通过 Jina、Exa、Tavily MCP 发现网页与研究线索，通过万方、Semantic Scholar 和 arXiv 检索学术文献。
 - 本地知识库管理：通过 Zotero Web API 读取条目、笔记与全文索引，并对齐已绑定 source 的条目属性；维护 `wiki/` 下的来源、综合笔记、概念、实体、报告和原始附件。
 - 附件传递：坚果云通过 HTTPS WebDAV 传递普通文件，并保存 Zotero 存储型附件的 `.zip/.prop` 包；下载统一保存至 `wiki/raw/`。
 - 笔记内容操作：使用 Obsidian CLI 读取、创建、编辑 Markdown 笔记及其属性、标签、任务和链接。
@@ -36,6 +36,7 @@
 | `EXA_API_KEY` | Exa MCP 的语义检索与研究型发现 | Exa MCP 宿主进程环境变量 |
 | `TAVILY_API_KEY` | Tavily MCP 的联网检索 | Tavily MCP 宿主进程环境变量 |
 | `SUMMARIZE_API_KEY` | `manage summarize` 的摘要结构化处理 | 私有 `.env` 或宿主进程环境变量 |
+| `WFDATA_APP_KEY` | 万方关键词、语义检索与单条详情 | 私有 `.env` 或宿主进程环境变量 |
 | `SEMANTIC_SCHOLAR_API_KEY` | Semantic Scholar 学术元数据检索 | researcher 宿主进程环境变量 |
 | `ZOTERO_USER_ID` | Zotero Web API 的个人库 ID | researcher 宿主进程环境变量 |
 | `ZOTERO_API_KEY` | Zotero Web API 写入与同步 | researcher 宿主进程环境变量 |
@@ -67,10 +68,13 @@ WebDAV 配置统一使用 `RESEARCHER_WEBDAV_URL`、`RESEARCHER_WEBDAV_USER`、`
 
 ### 外部检索
 
-Jina、Exa、Tavily 通过已配置的 MCP 服务直接使用。Semantic Scholar 及脚本化检索使用 Python 入口：
+Jina、Exa、Tavily 通过已配置的 MCP 服务直接使用。Python 检索入口依赖 `requests`，支持万方、Semantic Scholar 和 arXiv。解析 wiki 页面属性时另需 `PyYAML`。含汉字的检索词默认优先查询万方。原来显式指定 `cnki` 或 `google_scholar` 的命令需改用现有来源。
 
 ```powershell
-python src/scripts/main.py search --keyword "working memory" --limit 10
+python src/scripts/main.py search --keyword "工作记忆" --source wanfang --collections OpenPeriodical,OpenThesis --year-min 2020 --limit 10
+python src/scripts/main.py search --keyword "工作记忆与学习成绩有什么关系" --source wanfang --vector --limit 5
+python src/scripts/main.py search --source wanfang --collection OpenPeriodical --doc-id dbch202004054
+python src/scripts/main.py search --keyword "quantum optics" --source arxiv
 python src/scripts/main.py search --keyword "working memory" --source semantic_scholar --limit 10
 ```
 

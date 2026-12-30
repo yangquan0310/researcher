@@ -1,8 +1,12 @@
 {
   "search": {
     "arxiv": {"request_interval": 3.0},
-    "cnki": {"request_interval": 3.0},
-    "google_scholar": {"hl": "zh-CN", "request_interval": 3.0},
+    "wanfang": {
+      "collections": ["OpenPeriodical"],
+      "vector_collections": ["OpenPeriodicalFulltext"],
+      "timeout": 30,
+      "rows": 20
+    },
     "semantic_scholar": {
       "fields": "paperId,authors,year,title,venue,citationCount,journal,externalIds,url,abstract",
       "request_interval": 0.5

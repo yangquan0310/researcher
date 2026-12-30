@@ -20,38 +20,37 @@ Researcher 从技能根目录 `config.json` 读取分模块的非敏感默认值
 
 ## `search`
 
-文献检索入口。根据关键词自动路由到合适的检索器，也可以手动指定单一来源或多来源。
+### 选取来源
 
-### 用法
+不指定来源时，含汉字的关键词先查万方，含数学、物理或预印本特征词的英文检索先查 arXiv。这两类检索成功但结果不足时，由 Semantic Scholar 补足。其他英文关键词只查 Semantic Scholar。指定单一来源可避免自动补查。
 
-```powershell
-python src/scripts/main.py search --keyword "working memory" [options]
-```
+| 参数 | 用法 |
+|---|---|
+| `--keyword` | 检索词或问题。查单条详情时改用 `--doc-id`。 |
+| `--source` | 单一来源，可选 `wanfang`、`semantic_scholar`、`arxiv`。 |
+| `--sources` | 多来源按逗号分隔，各自检索后合并去重。与 `--source` 互斥。 |
+| `--limit` | 正整数，默认每源 20 条。万方默认条数由 `config.json` 的 `search.wanfang.rows` 设置，每次最多取 50 条。 |
+| `--year-min`、`--year-max` | 关键词检索的起止年份，含边界，可只给一端。 |
 
-### 参数
+### 万方
 
-| 参数 | 类型 | 必填 | 默认值 | 说明 |
-|---|---|---:|---|---|
-| `--keyword` | 字符串 | 是 | 无 | 检索关键词。 |
-| `--source` | 字符串 | 否 | 无 | 强制指定单一来源，如 `cnki`、`semantic_scholar`、`google_scholar`、`arxiv`。 |
-| `--sources` | 字符串 | 否 | 无 | 多来源检索，逗号分隔，如 `cnki,semantic_scholar`。 |
-| `--limit` | 整数 | 否 | `20` | 返回结果上限。 |
-| `--year-min` | 整数 | 否 | 无 | 最小年份过滤。 |
-| `--year-max` | 整数 | 否 | 无 | 最大年份过滤。 |
+使用万方须在私有环境配置 `WFDATA_APP_KEY`。以下参数需指定 `--source wanfang`。三个接口均经 HTTPS 请求，命令只返回 JSON，不写入 wiki。密钥缺失、接口拒绝或数据格式异常时，查看 `errors`。
 
-### 行为
-
-- 未指定 `--source` 或 `--sources` 时，系统会根据关键词自动判断主来源和备用来源。
-- 中文关键词通常优先 `cnki`。
-- 带明显 arXiv 特征的英文关键词会优先 `arxiv`。
-- 检索只访问外部文献服务并返回 JSON；不读取或写入本地 wiki。
+| 查询方式 | 参数与结果 |
+|---|---|
+| 关键词 | `--keyword` 接受普通关键词或 PQ 表达式。`--collections` 接受逗号分隔的资源库名，默认 `OpenPeriodical`，也可选 `OpenThesis`、`OpenConference` 等。`--start` 为从 0 开始的偏移量。 |
+| 语义 | `--vector` 配合 `--keyword` 提交自然语言问题。`--collections` 使用全文库名，默认 `OpenPeriodicalFulltext`。同一文献保留首个命中，`matchedSentence` 存放命中句，`sentenceId` 保留句子编号。结果数可能少于请求数。 |
+| 详情 | 将上一步的 `externalIds.WanfangCollection` 和 `paperId` 分别传给 `--collection` 和 `--doc-id`。语义检索不会自动请求详情。 |
 
 ### 示例
 
 ```powershell
-python src/scripts/main.py search --keyword "working memory" --limit 10
 python src/scripts/main.py search --keyword "working memory" --source semantic_scholar
-python src/scripts/main.py search --keyword "认知负荷" --sources cnki,semantic_scholar
+python src/scripts/main.py search --keyword "quantum optics" --source arxiv
+python src/scripts/main.py search --keyword "认知负荷" --sources wanfang,semantic_scholar
+python src/scripts/main.py search --keyword "工作记忆" --source wanfang --collections OpenPeriodical,OpenThesis --year-min 2020 --limit 10
+python src/scripts/main.py search --keyword "工作记忆与学习成绩有什么关系" --source wanfang --vector --limit 5
+python src/scripts/main.py search --source wanfang --collection OpenPeriodical --doc-id dbch202004054
 ```
 
 ## `manage summarize`

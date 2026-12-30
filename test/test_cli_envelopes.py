@@ -13,7 +13,6 @@ sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).
 
 from scripts.main import main, standard_manage_result
 from scripts.search.base import Paper
-from scripts.search.cnki import CnkiSearcher
 from scripts.search.manager import SearchManager
 from scripts.search.semantic_scholar import SemanticScholarSearcher
 
@@ -171,15 +170,14 @@ class CliEnvelopeTests(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         self.assertTrue(json.loads(stdout.getvalue())["dry_run"])
 
-    def test_cnki_guidance_does_not_pollute_stdout(self):
+    def test_wanfang_missing_key_is_a_failed_json_envelope(self):
         stdout = io.StringIO()
-        stderr = io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            papers = CnkiSearcher({}).search(keyword="记忆")
-
-        self.assertEqual(papers, [])
-        self.assertEqual(stdout.getvalue(), "")
-        self.assertIn("浏览器", stderr.getvalue())
+        with patch("scripts.main.config", return_value={}), contextlib.redirect_stdout(stdout):
+            code = main(["search", "--source", "wanfang", "--keyword", "记忆"])
+        self.assertEqual(code, 1)
+        payload = json.loads(stdout.getvalue())
+        self.assertFalse(payload["success"])
+        self.assertIn("WFDATA_APP_KEY", payload["errors"][0]["message"])
 
     def test_multi_source_search_deduplicates_paper_objects(self):
         class FakeSearcher:

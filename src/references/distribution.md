@@ -4,6 +4,7 @@
 
 ## 运行约定
 
+- 检索模块提供万方、Semantic Scholar 和 arXiv。万方经 HTTPS 使用私有环境中的 `WFDATA_APP_KEY`，发布包仅包含公开配置。
 - 管理模块的知识库根目录使用 `manage.wiki_root`，优先读取 `WIKI_ROOT`，未设置时默认 `~/.agents/wiki`；检索模块不使用该路径。
 - 文献条目由 Zotero Web API 创建和同步；写回 Zotero 前必须显式确认。
 - `manage remove` 是独立的单条重复项删除命令：先比较强标识符与全部可编辑字段，并阻止有子项或 source 绑定的删除候选，再以 item version 条件执行并回读确认；它不扩展 `audit` 的绑定合规职责。
