@@ -10,7 +10,7 @@ python -m pip install ".[mcp]"
 
 ## 工具与数据去向
 
-服务提供 11 个只读工具。`wiki_stats`、`validate_wiki`、`lint_wiki` 和 `get_source` 使用本地文件。wiki 初始化、笔记新建、全文搜索和按路径读取使用[独立 CLI](manule.md)，这些操作无需 MCP、Zotero、Obsidian 或 gbrain。文献检索、摘要和 Zotero 查询需要联网。调用前确认用户同意相应的数据发送和可能产生的费用。工具只接受下表中的字段，带问号的参数可省略，数组不允许空值或重复项。
+服务提供 11 个只读工具。`wiki_stats`、`validate_wiki`、`lint_wiki` 和 `get_source` 使用本地文件。wiki 初始化、笔记新建、全文搜索和按路径读取使用[独立 CLI](cli.md)，这些操作无需 MCP、Zotero、Obsidian 或 gbrain。文献检索、摘要和 Zotero 查询需要联网。调用前确认用户同意相应的数据发送和可能产生的费用。工具只接受下表中的字段，带问号的参数可省略，数组不允许空值或重复项。
 
 | 工具 | 参数 | 用途与数据去向 |
 |---|---|---|

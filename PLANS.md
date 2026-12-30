@@ -64,7 +64,7 @@
 | 工作区与输入 | 允许修改范围 | 状态与验收 |
 |---|---|---|
 | `alpha` 的 `3a702d3`，`fix/cli-only` 在 `.worktree/cli-only` | 入口、构建清单校验、对应测试及文档 | 已验收。基线 763 项，`2eb20f5` 经独立核查，合入 `c05b7a2` 后通过 764 项测试与 36 个子测试。保留完整的基线检查。 |
-| wiki 的 `main` 提交 `aad860e5`，`docs/wiki-cli` 在 `.worktree/wiki-cli` | 仅操作指南中的 Researcher 调用与扩展规则 | 待核查。`00d8a51d` 及 `3869f5e8` 经独立复核，安装后复验示例并撤下本机转发脚本。 |
+| wiki 的 `main` 提交 `aad860e5`，`docs/wiki-cli` 在 `.worktree/wiki-cli` | 仅操作指南中的 Researcher 调用与扩展规则 | 待核查。`00d8a51d`、`3869f5e8` 和 `fe4c0462` 经独立复核，安装后复验示例并撤下本机转发脚本。 |
 
 ## Wiki 初始化
 
@@ -77,8 +77,8 @@
 | `fix/optional-services`，`.worktree/optional-services` | MCP 执行者，接收 `f5df19c`，限配置解析、命令配置选择和相关测试说明 | 已验收。`ae63b06` 复核后合入 `1359aa3`，通过 825 项与 36 个子测试。 |
 | `feature/wiki-core`，`.worktree/wiki-core` | 协调人，接收 `f5df19c`，限手册、指南和安全边界 | 已验收。`a51a7ae` 复核后合入 `b46ee45`，通过 764 项与 36 个子测试。 |
 | `feature/wiki-notes`，`.worktree/wiki-notes` | 协调人，从初始化、配置和指南合入后的 `alpha` 接收，限 CLI、笔记读写及测试 | 已验收。`feb9cf7` 复核后合入 `da7ecda`，通过 866 项与 36 个子测试。原回归禁止 `manage query`，按新决定改为验证本地查询可用，仍不开放旧查询的报告写入与正则参数。 |
-| `feature/wiki-install`，`.worktree/wiki-install` | MCP 执行者，接收初始化及基础功能合入后的 `alpha`，限安装回归与技能操作指南 | 进行中。接收 `62df1d4`，无开发目录或服务凭据时，安装包能独立初始化并校验，MCP 保持只读。 |
-| `feature/wiki-beta`，`.worktree/wiki-beta` | 协调人，接收全部验收通过的 `alpha`，限版本、集成问题和交付登记 | 未启动。重新检查基线、安装及本机 CLI 与插件，保留原配置和 wiki。 |
+| `feature/wiki-install`，`.worktree/wiki-install` | MCP 执行者，接收初始化及基础功能合入后的 `alpha`，限安装回归与技能操作指南 | 已验收。接收 `62df1d4`，`da8eeff` 复核后合入 `64be371`。补充安装后独立读写、重复执行、查询脱敏和只读 MCP 检查。 |
+| `feature/wiki-beta`，`.worktree/wiki-beta` | 协调人，接收全部验收通过的 `alpha`，限版本、集成问题和交付登记 | 进行中。接收 `64be371`。统一为 `0.3.0-beta.2`，将手册更名为 `docs/cli.md`，核验文档、源码基线和两种安装。保留用户原配置和 wiki。 |
 
 ## GitHub 发布前文档检查
 
@@ -87,5 +87,5 @@
 | 任务与工作树 | 执行者、输入与范围 | 状态和验收 |
 |---|---|---|
 | `docs/plugin-guides`，`.worktree/plugin-guides` | CLI 执行者接收 `1359aa3`，仅查改 Skill 内写作指南、模板及摘要和来源页说明 | 已验收。核查 17 份材料，`986522c` 合入 `62df1d4`。核对包内链接、特定机器路径、可选扩展和实际能力。 |
-| `docs/cli-manual`，`.worktree/cli-manual` | CLI 执行者接收 `62df1d4`，限 CLI 手册 | 进行中。按解析器、实际读写与权限核对参数和示例。 |
-| `docs/release-review`，`.worktree/release-review` | 协调人接收 `62df1d4`，核对根文档、工程手册和构建说明 | 进行中。按实际参数和打包清单复核示例、链接、版本、公开风险与许可状态。 |
+| `docs/cli-manual`，`.worktree/cli-manual` | CLI 执行者接收 `62df1d4`，限 CLI 手册 | 已验收。`2866eb3` 合入 `0bb6411`，53 条命令通过参数检查，已说明批量范围、写入和预览条件。 |
+| `docs/release-review`，`.worktree/release-review` | 协调人接收 `62df1d4`，核对根文档、工程手册和构建说明 | 已验收。`d646b02` 合入 `aefcb6f`。独立复核配置、使用说明和公开检查步骤，修正首次安装时的用户目录创建顺序。 |
