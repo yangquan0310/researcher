@@ -106,7 +106,7 @@ researcher search --source semantic_scholar --keyword "working memory" --limit 5
 
 - [Skill](src/plugin/skills/researcher/SKILL.md) 提供检索、核验和科研写作流程。[本地 MCP](docs/mcp.md) 提供 11 个只读工具，包括检索、统计、来源页读取和同步预览。初始化、写入和完整笔记查询由 CLI 处理。
 - 只有启用 Zotero 同步时才需要条目绑定。已绑定的来源页按一页一个条目管理。gbrain 可提供向量检索和 RAG，Obsidian 可提供图谱浏览。缺少这些扩展时，基础功能仍可用。
-- 写入规则因命令而异。`manage add` 和普通上传可用 `--dry-run` 预览。下载和 `audit --report` 指定目标后会写入文件。运行前核对[命令手册](docs/manule.md)与[服务和文件边界](docs/service-safety.md)。
+- 写入规则因命令而异。`manage add` 和普通上传可用 `--dry-run` 预览。下载和 `audit --report` 指定目标后会写入文件。运行前核对[命令手册](docs/cli.md)与[服务和文件边界](docs/service-safety.md)。
 
 ## 开发与安全
 

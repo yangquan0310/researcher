@@ -1,6 +1,6 @@
 # Researcher 架构与展望
 
-Researcher 采用方案 C，组合通用 Skill、独立 CLI 和本地 MCP 服务。CLI 是基础入口，插件为支持该协议的宿主提供工作流和只读工具。可用的命令见[命令手册](manule.md)，工具参数见[MCP 手册](mcp.md)。
+Researcher 采用方案 C，组合通用 Skill、独立 CLI 和本地 MCP 服务。CLI 是基础入口，插件为支持该协议的宿主提供工作流和只读工具。可用的命令见[命令手册](cli.md)，工具参数见[MCP 手册](mcp.md)。
 
 ## 已实现的使用方式
 

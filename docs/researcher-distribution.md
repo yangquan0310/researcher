@@ -2,12 +2,12 @@
 
 ## 发布物
 
-同一源码生成两个版本一致的包。插件采用语义版本 `0.3.0-beta.1`，对应的 Python 预发布版本为 `0.3.0b1`。此次 beta 将相同版本配套使用。`schema_version` 只描述命令结果。
+同一源码生成两个版本一致的包。插件采用语义版本 `0.3.0-beta.2`，对应的 Python 预发布版本为 `0.3.0b2`。此次 beta 将相同版本配套使用。`schema_version` 只描述命令结果。
 
 | 文件 | 内容 |
 |---|---|
-| `researcher_workbench-0.3.0b1-py3-none-any.whl` | CLI、共享代码、MCP 入口、默认配置、wiki 指南模板和版本 |
-| `researcher-0.3.0-beta.1.zip` | 单一 `researcher/` 根目录，包含插件清单、MCP 连接、Skill、指南、模板和图标 |
+| `researcher_workbench-0.3.0b2-py3-none-any.whl` | CLI、共享代码、MCP 入口、默认配置、wiki 指南模板和版本 |
+| `researcher-0.3.0-beta.2.zip` | 单一 `researcher/` 根目录，包含插件清单、MCP 连接、Skill、指南、模板和图标 |
 | `SHA256SUMS` | 两个文件的 SHA-256，校对时须同时核实下载来源 |
 
 ## 安装
@@ -15,10 +15,10 @@
 使用 Python 3.11 或更新版本。以下示例从仓库根目录使用本地发布物。先将两个文件的散列与可信清单逐一核对，再安装。
 
 ```powershell
-$release = "./dist/0.3.0-beta.1"
+$release = "./dist/0.3.0-beta.2"
 Get-Content "$release/SHA256SUMS"
 Get-FileHash "$release/*.whl","$release/*.zip" -Algorithm SHA256
-uv tool install "$release/researcher_workbench-0.3.0b1-py3-none-any.whl[mcp]"
+uv tool install "$release/researcher_workbench-0.3.0b2-py3-none-any.whl[mcp]"
 Get-Command researcher,researcher-mcp
 researcher --version
 researcher config status
@@ -31,7 +31,7 @@ researcher config status
 确保启动宿主的环境能找到 `researcher-mcp`。首次安装先运行 `researcher config init` 核对用户目录，确认后运行 `researcher config init --yes` 创建受限的配置目录。再在与发布物对应的干净 Git 工作树中运行以下命令，对照已提交的代码、插件和依赖锁核对发布物，将 ZIP 解到新的本机目录，并在其中生成本地市场。市场路径必须保留，日常加载不依赖开发目录。
 
 ```powershell
-$market = "$HOME/.researcher/releases/0.3.0-beta.1/marketplace"
+$market = "$HOME/.researcher/releases/0.3.0-beta.2/marketplace"
 python tools/stage_plugin.py --release $release --target $market
 codex plugin marketplace add $market
 codex plugin add researcher@researcher-local --json
@@ -100,7 +100,7 @@ PDF 页面将 `Article info` 与 `Abstract` 标签并排排版、且把 `Abstrac
 
 - 顶层 `search` 与所有 `manage` 命令返回统一 JSON；`success` 表示执行状态，`consistent` 表示结构或绑定一致性，只有 `--strict` 会因一致性问题返回非零。
 - Zotero 全库读取、条目、笔记、全文索引和写入统一使用 Web API；不可访问时返回 `blocked`。
-- 沿用[命令手册](manule.md)中各命令的写入选项。属性同步默认预览，写入时加 `--yes`。`manage add` 和普通上传可用 `--dry-run` 预览。`manage download` 和 `audit --report` 指定路径后会写入本地文件。MCP 不提供执行写入的工具。
+- 沿用[命令手册](cli.md)中各命令的写入选项。属性同步默认预览，写入时加 `--yes`。`manage add` 和普通上传可用 `--dry-run` 预览。`manage download` 和 `audit --report` 指定路径后会写入本地文件。MCP 不提供执行写入的工具。
 - Zotero 单条创建响应的 item key 位于 `success` 映射；`manage publish` 同时兼容该格式与批量响应格式，并在失败时保留逐项原因。响应不明确时先按强标识符只读核查，不盲目重试创建。
 - `manage publish` 按 Zotero 原生条目类型映射页数：图书总页数写入 `numPages`，期刊/章节页码范围写入 `pages`，避免发送目标类型不支持的字段。
 - 坚果云附件通过 HTTPS WebDAV 传递；已有 Zotero 存储型附件按 `.zip/.prop` 包处理。
