@@ -10,7 +10,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from scripts.search.base import BaseSearcher, Paper
+from researcher.search.base import BaseSearcher, Paper
 
 
 class SemanticScholarSearcher(BaseSearcher):

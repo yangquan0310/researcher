@@ -11,10 +11,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
-from scripts.main import main, standard_manage_result
-from scripts.search.base import Paper
-from scripts.search.manager import SearchManager
-from scripts.search.semantic_scholar import SemanticScholarSearcher
+from researcher.main import main, standard_manage_result
+from researcher.search.base import Paper
+from researcher.search.manager import SearchManager
+from researcher.search.semantic_scholar import SemanticScholarSearcher
 
 
 class CliEnvelopeTests(unittest.TestCase):
@@ -29,7 +29,7 @@ class CliEnvelopeTests(unittest.TestCase):
                 return {"success": True, "primary_engine": "fake", "papers": [paper.to_dict()]}
 
         stdout = io.StringIO()
-        with patch("scripts.main.config", return_value={}), patch("scripts.search.SearchManager", FakeManager):
+        with patch("researcher.main.config", return_value={}), patch("researcher.search.SearchManager", FakeManager):
             with contextlib.redirect_stdout(stdout):
                 exit_code = main(["search", "--keyword", "test"])
 
@@ -45,7 +45,7 @@ class CliEnvelopeTests(unittest.TestCase):
 
     def test_search_failure_is_one_json_envelope(self):
         stdout = io.StringIO()
-        with patch("scripts.main.config", side_effect=RuntimeError("config unavailable")):
+        with patch("researcher.main.config", side_effect=RuntimeError("config unavailable")):
             with contextlib.redirect_stdout(stdout):
                 exit_code = main(["search", "--keyword", "test"])
 
@@ -65,8 +65,8 @@ class CliEnvelopeTests(unittest.TestCase):
 
         stdout = io.StringIO()
         stderr = io.StringIO()
-        with patch("scripts.main.config", return_value={}), \
-                patch("scripts.search.SearchManager", FailedManager), \
+        with patch("researcher.main.config", return_value={}), \
+                patch("researcher.search.SearchManager", FailedManager), \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             exit_code = main(["search", "--keyword", "test", "--source", "semantic_scholar"])
 
@@ -110,9 +110,9 @@ class CliEnvelopeTests(unittest.TestCase):
         for name, (argv, method, arguments) in commands.items():
             with self.subTest(command=name):
                 stdout = io.StringIO()
-                with patch("scripts.main.config", return_value={}):
-                    with patch("scripts.manage.WikiSourceManager"):
-                        with patch("scripts.manage.interoperability.InteroperabilityManager") as cls:
+                with patch("researcher.main.config", return_value={}):
+                    with patch("researcher.manage.WikiSourceManager"):
+                        with patch("researcher.manage.interoperability.InteroperabilityManager") as cls:
                             getattr(cls.return_value, method).return_value = {"success": True, "dry_run": True}
                             with contextlib.redirect_stdout(stdout):
                                 exit_code = main(argv)
@@ -127,10 +127,10 @@ class CliEnvelopeTests(unittest.TestCase):
 
     def test_manage_push_defaults_to_preview(self):
         stdout = io.StringIO()
-        with patch("scripts.main.config", return_value={}):
-            with patch("scripts.manage.WikiSourceManager") as cls:
+        with patch("researcher.main.config", return_value={}):
+            with patch("researcher.manage.WikiSourceManager") as cls:
                 cls.return_value.push.return_value = {"success": True, "dry_run": True, "items": [{"changes": {}}]}
-                with patch("scripts.manage.interoperability.InteroperabilityManager"):
+                with patch("researcher.manage.interoperability.InteroperabilityManager"):
                     with contextlib.redirect_stdout(stdout):
                         exit_code = main(["manage", "push", "--source-file", "sources/example.md"])
                 cls.return_value.push.assert_called_once_with(source_file="sources/example.md", item_key=None, yes=False, dry_run=True, clear_fields=[], replace_issn=False)
@@ -140,10 +140,10 @@ class CliEnvelopeTests(unittest.TestCase):
 
     def test_manage_pull_defaults_to_preview(self):
         stdout = io.StringIO()
-        with patch("scripts.main.config", return_value={}):
-            with patch("scripts.manage.WikiSourceManager") as cls:
+        with patch("researcher.main.config", return_value={}):
+            with patch("researcher.manage.WikiSourceManager") as cls:
                 cls.return_value.pull.return_value = {"success": True, "dry_run": True, "items": [{"changes": {}}]}
-                with patch("scripts.manage.interoperability.InteroperabilityManager"):
+                with patch("researcher.manage.interoperability.InteroperabilityManager"):
                     with contextlib.redirect_stdout(stdout):
                         exit_code = main(["manage", "pull", "--item-key", "ABCDEFGH"])
                 cls.return_value.pull.assert_called_once_with(source_file=None, item_key="ABCDEFGH", yes=False, dry_run=True)
@@ -152,10 +152,10 @@ class CliEnvelopeTests(unittest.TestCase):
 
     def test_manage_push_passes_explicit_clear_fields(self):
         stdout = io.StringIO()
-        with patch("scripts.main.config", return_value={}):
-            with patch("scripts.manage.WikiSourceManager") as cls:
+        with patch("researcher.main.config", return_value={}):
+            with patch("researcher.manage.WikiSourceManager") as cls:
                 cls.return_value.push.return_value = {"success": True, "dry_run": True, "items": [{"changes": {}}]}
-                with patch("scripts.manage.interoperability.InteroperabilityManager"):
+                with patch("researcher.manage.interoperability.InteroperabilityManager"):
                     with contextlib.redirect_stdout(stdout):
                         exit_code = main([
                             "manage", "push", "--source-file", "sources/example.md",
@@ -172,7 +172,7 @@ class CliEnvelopeTests(unittest.TestCase):
 
     def test_wanfang_missing_key_is_a_failed_json_envelope(self):
         stdout = io.StringIO()
-        with patch("scripts.main.config", return_value={}), contextlib.redirect_stdout(stdout):
+        with patch("researcher.main.config", return_value={}), contextlib.redirect_stdout(stdout):
             code = main(["search", "--source", "wanfang", "--keyword", "记忆"])
         self.assertEqual(code, 1)
         payload = json.loads(stdout.getvalue())

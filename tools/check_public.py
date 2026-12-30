@@ -32,11 +32,23 @@ def check_bytes(name: str, data: bytes) -> list[str]:
     path = PurePosixPath(name)
     if (not name or "\\" in name or ":" in name or path.is_absolute() or ".." in path.parts
             or path.as_posix() != name or any(p.lower() in PRIVATE_DIRS for p in path.parts)
-            or path.name.lower().startswith(".env") or path.suffix.lower() in PRIVATE_SUFFIXES):
+            or path.name.lower().startswith(".env") or path.suffix.lower() in PRIVATE_SUFFIXES
+            or path.name.lower().endswith((".credentials.json", ".local"))
+            or name.lower() == ".codex/config.toml"):
         return [f"{name}：受限或异常路径"]
     if path.suffix.lower() in {".png", ".jpg", ".webp"}:
         if len(data) > 5 * 1024 * 1024:
             return [f"{name}：资源过大"]
+        signatures = {
+            ".png": data.startswith(b"\x89PNG\r\n\x1a\n") and data.endswith(b"IEND\xaeB`\x82"),
+            ".jpg": data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9"),
+            ".webp": data.startswith(b"RIFF") and data[8:12] == b"WEBP" and
+                     int.from_bytes(data[4:8], "little") + 8 == len(data),
+        }
+        if not signatures[path.suffix.lower()]:
+            return [f"{name}：图片与扩展名不符"]
+        if any(rule.search(data.decode("latin-1")) for rule in RULES.values()):
+            return [f"{name}：图片包含可疑文本"]
         return []
     try:
         text = data.decode("utf-8-sig")

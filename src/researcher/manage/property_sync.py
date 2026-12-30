@@ -8,8 +8,8 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from scripts.manage.interoperability import InteroperabilityManager, KEY_RE, clean, normalize_doi, normalize_key
-from scripts.utils import frontmatter
+from researcher.manage.interoperability import InteroperabilityManager, KEY_RE, clean, normalize_doi, normalize_key
+from researcher.utils import frontmatter
 
 
 SOURCE_TO_ITEM = {

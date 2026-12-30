@@ -3,6 +3,6 @@
 工具边界：返字段、返路径，不攥写 narrative。
 """
 
-from scripts.summarize.summarizer import Summarizer
+from researcher.summarize.summarizer import Summarizer
 
 __all__ = ["Summarizer"]

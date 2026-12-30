@@ -5,10 +5,10 @@ from __future__ import annotations
 import re
 from typing import List
 
-from scripts.search.base import BaseSearcher, Paper
-from scripts.search.semantic_scholar import SemanticScholarSearcher
-from scripts.search.wanfang import WanfangSearcher
-from scripts.search.arxiv import ArxivSearcher
+from researcher.search.base import BaseSearcher, Paper
+from researcher.search.semantic_scholar import SemanticScholarSearcher
+from researcher.search.wanfang import WanfangSearcher
+from researcher.search.arxiv import ArxivSearcher
 
 
 class SearchManager:

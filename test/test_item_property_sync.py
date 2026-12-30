@@ -8,8 +8,8 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
-from scripts.manage.manager import WikiSourceManager
-from scripts.utils import frontmatter
+from researcher.manage.manager import WikiSourceManager
+from researcher.utils import frontmatter
 
 
 class ItemPropertySyncTests(unittest.TestCase):
@@ -45,7 +45,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=False)
         response.read.return_value = b""
-        with patch("scripts.manage.manager.urllib.request.urlopen", return_value=response) as urlopen:
+        with patch("researcher.manage.manager.urllib.request.urlopen", return_value=response) as urlopen:
             result = manager.zotero_web_patch("/items/ABCDEFGH", {"volume": ""}, version=3)
 
         request = urlopen.call_args.args[0]
@@ -63,7 +63,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=False)
         response.read.return_value = b'[{"field":"proceedingsTitle"}]'
-        with patch("scripts.manage.manager.urllib.request.urlopen", return_value=response) as urlopen:
+        with patch("researcher.manage.manager.urllib.request.urlopen", return_value=response) as urlopen:
             fields = manager.zotero_web_get_root("/itemTypeFields?itemType=conferencePaper")
 
         request = urlopen.call_args.args[0]

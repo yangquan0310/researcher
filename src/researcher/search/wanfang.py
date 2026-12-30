@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import requests
 
-from scripts.search.base import BaseSearcher, Paper
+from researcher.search.base import BaseSearcher, Paper
 
 
 _COLLECTIONS = {

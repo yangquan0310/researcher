@@ -10,7 +10,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from typing import List
 
-from scripts.search.base import BaseSearcher, Paper
+from researcher.search.base import BaseSearcher, Paper
 
 
 class ArxivSearcher(BaseSearcher):

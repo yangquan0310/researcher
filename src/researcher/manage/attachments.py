@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-from scripts.utils import WIKI_ROOT, config
+from researcher.utils import WIKI_ROOT, config
 
 
 def _https_origin(url: str) -> tuple[str, str, int] | None:

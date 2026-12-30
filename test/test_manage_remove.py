@@ -8,8 +8,8 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(ROOT / "src")))
 
-from scripts.manage.interoperability import InteroperabilityManager
-from scripts.manage.manager import WikiSourceManager
+from researcher.manage.interoperability import InteroperabilityManager
+from researcher.manage.manager import WikiSourceManager
 
 
 def item(key, *, title="Example paper", doi="10.1234/example", authors=None, tags=None, collections=None, version=7):
@@ -145,7 +145,7 @@ class ManageRemoveTests(unittest.TestCase):
         response.headers = {"Last-Modified-Version": "9"}
         response.read.return_value = b""
 
-        with patch("scripts.manage.manager.urllib.request.urlopen", return_value=response) as urlopen:
+        with patch("researcher.manage.manager.urllib.request.urlopen", return_value=response) as urlopen:
             result = manager.zotero_web_delete("/items/IJKLMNOP", version=7)
 
         request = urlopen.call_args.args[0]

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from scripts.utils import frontmatter
+from researcher.utils import frontmatter
 
 
 CHILD_TYPES = {"attachment", "note", "annotation"}

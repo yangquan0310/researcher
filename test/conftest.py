@@ -1,6 +1,7 @@
 """测试进程仅使用隔离的用户目录，禁用真实网络连接。"""
 
 import os
+from pathlib import Path
 import socket
 import tempfile
 
@@ -10,7 +11,9 @@ _HOME = tempfile.TemporaryDirectory(prefix="researcher-tests-")
 for _name in tuple(os.environ):
     if _name.startswith(("ZOTERO_", "SEMANTIC_SCHOLAR_", "SUMMARIZE_", "WFDATA_", "WIKI_", "RESEARCHER_")) and _name != "RESEARCHER_PACKAGE_ROOT":
         os.environ.pop(_name)
-os.environ.update(HOME=_HOME.name, USERPROFILE=_HOME.name)
+_ENV = Path(_HOME.name) / "test.env"
+_ENV.touch()
+os.environ.update(HOME=_HOME.name, USERPROFILE=_HOME.name, RESEARCHER_ENV=str(_ENV))
 
 
 def _offline(*args, **kwargs):

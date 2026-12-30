@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
-from scripts.summarize.summarizer import Summarizer
-from scripts.summarize.summarizer import WikiSourceManager
+from researcher.summarize.summarizer import Summarizer
+from researcher.summarize.summarizer import WikiSourceManager
 
 
 CORRUPTED_ABSTRACT = (

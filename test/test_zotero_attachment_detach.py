@@ -7,8 +7,8 @@ from pathlib import Path
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
-from scripts.main import build_parser, standard_manage_result
-from scripts.manage.interoperability import InteroperabilityManager
+from researcher.main import build_parser, standard_manage_result
+from researcher.manage.interoperability import InteroperabilityManager
 
 
 ATTACHMENT_KEY = "YQ8ARD3C"

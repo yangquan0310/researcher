@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 import yaml
 
-from scripts.utils import config, frontmatter, WIKI_ROOT
+from researcher.utils import config, frontmatter, WIKI_ROOT
 
 
 class DuplicateYamlKeyError(ValueError):
@@ -602,12 +602,12 @@ class WikiSourceManager:
 
     def pull(self, source_file: str | None = None, item_key: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
         """从 Zotero 顶层 item 拉取已映射属性到单篇 source。"""
-        from scripts.manage.property_sync import ItemPropertySync
+        from researcher.manage.property_sync import ItemPropertySync
         return ItemPropertySync(self).pull(source_file=source_file, item_key=item_key, dry_run=dry_run, yes=yes)
 
     def push(self, source_file: str | None = None, item_key: str | None = None, dry_run: bool = True, yes: bool = False, clear_fields: list[str] | None = None, replace_issn: bool = False) -> dict:
         """从单篇 source 推送已映射属性到 Zotero 顶层 item。"""
-        from scripts.manage.property_sync import ItemPropertySync
+        from researcher.manage.property_sync import ItemPropertySync
         return ItemPropertySync(self).push(source_file=source_file, item_key=item_key, dry_run=dry_run, yes=yes, clear_fields=clear_fields, replace_issn=replace_issn)
 
     def validate(self, source_wiki: str | None = None) -> dict:

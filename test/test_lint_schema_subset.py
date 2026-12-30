@@ -6,7 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
-from scripts.manage.manager import WikiSourceManager
+from researcher.manage.manager import WikiSourceManager
 
 
 class LintSchemaSubsetTests(unittest.TestCase):

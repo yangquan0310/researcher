@@ -13,8 +13,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
-from scripts.utils import WIKI_REPORTS, WIKI_SOURCES, config, frontmatter
-from scripts.manage import WikiSourceManager
+from researcher.utils import WIKI_REPORTS, WIKI_SOURCES, config, frontmatter
+from researcher.manage import WikiSourceManager
 
 
 class Summarizer:
