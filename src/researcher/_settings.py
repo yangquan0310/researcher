@@ -52,9 +52,14 @@ def _merge(target: dict, user: dict, prefix: str = "", *, skip: tuple[str, ...] 
         if key not in target or "." in key:
             raise ValueError("config.json 含不支持的字段")
         if path in _FIELDS:
-            # 只跳过已登记且未启用的标量偏好。未知字段、嵌套对象和数组仍按原规则处理。
-            if not path.startswith(skip) or isinstance(value, (dict, list)):
-                target[key] = _checked(path, value, target[key])
+            # 未启用的偏好可以暂缺有效取值，仍须保留标量或字符串列表的结构。
+            if path.startswith(skip):
+                if isinstance(target[key], list):
+                    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+                        continue
+                elif not isinstance(value, (dict, list)):
+                    continue
+            target[key] = _checked(path, value, target[key])
         elif isinstance(target[key], dict) and any(k.startswith(path + ".") for k in _FIELDS):
             _merge(target[key], value, path + ".", skip=skip)
         else:

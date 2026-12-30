@@ -295,11 +295,23 @@ def test_basic_commands_keep_extension_values_out_of_business_and_results(home):
 @pytest.mark.parametrize("extension", [
     {"summarize": {"timeout": 0}},
     {"manage": {"zotero": {"library_type": "not-ready"}}},
+    {"manage": {"zotero": {"pull_excluded_parent_titles": [""]}}},
 ])
 def test_unused_preference_does_not_block_local_notes(extension):
     create_private_file("config.json", json.dumps(extension))
     assert execute(["manage", "stats"])[0] == 0
     run("status", expected=1)
+
+
+@pytest.mark.parametrize("invalid", [
+    {"summarize": {"model": {"api_key": "hidden-fixture"}}},
+    {"manage": {"zotero": {"pull_excluded_parent_titles": "wrong-shape"}}},
+    {"manage": {"zotero": {"pull_excluded_parent_titles": [{"url": "hidden-fixture"}]}}},
+])
+def test_unused_preference_still_rejects_invalid_structure(invalid):
+    create_private_file("config.json", json.dumps(invalid))
+    code, result = execute(["manage", "stats"])
+    assert code == 1 and "hidden-fixture" not in json.dumps(result)
 
 
 def test_cli_search_ignores_incomplete_webdav_and_summary(home):
