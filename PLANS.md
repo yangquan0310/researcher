@@ -68,11 +68,14 @@
 
 ## Wiki 初始化
 
-用户追加创建 wiki 指南及目录的功能。原有 beta 的安装验证仅用于基线。新增内容须按同一预发布序列更新版本，重新构建、核对和安装。协调人接收各任务，安全核查人独立复核，用户接收本机 beta。
+用户追加创建 wiki 指南及目录的功能，随后明确文献检索、本地笔记写入和查询须独立于 Zotero、gbrain、Obsidian 等扩展。重新核查模板、安装示例和基础功能。原有 beta 的安装验证仅用于基线。新增内容须按同一预发布序列更新版本，重新构建、核对和安装。协调人接收各任务，安全核查人独立复核，用户接收本机 beta。
 
 | 任务与工作树 | 负责人、输入与写入范围 | 状态与验收 |
 |---|---|---|
-| `feature/wiki-guide`，`.worktree/wiki-guide` | 协调人，从入口清理合入后的 `alpha` 接收，限指南模板、打包配置、使用及安全说明 | 进行中。接收 `c05b7a2`，模板脱离本机数据，校验安装路径和实际目录定义。 |
-| `feature/wiki-init`，`.worktree/wiki-init` | CLI 执行者，接收指南分支合入后的 `alpha`，限管理命令、路径校验及单元测试 | 未启动。默认只预览，授权后仅补齐缺项，验证冲突和重入。 |
-| `feature/wiki-install`，`.worktree/wiki-install` | MCP 执行者，接收初始化合入后的 `alpha`，限安装回归与技能操作指南 | 未启动。无开发目录或服务凭据时，安装包能独立初始化并校验，MCP 保持只读。 |
+| `feature/wiki-guide`，`.worktree/wiki-guide` | 协调人，从入口清理合入后的 `alpha` 接收，限指南模板、打包配置、使用及安全说明 | 需返工。`36c9f21` 已通过独立复核及打包检查，合入 `f5df19c`。依据新决定由基础功能分支补充无需扩展的用法。 |
+| `feature/wiki-init`，`.worktree/wiki-init` | CLI 执行者，接收指南分支合入后的 `alpha`，限管理命令、路径校验及单元测试 | 进行中。接收 `f5df19c`，默认只预览，授权后仅补齐缺项，验证冲突和重入。 |
+| `fix/optional-services`，`.worktree/optional-services` | MCP 执行者，接收 `f5df19c`，限配置解析、命令配置选择和相关测试说明 | 进行中。基础功能不校验未选用的扩展服务，保留显式安全约束和脱敏。 |
+| `feature/wiki-core`，`.worktree/wiki-core` | 协调人，接收 `f5df19c`，限手册、指南和安全边界 | 进行中。明确基础功能、可选扩展与笔记规则。 |
+| `feature/wiki-notes`，`.worktree/wiki-notes` | 协调人，从初始化、配置和指南合入后的 `alpha` 接收，限 CLI、笔记读写及测试 | 未启动。无扩展时可写本地 Markdown、按路径和关键词查询。只允许六目录内的笔记，保留用户文件。 |
+| `feature/wiki-install`，`.worktree/wiki-install` | MCP 执行者，接收初始化及基础功能合入后的 `alpha`，限安装回归与技能操作指南 | 未启动。无开发目录或服务凭据时，安装包能独立初始化并校验，MCP 保持只读。 |
 | `feature/wiki-beta`，`.worktree/wiki-beta` | 协调人，接收全部验收通过的 `alpha`，限版本、集成问题和交付登记 | 未启动。重新检查基线、安装及本机 CLI 与插件，保留原配置和 wiki。 |

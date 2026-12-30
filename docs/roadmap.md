@@ -20,7 +20,7 @@
 
 共享代码负责检索路由、去重、摘要证据选择、Zotero 与来源页绑定、附件传输、配置读取和写入检查。CLI 与 MCP 各自处理输入输出，业务规则只维护一份。技能说明如何判断证据是否充分，以及何时需要用户决定。
 
-Obsidian 管理笔记编辑，gbrain 负责知识库检索与嵌入，Quarto 和 Office CLI 负责文档处理。Jina、Exa、Tavily 等外部 MCP 继续使用各自的连接和凭据。
+文献检索直接使用所选数据源。`manage init`、`manage write` 和 `manage query` 直接操作本地 Markdown 文件。Zotero 同步、WebDAV 传输、Obsidian 编辑、gbrain 嵌入和 RAG、Quarto 与 Office CLI 文档处理均为可选扩展。外部检索工具使用各自的连接与凭据，缺少扩展时仍可使用基础功能。
 
 ## 从命令到工具
 
