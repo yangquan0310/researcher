@@ -26,6 +26,28 @@ _MAX_ATTACHMENT = 512 * 1024 * 1024
 _MAX_PROP = 64 * 1024
 
 
+def _bounded_read(stream, limit: int) -> bytes:
+    """逐块读取文件或 HTTP 响应，超限及传输不完整时拒绝落盘。"""
+    declared = getattr(stream, "headers", {}).get("Content-Length")
+    if declared is not None and not re.fullmatch(r"[0-9]{1,20}", str(declared)):
+        raise ValueError("文件长度无效")
+    expected = int(declared) if declared is not None else None
+    if expected is not None and not 0 <= expected <= limit:
+        raise ValueError("文件长度无效或超过允许大小")
+    buffer = io.BytesIO()
+    while True:
+        size = min(1024 * 1024, limit + 1 - buffer.tell())
+        chunk = stream.read(size)
+        buffer.write(chunk)
+        if buffer.tell() > limit:
+            raise ValueError("文件超过允许大小")
+        if len(chunk) < size:
+            break
+    if expected is not None and expected != buffer.tell():
+        raise http.client.IncompleteRead(b"")
+    return buffer.getvalue()
+
+
 def _https_origin(url: str) -> tuple[str, str, int] | None:
     try:
         parsed = urllib.parse.urlsplit(https_url(url))
@@ -135,10 +157,7 @@ class AttachmentManager:
         try:
             with open_service(request, timeout=180) as response:
                 limit = _MAX_PROP if remote_path.endswith(".prop") else _MAX_ATTACHMENT
-                content = response.read(limit + 1)
-                if len(content) > limit:
-                    raise RuntimeError("WebDAV 文件超过允许大小")
-                return content
+                return _bounded_read(response, limit)
         except urllib.error.HTTPError as exc:
             body = exc.read(300).decode("utf-8", errors="replace")
             if exc.code == 404 or (exc.code == 409 and "AncestorsNotFound" in body):
@@ -546,6 +565,8 @@ class AttachmentManager:
     ) -> dict:
         try:
             path = local_input(file_path)
+            if path.stat().st_size > _MAX_ATTACHMENT:
+                raise ValueError("附件超过允许大小")
         except ValueError as exc:
             return {"success": False, "error": str(exc)}
         if attachment_filename and not attachment_key:
@@ -562,15 +583,16 @@ class AttachmentManager:
             upload_started = False
             try:
                 attachment = self._zotero_attachment(attachment_key)
-                if path.stat().st_size > _MAX_ATTACHMENT:
-                    raise ValueError("附件超过允许大小")
-                original = local_input(path).read_bytes()
+                with local_input(path).open("rb") as stream:
+                    original = _bounded_read(stream, _MAX_ATTACHMENT)
                 filename = str(attachment_filename or attachment["data"].get("filename") or path.name).strip()
                 if not self._valid_attachment_filename(filename):
                     raise ValueError("invalid Zotero attachment filename")
                 mtime = int(path.stat().st_mtime * 1000)
                 digest = hashlib.md5(original).hexdigest()
                 archive = self._archive(filename, original)
+                if len(archive) > _MAX_ATTACHMENT:
+                    raise ValueError("附件压缩包超过允许大小")
                 prop = self._prop(mtime, digest)
                 paths = self._attachment_paths(attachment["key"])
                 previous = (self._webdav_get(paths[0]), self._webdav_get(paths[1]))
@@ -599,7 +621,9 @@ class AttachmentManager:
             url = self._webdav_url(target)
             if dry_run:
                 return {"success": True, "dry_run": True, "remote_path": url}
-            self._webdav_put(target, path.read_bytes())
+            with local_input(path).open("rb") as stream:
+                content = _bounded_read(stream, _MAX_ATTACHMENT)
+            self._webdav_put(target, content)
             return {"success": True, "remote_path": url}
         except (RuntimeError, ValueError) as exc:
             return {"success": False, "error": str(exc)}
@@ -666,7 +690,7 @@ class AttachmentManager:
                     opener = self._remote_url_auth_opener(remote_url)
                     response_context = opener.open(request, timeout=180) if opener else open_download(request, timeout=180)
                     with response_context as response:
-                        content = response.read()
+                        content = _bounded_read(response, _MAX_ATTACHMENT)
                         content_type = getattr(response, "headers", {}).get("Content-Type")
                     break
                 except urllib.error.HTTPError:

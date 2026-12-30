@@ -230,3 +230,30 @@ def test_validate_checks_root_and_comparison_wiki(cfg, tmp_path):
     (tmp_path / "other.md").hardlink_to(page)
     with pytest.raises(ValueError, match="硬链接"):
         manager.validate(str(source))
+
+
+def test_oversized_file_transfer_leaves_targets_untouched(cfg, tmp_path):
+    attachment = AttachmentManager(cfg)
+    upload = tmp_path / "demo.txt"
+    upload.write_bytes(b"long")
+    dest = Path(cfg["wiki_root"]) / "raw" / "demo.txt"
+    dest.write_bytes(b"old")
+    with patch("researcher.manage.attachments._MAX_ATTACHMENT", 3):
+        with patch("researcher.manage.attachments.open_service") as request:
+            assert not attachment.upload(str(upload))["success"]
+            assert not attachment.upload(str(upload), attachment_key="ABCDEFGH", yes=True)["success"]
+            request.assert_not_called()
+        response = io.BytesIO(b"longer")
+        with patch("researcher.manage.attachments.open_download", return_value=response):
+            assert not attachment.download("https://publisher.example/demo", "raw/demo.txt")["success"]
+        assert dest.read_bytes() == b"old"
+
+
+def test_incomplete_download_never_overwrites(cfg):
+    attachment = AttachmentManager(cfg)
+    responses = [io.BytesIO(b"text") for _ in range(3)]
+    for response in responses:
+        response.headers = {"Content-Length": "8"}
+    with patch("researcher.manage.attachments.open_download", side_effect=responses), patch("time.sleep"):
+        assert not attachment.download("https://publisher.example/demo", "raw/demo.txt")["success"]
+    assert not (Path(cfg["wiki_root"]) / "raw" / "demo.txt").exists()

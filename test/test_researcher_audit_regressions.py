@@ -825,7 +825,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return b"<!doctype html><title>security check</title>"
 
         with tempfile.TemporaryDirectory() as temp:
@@ -854,7 +854,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return content
 
         with tempfile.TemporaryDirectory() as temp:
@@ -879,7 +879,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return content
 
         with tempfile.TemporaryDirectory() as temp:
@@ -906,7 +906,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 if isinstance(self.content, Exception):
                     raise self.content
                 return self.content
@@ -940,7 +940,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return b"[Error] No result can be found.<br><hr>"
 
         with tempfile.TemporaryDirectory() as temp:
@@ -965,7 +965,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return b"<?xml version='1.0'?><collection><document /></collection>"
 
         with tempfile.TemporaryDirectory() as temp:
@@ -990,7 +990,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return content
 
         with tempfile.TemporaryDirectory() as temp:
@@ -1030,7 +1030,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return content
 
         class Opener:
