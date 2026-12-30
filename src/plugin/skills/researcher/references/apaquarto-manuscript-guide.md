@@ -1,40 +1,19 @@
 # APA 7 manuscript mode（apaquarto-pdf）配置指南
 
-> **2026-06-12 重写**：基于跨期选择年龄差异论文实战（19 页 / 287KB）。
-> **v2.0 修正 v1.0 的关键错误**：_quarto.yml / _extensions / references.bib 位置；header.tex 不需要；引用必须用 `[@key]` 语法。
+使用 Quarto 和 apaquarto 编排 APA 手稿时可参考以下独立示例。Researcher 的检索、本地笔记和配置命令均无需安装这些排版工具。
 
----
+## 1. 选择排版方式
 
-## 1. 何时使用范式 ④
+目标期刊或学校要求 APA 手稿版式时，可采用 `apaquarto-pdf`。只需 APA 引用格式的常规文稿，可以使用基础 Quarto 和完整的 APA 7 CSL。图表位置、匿名要求和声明栏目按投稿说明核对。
 
-| 场景 | 范式 |
-|------|------|
-| 投稿心理学/教育学/社科类期刊 | **范式 ④**（APA 7 强制）|
-| 毕业论文 APA 7 manuscript 排版 | **范式 ④** |
-| 课程作业、研究现状、文献综述 | 基础 Quarto + 官方维护的完整 APA 7 CSL |
-| 书/教材/多章节文档 | 范式 ① |
-| 科普/博文 | 范式 ③ |
+## 2. 检查外部工具
 
----
-
-## 2. 环境准备（一次性）
-
-### 2.1 R + knitr
+在准备渲染的终端检查 Quarto 和所选 TeX 引擎是否可用。下例使用 XeLaTeX。仅在执行 R 代码块时需要 R、knitr 和示例涉及的 R 包。
 
 ```bash
-# r-base conda 环境
-export PATH=/root/.conda/envs/r-base/bin:/root/.TinyTeX/bin/x86_64-linux:$PATH
-R --version
+quarto --version
+xelatex --version
 ```
-
-### 2.2 Quarto + tinytex
-
-```bash
-quarto --version   # 1.7.34+
-xelatex --version  # TeX Live 2026 (tinytex)
-```
-
----
 
 ## 3. 项目初始化（每个新项目走一次）
 
@@ -42,12 +21,10 @@ xelatex --version  # TeX Live 2026 (tinytex)
 
 ```
 项目根/
-├── docs/                          ← 编译输出
-│   └── Manuscript.pdf
 └── manuscripts/
     ├── _quarto.yml                ← Quarto 项目配置（必须）
-    ├── _extensions/apaquarto/     ← apaquarto 扩展（quarto add 装）
-    ├── Manuscript.md              ← 正文（带 YAML 头）
+    ├── _extensions/               ← 存放安装的扩展
+    ├── Manuscript.qmd             ← 正文（带 YAML 头）
     ├── references.bib             ← 参考文献库
     └── figures/                   ← 图片
         ├── image1.png
@@ -55,7 +32,7 @@ xelatex --version  # TeX Live 2026 (tinytex)
         └── image3.png
 ```
 
-**关键认知**：`_quarto.yml`、`_extensions/`、`references.bib` 全部在 `manuscripts/` 目录下（不是项目根）。
+本例以 `manuscripts/` 为 Quarto 项目目录。从[实验研究](../assets/experimental-study-template.md)、[观察研究](../assets/observational-study-template.md)、[叙述性综述](../assets/narrative-review-template.md)或[元分析](../assets/meta-analysis-template.md)模板中选择适用的一份，将内容复制到 `Manuscript.qmd`。按实际项目准备文献库和图片，替换作者、利益冲突、伦理审批和引用键等示例信息。
 
 ### 3.2 创建 `_quarto.yml`
 
@@ -70,15 +47,11 @@ project:
 ```bash
 cd manuscripts
 quarto add wjschne/apaquarto
-# 自动装到 ./_extensions/apaquarto/
 ```
 
-**注意**：直接 cd 到 `manuscripts/` 目录执行，不要在项目根执行后复制。
+在 `manuscripts/` 目录执行安装。此步骤会从外部获取扩展，请先确认来源与版本。
 
-### 3.4 不需要 header.tex
-
-apaquarto 通过 YAML 字段控制所有排版参数，**不需要自建 header.tex**。
-CJK 字体等特殊需求可通过 YAML 的 `include-in-header` 字段处理（见下方 YAML 模板）。
+如有中文字体等特殊需求，可在 YAML 中使用 `include-in-header` 指向项目自己的配置文件。
 
 ---
 
@@ -112,10 +85,7 @@ keywords:
   - 关键词2
   - 关键词3
 
-# 不需要 csl: 字段；apaquarto 自带完整 APA 7 CSL
-# bibliography 默认找 references.bib
-# 如果文件名不是 references.bib，需要显式声明：
-# bibliography: references.bib
+bibliography: references.bib
 
 floatsintext: false    # false = 图表集中到末尾（期刊投稿常用）
 numbered-lines: false
@@ -125,6 +95,7 @@ draft-date: false
 format:
   apaquarto-pdf:
     documentmode: man
+    pdf-engine: xelatex
     keep-tex: true
     # include-in-header: "header.tex"  # 仅 CJK 等特殊需求时用
 ---
@@ -132,7 +103,7 @@ format:
 
 ---
 
-## 5. 引用语法（核心！）
+## 5. 引用语法
 
 引用格式严格按 [Quarto Citations 文档](https://quarto.org/docs/authoring/citations.html)。
 
@@ -187,8 +158,6 @@ apaquarto 在标准 Quarto 引用基础上增加了：
 
 ```markdown
 ![实验流程图](figures/image1.png){#fig-exp-proc width=80%}
-
-: 实验流程图 {#fig-exp-proc}
 ```
 
 ### 7.2 R 代码生成图表（推荐）
@@ -203,7 +172,7 @@ apaquarto 支持 R 代码块直接生成图表（详见 [example.qmd](https://gi
 #| fig-width: 6
 
 library(ggplot2)
-ggplot(data, aes(x, y)) + geom_point()
+ggplot(mtcars, aes(wt, mpg)) + geom_point()
 ```
 ````
 
@@ -221,41 +190,21 @@ ggplot(data, aes(x, y)) + geom_point()
 
 ## 8. 渲染命令
 
+在上述 `manuscripts/` 目录内执行以下命令，核对生成的 PDF、引文、文献表和图表。
+
 ```bash
-cd manuscripts
-export PATH=/root/.conda/envs/r-base/bin:/root/.TinyTeX/bin/x86_64-linux:$PATH
-quarto render Manuscript.md --to apaquarto-pdf --output-dir ../docs --resource-path .
+quarto render Manuscript.qmd --to apaquarto-pdf
 ```
 
-**关键参数**：
-- `--to apaquarto-pdf`：用 apaquarto 扩展渲染
-- `--output-dir ../docs`：输出到 `docs/` 目录
-- `--resource-path .`：让 citeprocr.lua 找到 `references.bib`（**必须**）
-
 ---
 
-## 9. 踩坑记录
+## 9. 常见问题
 
-| 问题 | 根因 | 修复 |
-|------|------|------|
-| `Unable to read the extension 'apaquarto'` | `_quarto.yml` 或 `_extensions/` 不在正确位置 | 确保都在 `manuscripts/` 下 |
-| `CiteprocParseError: No citation element present` | 使用了不完整或损坏的 CSL | APA 手稿使用 apaquarto 自带 CSL；基础 Quarto 从 CSL Styles 官方仓库下载完整 APA 7 CSL |
-| `File bibliography.bib not found` | `references.bib` 不在 `manuscripts/` | 移到 `manuscripts/` |
-| 引用显示为 `[@key]` 原文 | 用了 APA 文本格式 `(Author, Year)` | 改用 `[@key]` 语法 |
-| 参考文献重复出现 | 手动写了 # References 段 + citeproc 自动生成 | 删手动列表，只保留 `::: {#refs}:::` |
-| Figure 编号变 A1/A2/A3 | `# Tables and Figures` 标题被 apaquarto 当附录 | 去掉标题，直接放表格和图 |
-| `[H]` 出现在 PDF | YAML 里有 `fig-pos: H` 或 `tbl-pos: H` | 删掉这些字段 |
-| Figure caption 在图上方 | apaquarto 默认 `fig-cap-location: top` | 这是 apaquarto 的设计选择，与 APA 7 标准（caption 在图下方）不同 |
-| Figure caption 位置改不了 | `_extension.yml` common 段强制 top | 需改 vendor 扩展（谨慎）|
-| `CiteprocParseError` 编译失败 | 正文引用用了 `(Author, Year)` 而非 `[@key]` | 全部改为 `[@key]` 语法 |
-
----
-
-## 版本历史
-
-| 版本 | 日期 | 更新 |
-|------|------|------|
-| v2.1 | 2026-06-12 | **安装位置修订**：① 3.3 安装命令改为 `cd manuscripts`（不是项目根），不复制；② 5 引用语法参考 Quarto Citations 文档 + apaquarto 扩展功能（所有格引用 `@key ['s]`）；③ 7 图表可直接放正文，apaquarto 自动处理 `floatsintext`，支持 R 代码块生成图表。 |
-| v2.0 | 2026-06-12 | **重大重写**：修正 _quarto.yml/_extensions/references.bib 位置（全在 manuscripts/）；移除 header.tex；新增引用语法 + References div + 图表章节 + 渲染命令 `--resource-path .` + 踩坑记录。基于跨期选择年龄差异论文实战。 |
-| v2.2 | 2026-10-09 | 删除技能包自定义简化 `apa.csl`；明确 APA 手稿统一使用 apaquarto 自带完整 CSL，基础 Quarto 只使用 CSL Styles 官方完整样式。 |
-| v1.0 | 2026-06-04 | 初版：5 步关键修复 + YAML 头完整模板。源自记忆机制认知推断论文实战。 |
+| 现象 | 检查方法 |
+|------|----------|
+| 找不到 apaquarto 扩展 | 确认当前目录包含 `_quarto.yml` 和相应的 `_extensions/` 内容 |
+| 找不到文献库 | 核对 `bibliography` 指定的相对路径、文件名和大小写 |
+| 引用键原样出现在 PDF 中 | 核对引用语法、文献库中的键及渲染警告 |
+| 参考文献重复出现 | 检查是否在自动生成的文献表之外再次粘贴了手写列表 |
+| 图表编号或位置异常 | 检查重复的标识符、附录标题和 `floatsintext` 设置 |
+| CSL 解析失败 | 检查样式文件是否完整。采用 apaquarto 时先核对是否额外指定了冲突的样式 |

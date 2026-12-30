@@ -41,7 +41,7 @@ format:
 
 [文献综述 → 识别 gap → 综述必要性]
 
-[B亚umeister & Leary 1997 强调：早期就提出理论框架]
+[Baumeister & Leary 1997 强调：早期就提出理论框架]
 
 [@Author2020; @Author2021]
 

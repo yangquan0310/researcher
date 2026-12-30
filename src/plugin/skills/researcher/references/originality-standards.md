@@ -1,8 +1,8 @@
-# Originality Checklist（v5.21.0 新增）
+# 原创性检查清单
 
 > 来源：吸收 ARS Academic Paper **anti-leakage protocol** + Style Calibration 反抄袭思路  
 > 用途：综述、论文或报告输出后 / 投稿前进行 originality 核验，避免抄袭 / 自我抄袭 / 翻译抄袭 / LLM 痕迹  
-> 工具：人工 + Turnitin / iThenticate（用户自己跑）+ 本 checklist 启发式
+> 逐项人工核对，必要时可使用获准的外部相似度检查服务。上传稿件前须确认授权与保密要求。
 
 ---
 
@@ -77,58 +77,16 @@
 
 ---
 
-## 🔧 自动化辅助
+## 可选的本地文本检查
 
-### 反 LLM 痕迹检查（grep 启发式）
+以下命令适用于已安装 `grep` 和 `sort` 的终端。将文件名换成实际稿件名。示例只输出匹配行或候选术语，不向外部服务提交稿件。
 
 ```bash
-# 找 AI 写作常见套话
 grep -nE "(值得注意的是|不可否认的是|综上所述|与此同时|让我们来)" manuscript.md
+grep -oE '[A-Z][a-z]+([ -][A-Z][a-z]+)+' manuscript.md | sort -u
 ```
 
-### 反可疑引用（未引用但提到术语）
-
-```bash
-# 找文中出现的专有名词（首字母大写），但 reference list 没对应的
-# 粗略版：提取文中大写开头的术语
-grep -oE '[A-Z][a-z]+([ -][A-Z][a-z]+)+' manuscript.md | sort -u > /tmp/terms.txt
-# 看 reference list 是否覆盖
-#（人工核）
-```
-
-### 反自我抄袭
-
-```bash
-# 拿自己已发表论文的 md / pdf 做 Crossref Similarity Check
-# 或用 Turnitin 的 self-plagiarism detection
-```
-
----
-
-## 🛠️ 集成到 research-assistant
-
-### 工作流
-
-```
-综述 / 论文 / 报告输出
-        ↓
-Originality Checklist（本 SOP，30 项人工 + grep 启发式）
-        ↓
-如有疑虑 → 改稿
-        ↓
-用户自行跑 Turnitin / iThenticate（外部工具）
-        ↓
-通过 → 走 `references/manuscript-audit-standards.md`
-```
-
-### 命令式集成（如果未来实现）
-
-```bash
-research-assistant originality-check --input manuscript.md
-# 输出：30 项 checklist 的通过/未通过报告
-```
-
----
+将候选术语与参考文献逐一比对。涉及既往作品的内容，回查原稿、引用位置与复用许可。修改后按[终稿检查清单](manuscript-audit-standards.md)复核。
 
 ## 📋 反 LLM 痕迹词表（高频）
 
@@ -142,8 +100,7 @@ research-assistant originality-check --input manuscript.md
 **替换建议**：
 - "值得注意的是" → "本研究聚焦" / "我们重点关注" / 直接删
 - "不仅...而且..." → 直接两个分句
-- "100%" → "几乎全部（98%）"/ 删
-- "绝对" → "显著 / 强"
+- 数字和强度词逐项对照证据。保留核实过的数值，不能为调整语气改写百分比或增添显著性判断。
 
 ---
 
@@ -167,5 +124,4 @@ research-assistant originality-check --input manuscript.md
 
 ---
 
-*最后更新：2026-06-22 v5.21.0*  
 *来源借鉴：ARS Academic Paper anti-leakage protocol*

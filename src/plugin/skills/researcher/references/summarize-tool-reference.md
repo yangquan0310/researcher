@@ -1,10 +1,12 @@
 # manage summarize 工具参考
 
-使用要点见 [`SKILL.md`](../SKILL.md)；本页记录已实现的输入、输出与证据边界。
+[Researcher 使用指南](../SKILL.md)介绍基础工作流。`researcher manage summarize` 是依赖 Zotero Web API 和摘要服务的可选命令。普通来源页可按[来源笔记结构指南](note-structure-guide.md)直接整理。
+
+此命令使用 `ZOTERO_USER_ID` 和 `ZOTERO_API_KEY` 读取条目及附件信息，并通过 `SUMMARIZE_API_KEY` 向配置的摘要服务提交选定的摘要文本，可能产生费用。即使提供 `--abstract`，仍须读取 Zotero 条目。调用前确认可以将该摘要发送给服务方。
 
 ## 输入与输出
 
-- 调用：`researcher manage summarize --item-key <Zotero key>`；`--abstract` 可提供已核验的摘要。
+- 将示例中的 `ABCDEFGH` 换成实际顶层条目键，再运行 `researcher manage summarize --item-key ABCDEFGH`。可用 `--abstract` 提供已核验的摘要。
 - 只读返回 JSON 信封；业务字段包括 `yaml`、`bibliography`、`abstract`、`abstract_source`、`abstract_evidence_path`、`one_sentence_summary`、`key_points` 和 `errors`。命令不创建或覆盖 source 页面，也不修改 Zotero。
 - `yaml`、`bibliography`、`one_sentence_summary`、`key_points` 分别对应 source 的 YAML、题录、一句话总结和关键内容；这些是待核验的候选内容，不是已完成的笔记。
 - `bibliography.isbn` 保留 Zotero `ISBN` 字段中的原始分隔形式；内部用于身份匹配的规范化值不得用于替代题录显示值，多种 ISBN 必须保持边界可辨。
@@ -31,7 +33,7 @@
 
 - 中文“分”只有在时间语境中才按分钟校验；同一句明确讨论量表、评分或分数区间（如 HRSD 14–19 分、20–23 分）时按量表分值处理。明确时长单位“分钟”仍须照常校验。英语 “a second or two” 与中文“一两秒”等约数表达按两个候选时长值提取，避免把量词拼接成一个数值。
 
-- 摘要服务由 `config.json` 的 `summarize` 组配置，密钥使用 `SUMMARIZE_API_KEY`；不使用旧式专属变量名。`summarize.max_tokens` 配置单次摘要请求的最大生成 token 数，默认 `100000`；`summarize.thinking_enabled` 控制是否开启模型思考模式，默认 `false`。
+- 摘要模型等非敏感偏好可在 `~/.researcher/config.json` 的 `summarize` 组中设置。密钥只通过进程环境或私有环境文件提供。`summarize.max_tokens` 配置单次摘要请求的最大生成 token 数，默认 `100000`；`summarize.thinking_enabled` 控制是否开启模型思考模式，默认 `false`。
 - 提示模型将一句话总结控制在约 60 字，代码硬性检查不超过 80 字；提示模型列出 3–7 条关键内容，代码最多保留 7 条，但不强制最少 3 条。保留范围、数量修饰和不确定性，不补造原摘要未给出的结果。
 - 涉及中介分析时，摘要须保留原文实际检验的独立或链式路径；链式路径中的变量不能被扩写为独立中介，明确不显著的路径不得写成显著。对观察性、相关性、问卷调查或横断面证据，默认只表述关联或预测；统计中介不自动代表因果机制。统计中介比例中的“间接影响”规范为“间接关联”，如“对 Y 具有间接影响”改为“对 Y 存在模型间接关联”；“X间接影响Y”等因果句仍触发校验。名词性“预防方案/措施/策略”不作为因果动词，“X预防Y”仍触发校验。研究设计识别要求摘要明确描述本文采用的设计（如横断面研究、问卷调查研究或对受试者实施的调查）；仅在综述背景中提及某项国家调查、既有调查或调查结果，不视为本文采用调查设计。综述若仅说明既有研究以横断面设计为主或横断面研究难以确立因果，也不得据此判定综述本身为观察性研究。即使摘要作者使用因果词，若研究设计不足以支持因果解释，也必须保守表述；修正时只调整因果强度，不改变其他事实、路径和显著性。校验修正后仍不合规时返回结构化错误。
 - 专业词汇须按上下文核实语义，不能只凭中文语法检查判定翻译正确；EEG 摘要成对讨论 `tonic` 与 `phasic` 功率变化时，分别规范为“持续性变化”和“事件相关变化”，避免将 `tonic` 误译成“紧张性”。

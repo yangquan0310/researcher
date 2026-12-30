@@ -1,8 +1,7 @@
-# Manuscript Audit Checklist（v5.21.0 新增）
+# 终稿检查清单
 
 > 来源：吸收 PaperSpine（WUBING2023/PaperSpine）paper-spine-audit + 综合 ARS / Nature-skills 思路  
-> 用途：**投稿前 / 终稿前**的**最终审计**，覆盖完整性 / rationale 深度 / 引用库 / 翻译覆盖 / artifact 健康  
-> 触发：论文或报告输出完成 + originality check 通过后
+> 投稿前按稿件类型和目标期刊要求选择适用条目，逐项记录核验依据。`researcher manage audit` 仅核对 Zotero 与来源页的绑定，需配置 Zotero Web API。稿件检查按本文人工完成。
 
 ---
 
@@ -39,7 +38,7 @@
 | 6 | 每个 claim 有数据支撑（图/表/统计）| |
 | 7 | 图表都有 caption + 编号 | |
 | 8 | 图表在正文被引用（"Figure 1 shows..."）| |
-| 9 | 数据可复现（数据/代码已上传 Zenodo/GitHub）| |
+| 9 | 已说明复现所需的数据、代码及其共享条件，核实公开权限与限制 | |
 | 10 | Data Availability Statement 在文末 | |
 
 #### 必备小节（5 项）
@@ -80,7 +79,7 @@
 | 32 | 关键观点有 ≥ 2 个独立来源支撑 | |
 | 33 | 引用平衡（不只支持自己观点的）| |
 | 34 | 引用 DOI 100%（无 DOI 用 URL）| |
-| 35 | 引用格式 APA 7 / 期刊要求（参见 apa7-standards.md）| |
+| 35 | 引用格式符合目标期刊要求，适用时参见 [APA 7 引用检查清单](apa7-standards.md) | |
 | 36 | in-text 与 reference list 一一对应 | |
 | 37 | 没有 "et al." 在 reference list | |
 | 38 | 自引 < 10%（除非领域惯例）| |
@@ -102,7 +101,7 @@
 | 47 | 翻译论文段不是直译（paraphrased）| |
 | 48 | 翻译后引用格式与原文一致 | |
 | 49 | 中英数字 / 标点规范统一 | |
-| 50 | 翻译流程文档化（见 PaperSpine translate）| |
+| 50 | 记录翻译过程及术语核查结果 | |
 
 ### E. Artifact 健康（10 项）
 
@@ -117,50 +116,20 @@
 | 57 | 文件大小合理（< 50MB 单元）| |
 | 58 | Git history 整洁（commit 信息规范）| |
 | 59 | 没有遗留 TODO / FIXME / XXX | |
-| 60 | 终稿前跑过 `quarto render` 验证编译 | |
+| 60 | 使用 Quarto 时，已执行 `quarto render` 并核对最终文件 | |
 
 ---
 
-## 🔧 自动化辅助
+## 终稿核查顺序
 
-### Quarto 编译前引用核验（v5.21.2 已删除 hooks/，按本文 60 项手动核验）
-
-APA 7 引用核验直接走本清单 + `apa7-standards.md` 50 项交叉核验，Quarto 编译前手工跑 `quarto render manuscript.qmd` 看 warning/error。
-
-### 最终审计报告输出
-
-```bash
-# 未来加个命令：
-research-assistant audit --input manuscript.md \
-                          --checklist references/manuscript-audit-standards.md \
-                          --output audit-report.md
-```
-
----
-
-## 🛠️ 集成到 research-assistant
-
-### 工作流（终稿前最后一步）
-
-```
-论文 / 报告输出
-        ↓
-
-        ↓
-references/originality-standards.md（30 项原创性）
-        ↓
-references/apa7-standards.md（50 项 APA）
-        ↓
-references/manuscript-audit-standards.md（60 项最终审计）← 本文
-        ↓
-所有 P0 = 0，P1 ≥ 80% 已修 → 投稿
-```
+1. 对照[原创性检查清单](originality-standards.md)核验引用、改写和内容复用。
+2. 使用 APA 格式时，按 [APA 7 引用检查清单](apa7-standards.md)核对正文与文献表。使用 Quarto 的项目可按 [apaquarto 排版指南](apaquarto-manuscript-guide.md)渲染并检查警告。
+3. 逐项完成本文检查，标明通过、待修改或不适用。记录稿件位置、证据、问题和复核结果。数据共享声明可参考[数据可用性声明模板](../assets/data-availability-template.md)。
 
 ### Score 汇总
 
 | 阶段 | 通过线 |
 |------|--------|
-
 | Originality | 30/30 全过 |
 | APA 7 | P0 = 0 + P1 ≥ 90% |
 | Manuscript Audit | P0 = 0 + P1 ≥ 80% + P2 ≥ 60% |
@@ -188,5 +157,4 @@ references/manuscript-audit-standards.md（60 项最终审计）← 本文
 
 ---
 
-*最后更新：2026-06-22 v5.21.0*  
 *来源借鉴：PaperSpine paper-spine-audit + ARS + Nature-skills*

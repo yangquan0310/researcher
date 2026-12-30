@@ -1,8 +1,7 @@
-# Motivation Thread + Section Blueprints 模板（v5.21.0 新增）
+# 章节主线与写作蓝图模板
 
 > 来源：吸收 PaperSpine（WUBING2023/PaperSpine）的 motivation-driven 写作思路  
-> 用途：Codex 写综述/写章节前，先用本模板**确认章节主线动机** + 设计章节蓝图  
-> 核心思想：**先学场景 → 再学样例 → 确认主线 → 设计章节蓝图 → 才动笔**
+> 写综述或章节前，明确主线、读者和论证顺序。下列文件名是建议的工作稿名称，可在自己的写作项目中使用。
 
 ---
 
@@ -21,38 +20,34 @@
 
 每个综述或章节输出必须填：
 
-```markdown
-# Motivation Thread — <论文/综述标题>
+### 一、全文主线
 
-## 一、全文主线（Controlling Motivation）
+- 论文或综述标题：[填写标题]
+- 核心问题：[现有研究有哪些分歧或证据缺口？]
+- 主要判断：[用一句话说明证据支持的结论及其适用范围]
 
-> 用一句话回答：本文/本综述**最想让读者相信什么**？
-
-[填写示例：  
-"现有跨期选择研究中，年龄差异主要通过认知控制中介，但 SS 偏好维度比较策略这一中介机制被忽视。本综述提出：维度比较策略是年龄与 SS 偏好关系的核心中介，且其效应受任务情境调节。"]
-
-## 二、章节主线图（Mermaid）
+### 二、章节主线图
 
 ```mermaid
 graph LR
-    A[引言：年龄+跨期选择重要性] --> B[方法：检索+筛选+PRISMA]
-    B --> C[结果 1：年龄主效应]
-    B --> D[结果 2：维度比较策略]
-    B --> E[结果 3：情境调节]
-    C --> F[讨论：维度策略是核心]
+    A[引言与研究问题] --> B[检索与筛选]
+    B --> C[主题一的证据]
+    B --> D[主题二的证据]
+    B --> E[分歧与边界条件]
+    C --> F[讨论与综合]
     D --> F
     E --> F
-    F --> G[结论：未来研究方向]
+    F --> G[结论与未来研究]
 ```
 
-## 三、每章的 motivation（微观）
+### 三、各章的写作目标
 
 | 章节 | 读者读完应带走 | 论证链 |
 |------|---------------|--------|
 | 引言 | 这个问题值得研究 | 现有研究缺口 → 本文填补 |
 | 方法 | 结果可信 | PICO + 数据库 + 筛选标准 |
-| 结果 1 | 年龄效应存在 | 效应量 + 异质性 + 偏倚 |
-| 结果 2 | 维度策略是核心 | 中介分析 + 边界条件 |
+| 结果 1 | 主要结果及其可信度 | 效应量 + 异质性 + 偏倚 |
+| 结果 2 | 可能的机制与适用范围 | 机制证据 + 边界条件 |
 | 讨论 | 综合理解 | 与既有理论对话 + 局限 |
 
 ---
@@ -70,10 +65,10 @@ graph LR
 
 #### 2. 论点清单（Claims）
 - [ ] 论点 1：（一句话主张）
-  - 支撑：来源 wiki source ID（zotero_item_key: ???）
+  - 支撑：来源页 ID 和原文位置。使用 Zotero 同步时，在该来源页的 YAML 中记录唯一的 `zotero_item_key`。
   - 证据类型：实验 / 观察 / 综述 / 理论
 - [ ] 论点 2：（一句话主张）
-  - 支撑：来源 wiki source ID
+  - 支撑：来源页 ID 和原文位置
   - 证据类型：...
 
 #### 3. 段落级蓝图（Paragraph Blueprint）
@@ -122,7 +117,7 @@ graph LR
 | 写作前 | `motivation_thread_model.md` + 全文章节表 |
 | 每章动笔前 | `section_blueprints.md`（该章的 5 部分） |
 | 改稿前 | `rewrite_matrix.md`（判断改/不改） |
-| 终稿前 | 跑 `references/manuscript-audit-standards.md` |
+| 终稿前 | 按[终稿检查清单](../references/manuscript-audit-standards.md)逐项核验 |
 
 ---
 
@@ -139,11 +134,9 @@ graph LR
 
 ## 📚 参考
 
-- PaperSpine motivation-thread-writing.md
-- 来源仓库：https://github.com/WUBING2023/PaperSpine
+- [PaperSpine 的章节主线写作方法](https://github.com/WUBING2023/PaperSpine)
 - 论文写作"主线驱动"方法论（Booth, Colomb, Williams 2008 *The Craft of Research*）
 
 ---
 
-*最后更新：2026-06-22 v5.21.0*  
 *来源借鉴：PaperSpine（WUBING2023/PaperSpine）*
