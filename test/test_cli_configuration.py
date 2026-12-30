@@ -383,15 +383,14 @@ def test_in_process_execution_does_not_print_or_exit(capsys):
 
 
 @pytest.mark.parametrize("args", [["--version"], ["config", "status"]])
-def test_package_and_script_entrypoints_need_no_uv_or_host(home, args):
+def test_module_entrypoint_needs_no_uv_or_host(home, args):
     env = {"PATH": "", "USERPROFILE": str(home), "HOME": str(home), "PYTHONPATH": PACKAGE, "PYTHONUTF8": "1"}
     if "SYSTEMROOT" in os.environ:
         env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
-    for entry in (["-m", "researcher"], [str(ROOT / "src" / "scripts" / "main.py")]):
-        proc = subprocess.run([sys.executable, "-B", *entry, *args], env=env, cwd=home,
-                              capture_output=True, encoding="utf-8", check=True, timeout=20)
-        assert not proc.stderr
-        if args[0] == "--version":
-            assert proc.stdout.strip() == "researcher " + __version__
-        else:
-            assert json.loads(proc.stdout)["stats"]["configured"] == 0
+    proc = subprocess.run([sys.executable, "-B", "-m", "researcher", *args], env=env, cwd=home,
+                          capture_output=True, encoding="utf-8", check=True, timeout=20)
+    assert not proc.stderr
+    if args[0] == "--version":
+        assert proc.stdout.strip() == "researcher " + __version__
+    else:
+        assert json.loads(proc.stdout)["stats"]["configured"] == 0

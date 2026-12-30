@@ -35,7 +35,7 @@ def source_files() -> dict[str, bytes]:
     changed = set(git("diff", "--name-only", baseline, "HEAD", "--", "src", "pyproject.toml",
                       "tools", ".agents", "uv.lock").splitlines())
     require(changed <= {"src/VERSION.json"}, "版本基线之后的源码或构建输入发生变化")
-    expected = PY_FILES | set(PACKAGE_DATA) | {"src/scripts/main.py"} | {
+    expected = PY_FILES | set(PACKAGE_DATA) | {
         "src/plugin/" + name for name in PLUGIN_FILES
     }
     require(expected == {name for name in files if name.startswith("src/")}, "源码文件与发布清单不同")

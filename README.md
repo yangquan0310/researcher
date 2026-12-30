@@ -35,7 +35,7 @@ researcher manage stats
 
 ## 仓库结构
 
-- `src/researcher/` 存放 CLI、MCP 与共用业务模块。`src/scripts/main.py` 保留源码调用兼容性。
+- `src/researcher/` 存放 `researcher`、`researcher-mcp` 两个命令入口与共用业务模块。
 - `src/plugin/` 包含插件清单、Skill、参考指南与通用图标。
 - `src/config.json` 和 `src/VERSION.json` 分别存放公开默认值、版本与源码基线。
 - `test/`、`tools/` 和 `docs/` 分别维护测试、构建校验及开发手册。`dist/<版本>/` 仅保存本地生成的发布物。
