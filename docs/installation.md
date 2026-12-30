@@ -31,9 +31,9 @@ codex plugin list --marketplace researcher-plugins
 
 ### 3. 验证首次使用
 
-1. 在启动 Codex 的环境运行 `researcher manage init`，查看目标目录和冲突。未指定目录时使用 `~/.agents/wiki/`。已有资料库时先[配置位置](configuration.md)。
+1. 在启动 Codex 的环境运行 `researcher manage init`，查看目标目录和冲突。未指定目录时使用 `~/.agents/wiki/`。已有资料库时，先将 `manage.wiki_root` 写到 `~/.researcher/config.json`，示例见[配置说明](configuration.md)。Codex 启动的 MCP 可能收不到终端临时设置的 `WIKI_ROOT`。
 2. 需要建库时，确认路径后运行 `researcher manage init --yes`，再运行 `researcher manage validate --strict`。已有指南和笔记会保留。仅检索论文可跳过建库。
-3. 完全退出并重新打开 Codex，开启新对话。请它“用 Researcher 调用 wiki_stats，告诉我本地有几篇来源笔记”。新库的来源页数量为 0。首次检查只访问本地文件。
+3. 完全退出并重新打开 Codex，开启新对话。请它“用 Researcher 调用 wiki_stats，告诉我本地有几篇来源笔记”。对照终端的 `researcher manage stats`，两边的来源页数量应相同。新库的来源页数量为 0。首次检查只访问本地文件。
 
 只想试一次联网检索，可以在终端运行下面的命令。它只向 arXiv 发送检索词，无需密钥。
 

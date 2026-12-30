@@ -38,5 +38,12 @@ jobs:
       - run: uv run --no-sync python -m pytest -q -p no:cacheprovider test
       - if: github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/main'
         run: uv run --no-sync python tools/build_release.py
-      - if: github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/main'
-        run: uv run --no-sync python tools/verify_release.py
+      - name: Install Codex CLI for plugin verification
+        if: (github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/main') && matrix.python == '3.11'
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/codex-cli" --no-audit --no-fund --ignore-scripts --no-save @openai/codex@0.162.1
+          echo "$RUNNER_TEMP/codex-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Verify both installations and test the plugin in Codex
+        if: github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/main'
+        run: uv run --no-sync python tools/verify_release.py ${{ matrix.python == '3.11' && '--codex' || '' }}
