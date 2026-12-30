@@ -4,12 +4,14 @@ CLI 和 MCP 共用检索、题录、摘要以及文件检查。MCP 只允许读�
 
 ## 网络请求
 
-- arXiv 使用 HTTPS 请求 Atom 数据，网络错误和格式错误进入失败结果。只有合法的空结果才可按路由规则补查。
+- arXiv 使用 HTTPS 请求 Atom 数据，网络错误和格式错误进入失败结果。自动路由在有效结果不足时可按规则补查 Semantic Scholar。显式指定 arXiv 时只查询 arXiv。
 - Semantic Scholar 使用 `SEMANTIC_SCHOLAR_API_KEY`，万方使用 `WFDATA_APP_KEY`。选中服务缺少密钥时停止请求。缺少其他服务的密钥不影响单源检索。
 - Zotero 密钥限于官方 Web API。摘要服务和 WebDAV 仅使用选定的 HTTPS 地址。携带认证信息的请求拒绝重定向。错误信息保留操作和状态码，省略响应正文、签名参数和认证信息。
 - 普通论文下载可以跨站跳转至 HTTPS 资源。跳转到其他站点时移除来源页地址。公开请求不附加 WebDAV 凭据。WebDAV 文件名和远程路径不能改变配置的根目录。
 
 ## 本地文件
+
+`manage init` 默认预览。`--yes` 只补齐缺失目录和指南。`manage write` 也默认预览，确认后只创建新笔记。`manage query` 在本地读取笔记，按关键词查询不调用远程检索或 gbrain。凭据字段会脱敏，用户仍须核对分享范围。
 
 审计报告只记录本次选择的核查范围和结果，不自动查找或引用过往项目报告。
 

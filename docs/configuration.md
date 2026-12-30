@@ -11,15 +11,15 @@ researcher config init
 researcher config init --yes
 ```
 
-`status` 只检查本机配置的来源和字段是否已设置，不连接外部服务，也不测试凭据有效性。`init` 默认预览，确认后只创建缺少的 `~/.researcher/` 和空设置文件 `config.json`，保留已有内容。它不会创建 wiki 或复制凭据。命令输出为 JSON，参数错误退出码为 2，配置错误或迁移冲突为 1，成功为 0。帮助和版本以文本显示。
+`status` 检查本机配置来源、字段设置及配置有效性，不连接外部服务，也不测试凭据有效性。`init` 默认预览，确认后只创建缺少的 `~/.researcher/` 和空设置文件 `config.json`，保留已有内容。创建 wiki 使用 `researcher manage init`，复制凭据使用 `researcher config migrate`。命令输出为 JSON，参数错误退出码为 2，配置错误或迁移冲突为 1，成功为 0。帮助和版本以文本显示。
 
 目录由当前用户管理。POSIX 系统新目录权限为 `0700`，新文件为 `0600`。Windows 新目录的访问控制列表仅允许当前用户和 SYSTEM，文件继承此限制。拒绝私有目录中的符号链接、目录联接、多重硬链接和权限过宽的目标。发布新文件前先在同一目录完成写入，目标已存在时保留原文件。
 
 ## 基础功能与可选扩展
 
-文献检索和本地笔记管理可以独立使用。无需安装 Zotero、Obsidian 或 GBrain，也无需配置 WebDAV 和摘要服务。
+文献检索和本地笔记管理可以独立使用。无需安装 Zotero、Obsidian 或 gbrain，也无需配置 WebDAV 和摘要服务。
 
-- `search` 使用检索来源的设置和凭据。只填了 WebDAV 地址或还没配好摘要服务时，仍可检索。选用万方时仍需提供 `WFDATA_APP_KEY`。
+- `search` 使用检索来源的设置和凭据。只填了 WebDAV 地址或还没配好摘要服务时，仍可检索。万方和 Semantic Scholar 分别需要 `WFDATA_APP_KEY` 和 `SEMANTIC_SCHOLAR_API_KEY`。显式选择 `--source arxiv` 无需密钥。
 - `manage init`、`write`、`query`、`list`、`get`、`filter`、`validate`、`lint` 和 `stats` 按配置的 wiki 路径在本机操作。未配置扩展时，命令不会自动切换资料库。
 - 基础命令跳过未启用扩展的偏好取值检查。使用扩展命令或执行 `config status`、`config migrate` 时会完整校验服务设置，包括地址、凭据来源和 WebDAV 必填项。排查配置问题时可以先运行 `researcher config status`。
 
