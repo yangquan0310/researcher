@@ -1,11 +1,15 @@
-"""用 Windows 安全描述符创建和检查 Researcher 私有目录。"""
+"""用 Windows 安全描述符创建和检查 Researcher 私有目录和文件。"""
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import ctypes as ct
 from ctypes import wintypes as wt
 from functools import lru_cache
+import msvcrt
+import os
 from pathlib import Path
+import secrets
 
 _advapi = ct.WinDLL("advapi32", use_last_error=True)
 _kernel = ct.WinDLL("kernel32", use_last_error=True)
@@ -20,6 +24,10 @@ _ACCESS_ALLOWED_ACE_TYPE = 0
 _INHERIT_BOTH = 0x01 | 0x02  # OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
 _INHERITED_ACE = 0x10
 _WIN_LOCAL_SYSTEM_SID = 22
+_GENERIC_WRITE = 0x40000000
+_CREATE_NEW = 1
+_FILE_ATTRIBUTE_NORMAL = 0x80
+_INVALID_HANDLE_VALUE = wt.HANDLE(-1).value
 
 
 class _AllowedAce(ct.Structure):
@@ -38,6 +46,12 @@ class _Attributes(ct.Structure):
         ("lpSecurityDescriptor", _POINTER),
         ("bInheritHandle", wt.BOOL),
     ]
+
+
+_kernel.CreateFileW.argtypes = [
+    wt.LPCWSTR, wt.DWORD, wt.DWORD, ct.POINTER(_Attributes), wt.DWORD, wt.DWORD, wt.HANDLE,
+]
+_kernel.CreateFileW.restype = wt.HANDLE
 
 
 def _checked(ok):
@@ -67,19 +81,42 @@ def _user_sid() -> str:
         _kernel.CloseHandle(token)
 
 
-def create_directory(path: Path) -> None:
-    """首次创建即限制访问，文件和子目录继承相同的两条允许规则。"""
-    user = _user_sid()
-    sddl = f"O:{user}D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)"
+@contextmanager
+def _security_attributes(sddl: str):
     descriptor = _POINTER()
     _checked(_advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(
         sddl, _SDDL_REVISION, ct.byref(descriptor), None,
     ))
     try:
         attrs = _Attributes(ct.sizeof(_Attributes), descriptor, False)
-        _checked(_kernel.CreateDirectoryW(str(path), ct.byref(attrs)))
+        yield ct.byref(attrs)
     finally:
         _kernel.LocalFree(descriptor)
+
+
+def create_directory(path: Path) -> None:
+    """首次创建即限制访问，文件和子目录继承相同的两条允许规则。"""
+    user = _user_sid()
+    with _security_attributes(f"O:{user}D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)") as attrs:
+        _checked(_kernel.CreateDirectoryW(str(path), attrs))
+
+
+def create_temporary_file(root: Path) -> tuple[int, Path]:
+    """显式指定用户所有者，DACL 从已核验的私有目录继承。"""
+    path = root / (".new-" + secrets.token_hex(16))
+    with _security_attributes(f"O:{_user_sid()}") as attrs:
+        handle = _kernel.CreateFileW(
+            str(path), _GENERIC_WRITE, 0, attrs, _CREATE_NEW, _FILE_ATTRIBUTE_NORMAL, None,
+        )
+        _checked(handle and handle != _INVALID_HANDLE_VALUE)
+    try:
+        # 转换成功后由文件描述符接管句柄，不再通过路径重新打开。
+        fd = msvcrt.open_osfhandle(handle, os.O_BINARY | os.O_WRONLY | os.O_NOINHERIT)
+    except BaseException:
+        _kernel.CloseHandle(wt.HANDLE(handle))
+        path.unlink(missing_ok=True)
+        raise
+    return fd, path
 
 
 def _check_rules(dacl, user, directory: bool) -> None:

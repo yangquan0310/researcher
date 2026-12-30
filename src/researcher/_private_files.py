@@ -93,20 +93,29 @@ def create_private_file(name: str, content: str) -> None:
     path = root / name
     if _regular(path, private=True):
         raise FileExistsError("配置已存在，请重新预览")
-    fd, tmp = tempfile.mkstemp(dir=root, prefix=".new-")
-    staged = Path(tmp)
+    if os.name == "nt":
+        from ._windows_acl import create_temporary_file
+        fd, staged = create_temporary_file(root)
+    else:
+        fd, tmp = tempfile.mkstemp(dir=root, prefix=".new-")
+        staged = Path(tmp)
     try:
-        with os.fdopen(fd, "wb") as stream:
-            if not _regular(staged, private=True):
-                raise OSError("配置写入失败")
-            stream.write(content.encode("utf-8"))
-            stream.flush()
-            os.fsync(stream.fileno())
+        try:
+            with os.fdopen(fd, "wb", closefd=False) as stream:
+                if not _regular(staged, private=True):
+                    raise OSError("配置写入失败")
+                stream.write(content.encode("utf-8"))
+                stream.flush()
+                os.fsync(stream.fileno())
+        finally:
+            os.close(fd)
         if os.name == "nt":
             # Windows 的 rename 在目标已存在时失败。
             os.rename(staged, path)
+            staged = None  # 发布后临时文件名可能已被其他进程复用。
         else:
             # POSIX rename 会覆盖已有文件。新建硬链接可原子检查目标不存在。
             os.link(staged, path)
     finally:
-        staged.unlink(missing_ok=True)
+        if staged is not None:
+            staged.unlink(missing_ok=True)
