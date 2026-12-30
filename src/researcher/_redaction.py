@@ -17,6 +17,10 @@ _HEADER = re.compile(
     rf"""(?i)(?<![\w-])(?:[\w-]+[_-])?{_PRIVATE}["']?\s*[:=]\s*"""
     r"""(?:"[^"]*"|'[^']*'|[^\r\n,;}&]+)"""
 )
+_BLOCK_FIELD = re.compile(
+    rf"""(?im)^(?P<label>(?P<indent>[ \t]*)(?:-[ \t]+)?["']?(?:[\w-]+[_-])?{_PRIVATE}["']?[ \t]*:)"""
+    r"""[ \t]*[|>][^\r\n]*(?:\r?\n(?:(?P=indent)[ \t]+[^\r\n]*|(?=\r?$)))*"""
+)
 _AUTH = re.compile(r"(?i)\b(?:basic|bearer)\s+\S+")
 _LINK = re.compile(r"(?i)https?://[^\s'\"<>]+")
 _LOCAL = re.compile(r"""(?:[A-Za-z]:[\\/]|\\\\|(?<![\w:/])/(?!/))[^'"\r\n,;]+""")
@@ -25,6 +29,11 @@ _MAIL = re.compile(r"\b[^\s@]+@[^\s@]+\.[^\s@]+\b")
 
 _BEARER = re.compile(r"(?i)\bbearer\s+(?!tokens?(?:\s|$))\S+")
 _USER_INFO = re.compile(r"(?i)^https?://[^/\s?#]*@")
+
+
+def redact_note_blocks(text: str) -> str:
+    """在提取命中行之前隐藏 YAML 凭据字段的整个缩进块。"""
+    return _BLOCK_FIELD.sub(r"\g<label> '" + _HIDDEN + "'", text)
 
 
 def _safe_link(match: re.Match) -> str:

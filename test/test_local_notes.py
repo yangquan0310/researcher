@@ -73,6 +73,7 @@ def test_structured_source_without_zotero_and_duplicate_id(wiki):
     ("raw/notes/a.md", page("raw", "raw.a", rawType="note", path="raw/notes/b.md")),
     ("raw/notes/a.md", page("raw", "raw.a", rawType="asset", path="raw/notes/a.md")),
     ("concepts/a.md", page("concept", "wrong.a")),
+    ("sources/a.md", page("source", " source.a ")),
 ])
 def test_invalid_note_does_not_write(wiki, name, content):
     run("write", "--path", name, "--content=" + content, "--yes", status=1)
@@ -141,3 +142,23 @@ def test_write_does_not_touch_guide_outside_or_before_setup(wiki, monkeypatch):
     monkeypatch.setenv("WIKI_ROOT", str(new))
     run("write", "--path", "raw/notes/test.md", "--content", "正文", "--yes", status=1)
     assert not new.exists()
+
+
+@pytest.mark.parametrize("key, marker", [("password", "|"), ('"access_token"', ">-"), ("api_key", "|+")])
+def test_query_hides_block_credentials_before_extracting_snippets(wiki, key, marker):
+    name = "raw/notes/sensitive.md"
+    secret = "fixture-block-value"
+    (wiki / name).write_text(
+        f"---\ntitle: 公共标题\nnested:\n  {key}: {marker}\n    {secret}\n\n    另一行凭据\n---\n可见正文",
+        encoding="utf-8",
+    )
+    result = run("query", "--path", name)
+    assert "可见正文" in str(result) and secret not in str(result) and "另一行凭据" not in str(result)
+    assert not run("query", "--keyword", secret)["items"]
+    assert not run("query", "--keyword", "另一行凭据")["items"]
+    assert run("query", "--keyword", "公共标题")["stats"]["count"] == 1
+
+
+def test_query_uses_normalized_yaml_title(wiki):
+    (wiki / "concepts/a.md").write_text("---\ntitle: >-\n  First\n  Title\n---\nBody", encoding="utf-8")
+    assert run("query", "--keyword", "first title")["items"][0]["title"] == "First Title"

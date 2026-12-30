@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import yaml
 
+from researcher._redaction import redact_note_blocks
 from researcher.paths import checked_wiki_root, create_new_file, wiki_files, wiki_path
 from researcher.transport import ServiceConfigurationError, open_service, zotero_base, zotero_url
 from researcher._settings import DEFAULTS
@@ -161,6 +162,8 @@ class WikiSourceManager:
         self.lint_schema(rel, meta, issues)
         if issues:
             raise ValueError("笔记缺少必要字段或格式无效，请核对 " + issues[0].get("field", "id"))
+        if meta["id"] != meta["id"].strip():
+            raise ValueError("页面标识符不能含首尾空白")
         if area == "raw" and (meta["path"] != rel or
                               rel.startswith("raw/notes/") and meta["rawType"] != "note"):
             raise ValueError("原始材料的路径或类型与文件位置不一致")
@@ -182,7 +185,7 @@ class WikiSourceManager:
             if not target.is_file():
                 raise ValueError("未找到对应的 Markdown 笔记")
             text = target.read_text(encoding="utf-8-sig")
-            items = [{"path": self.rel(target), "content": text}]
+            items = [{"path": self.rel(target), "content": redact_note_blocks(text)}]
         else:
             if not keyword or not keyword.strip() or (limit is not None and limit < 1):
                 raise ValueError("关键词不能为空，返回条数须为正整数")
@@ -194,9 +197,7 @@ class WikiSourceManager:
                 if not self._is_note(rel.split("/")):
                     continue
                 text = page.read_text(encoding="utf-8-sig", errors="replace")
-                if not pattern.search(text) and not pattern.search(page.stem):
-                    continue
-                meta, body = frontmatter(text)
+                meta, body = frontmatter(redact_note_blocks(text))
                 title = str(meta.get("title") or page.stem)
                 line = next((s.strip() for s in [title, *body.splitlines()] if pattern.search(s)), None)
                 if line is not None:
