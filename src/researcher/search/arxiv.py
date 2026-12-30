@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import http.client
 import re
-import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from typing import List
 
 from researcher.search.base import BaseSearcher, Paper
+from researcher.transport import open_service
 
 
 class ArxivSearcher(BaseSearcher):
@@ -18,7 +20,7 @@ class ArxivSearcher(BaseSearcher):
 
     name = "arxiv"
 
-    API_URL = "http://export.arxiv.org/api/query"
+    API_URL = "https://export.arxiv.org/api/query"
     NS = {"atom": "http://www.w3.org/2005/Atom"}
 
     def __init__(self, cfg: dict):
@@ -56,25 +58,31 @@ class ArxivSearcher(BaseSearcher):
         }
         url = f"{self.API_URL}?{urllib.parse.urlencode(params)}"
         try:
-            resp = urllib.request.urlopen(url, timeout=30)
-            xml = resp.read()
-        except Exception as e:
-            print(f"[arxiv] 请求失败: {e}", file=sys.stderr)
-            return []
+            with open_service(urllib.request.Request(url), timeout=30) as response:
+                xml = response.read()
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"arXiv 请求失败（HTTP {exc.code}）") from None
+        except (OSError, RuntimeError, http.client.HTTPException):
+            raise RuntimeError("arXiv 请求失败，请检查网络连接") from None
 
         time.sleep(self.request_interval)
         papers = []
         try:
+            if b"<!DOCTYPE" in xml.upper() or b"<!ENTITY" in xml.upper():
+                raise ValueError
             root = ET.fromstring(xml)
-        except ET.ParseError as e:
-            print(f"[arxiv] XML 解析失败: {e}", file=sys.stderr)
-            return []
+        except (ET.ParseError, ValueError, LookupError):
+            raise RuntimeError("arXiv 返回的 XML 无效") from None
+        if root.tag != f"{{{self.NS['atom']}}}feed":
+            raise RuntimeError("arXiv 返回的内容不是 Atom 文献列表")
         for entry in root.findall("atom:entry", self.NS):
             title = entry.findtext("atom:title", "", self.NS).strip()
             title = re.sub(r"\s+", " ", title)
             summary = entry.findtext("atom:summary", "", self.NS).strip()
             id_url = entry.findtext("atom:id", "", self.NS)
-            arxiv_id = id_url.split("/")[-1] if id_url else ""
+            if not title or not id_url or "/api/errors" in id_url:
+                raise RuntimeError("arXiv 返回错误记录或题录缺少必要字段")
+            arxiv_id = id_url.split("/")[-1]
             published = entry.findtext("atom:published", "", self.NS)
             year_m = re.search(r"^(\d{4})", published)
             year = int(year_m.group(1)) if year_m else None

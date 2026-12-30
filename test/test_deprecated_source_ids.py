@@ -85,7 +85,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             ["N-back任务中的P2与N2指标呈现组间差异。"],
         )
 
-        with patch("researcher.summarize.summarizer.urllib.request.urlopen", return_value=response) as complete:
+        with patch("researcher.summarize.summarizer.open_service", return_value=response) as complete:
             result = summarizer._call_deepseek("已核验摘要")
 
         self.assertEqual(complete.call_count, 1)
@@ -98,7 +98,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             self._deepseek_http_response("研究总体支持该结论。", ["该结果总体稳健。"]),
         ]
 
-        with patch("researcher.summarize.summarizer.urllib.request.urlopen", side_effect=responses) as complete:
+        with patch("researcher.summarize.summarizer.open_service", side_effect=responses) as complete:
             result = summarizer._call_deepseek("已核验摘要")
 
         self.assertEqual(complete.call_count, 2)
@@ -118,7 +118,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             self._deepseek_http_response("研究总体支持该结论。", ["该结果总体稳健。"]),
         ]
 
-        with patch("researcher.summarize.summarizer.urllib.request.urlopen", side_effect=responses) as complete:
+        with patch("researcher.summarize.summarizer.open_service", side_effect=responses) as complete:
             result = summarizer._call_deepseek("已核验摘要")
 
         self.assertEqual(complete.call_count, 3)
@@ -130,7 +130,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         response = self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"])
 
         with patch(
-            "researcher.summarize.summarizer.urllib.request.urlopen",
+            "researcher.summarize.summarizer.open_service",
             side_effect=[response, response, response, response, response, response],
         ) as complete:
             with self.assertRaisesRegex(RuntimeError, "after two regular, one final, one evidence-grounded, and one translation-only language retry; detected words: largely"):
@@ -144,7 +144,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         translated = self._deepseek_http_response("研究总体支持该结论。", ["该结果总体稳健。"])
 
         with patch(
-            "researcher.summarize.summarizer.urllib.request.urlopen",
+            "researcher.summarize.summarizer.open_service",
             side_effect=[untranslated, untranslated, untranslated, untranslated, untranslated, translated],
         ) as complete:
             result = summarizer._call_deepseek("已核验摘要")
@@ -164,7 +164,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         translated = self._deepseek_http_response("研究总体支持该结论。", ["该结果总体稳健。"])
 
         with patch(
-            "researcher.summarize.summarizer.urllib.request.urlopen",
+            "researcher.summarize.summarizer.open_service",
             side_effect=[untranslated, untranslated, untranslated, translated],
         ) as complete:
             result = summarizer._call_deepseek("已核验摘要")

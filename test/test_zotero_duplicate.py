@@ -124,7 +124,7 @@ class ZoteroDuplicateTests(unittest.TestCase):
         response.status = 204
         response.__enter__.return_value = response
         response.__exit__.return_value = False
-        with patch("urllib.request.urlopen", return_value=response) as open_request:
+        with patch("researcher.manage.manager.open_service", return_value=response) as open_request:
             manager.zotero_web_delete("/items/REMOVE01", 17)
         request = open_request.call_args.args[0]
         self.assertEqual(request.get_method(), "DELETE")

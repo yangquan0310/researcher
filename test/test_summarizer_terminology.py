@@ -36,7 +36,7 @@ class SummarizerTerminologyTests(unittest.TestCase):
             )
             abstract = "The struggle between the ego and superego for dominance of the personality is discussed."
 
-            with patch("researcher.summarize.summarizer.urllib.request.urlopen", return_value=response) as call:
+            with patch("researcher.summarize.summarizer.open_service", return_value=response) as call:
                 result = summarizer._call_deepseek(abstract)
 
         self.assertEqual(result["one_sentence_summary"], "作者讨论自我与超我争夺人格主导。")
@@ -53,7 +53,7 @@ class SummarizerTerminologyTests(unittest.TestCase):
             summarizer = Summarizer({"wiki_root": wiki_root, "deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
             response = self._response("本我推动冲动。", ["本我属于人格结构。"])
 
-            with patch("researcher.summarize.summarizer.urllib.request.urlopen", return_value=response):
+            with patch("researcher.summarize.summarizer.open_service", return_value=response):
                 result = summarizer._call_deepseek("The id is discussed as part of the personality structure.")
 
         self.assertEqual(result["one_sentence_summary"], "本我推动冲动。")
@@ -70,7 +70,7 @@ class SummarizerTerminologyTests(unittest.TestCase):
         )
         summarizer = Summarizer({"summarize": {"api_key": "test-key", "model": "deepseek-flash"}})
 
-        with patch("researcher.summarize.summarizer.urllib.request.urlopen", return_value=response):
+        with patch("researcher.summarize.summarizer.open_service", return_value=response):
             result = summarizer._call_deepseek(abstract)
 
         self.assertEqual(result["one_sentence_summary"], "α功率持续升高，并伴随事件相关变化。")

@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from researcher.manage.interoperability import InteroperabilityManager, KEY_RE, clean, normalize_doi, normalize_key
+from researcher.paths import wiki_path
 from researcher.utils import frontmatter
 
 
@@ -166,11 +167,11 @@ class ItemPropertySync:
             return self._error(action, "source-required", "需要 --source-file 或 --item-key")
         rows = InteroperabilityManager(self.m).binding_sources()
         if source_file:
-            path = Path(source_file)
-            if not path.is_absolute():
-                path = self.m.wiki_root / path
-            path = path.resolve()
-            if not path.is_file() or path.suffix.lower() != ".md" or not path.is_relative_to(self.m.sources_dir.resolve()):
+            try:
+                path = wiki_path(self.m.wiki_root, source_file, "sources", suffixes={".md"})
+                if not path.is_file():
+                    raise ValueError("找不到来源页")
+            except ValueError:
                 return self._error(action, "source-not-found", "--source-file 必须是 sources/ 中已有的 Markdown 文件")
             row = next((row for row in rows if row["file"] == self.m.rel(path)), None)
             if row is None:
@@ -180,7 +181,7 @@ class ItemPropertySync:
             if len(matches) != 1:
                 return self._error(action, "source-binding-not-unique", f"item key {wanted} 对应 {len(matches)} 个 source；需先建立唯一绑定")
             row = matches[0]
-            path = self.m.wiki_root / row["file"]
+            path = wiki_path(self.m.wiki_root, row["file"], "sources", suffixes={".md"})
         key = row["zotero_item_key"]
         if not key or not KEY_RE.fullmatch(row["raw_zotero_item_key"]):
             return self._error(action, "invalid-source-item-key", "source 缺少规范的 zotero_item_key；请先绑定")
@@ -448,6 +449,7 @@ class ItemPropertySync:
         return {"success": True, "action": "push", "dry_run": False, "items": [preview], "stats": {"fields_changed": len(changes), "written": True}}
 
     def _write_source_fields(self, path: Path, updates: dict[str, object]) -> None:
+        path = wiki_path(self.m.wiki_root, path, "sources", suffixes={".md"})
         text = path.read_text(encoding="utf-8-sig")
         end = text.find("\n---", 4)
         if not text.startswith("---\n") or end < 0:

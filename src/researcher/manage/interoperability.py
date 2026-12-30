@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from researcher.paths import local_input, wiki_path
 from researcher.utils import frontmatter
 
 
@@ -185,6 +186,11 @@ class InteroperabilityManager:
         return rows
 
     def audit(self, scope: str = "all", collection_key: str | None = None, report: str | None = None, paths: list[str] | None = None, item_keys: list[str] | None = None, detailed: bool = False) -> dict:
+        if report:
+            try:
+                wiki_path(self.m.wiki_root, report, "reports", suffixes={".md"})
+            except ValueError as exc:
+                return self._result("audit", scope, False, errors=[{"code": "invalid-path", "message": str(exc)}])
         subset = bool(paths or item_keys)
         include_details = detailed or subset
         if paths:
@@ -875,17 +881,19 @@ class InteroperabilityManager:
     def _source_file(self, file):
         if not file:
             return self._result("source", "source", False, errors=[{"code": "source-file-required", "message": "需要 --source-file"}])
-        path = Path(file)
-        if not path.is_absolute():
-            path = self.m.wiki_root / path
-        if not path.exists() or self.m.sources_dir not in path.parents:
-            return self._result("source", "source", False, errors=[{"code": "source-not-found", "message": str(file)}])
+        try:
+            path = wiki_path(self.m.wiki_root, file, "sources", suffixes={".md"})
+            if not path.is_file():
+                raise ValueError("来源页不存在")
+        except ValueError:
+            return self._result("source", "source", False, errors=[{"code": "source-not-found", "message": "需要 sources/ 中的普通 Markdown 文件"}])
         text = path.read_text(encoding="utf-8-sig", errors="ignore")
         meta, body = frontmatter(text)
         return {"file": self.m.rel(path), "path": path, "id": clean(meta.get("id")), "title": clean(meta.get("title")), "zotero_item_key": normalize_key(meta.get("zotero_item_key")), "metadata": meta, "body": body, "identifiers": identifiers(meta, body), "year": self.m.year(meta.get("year") or meta.get("date")), "first_author": self._first_author(meta)}
 
     def _update_source(self, path, changes):
-        text = Path(path).read_text(encoding="utf-8-sig")
+        path = wiki_path(self.m.wiki_root, path, "sources", suffixes={".md"})
+        text = path.read_text(encoding="utf-8-sig")
         meta, body = frontmatter(text)
         changes = dict(changes)
         meta.update({key: value for key, value in changes.items() if value not in (None, "", [])})
@@ -938,7 +946,7 @@ class InteroperabilityManager:
         return payload
 
     def _parse_exchange(self, ris, bibtex):
-        text = Path(ris or bibtex).read_text(encoding="utf-8-sig", errors="ignore") if (ris or bibtex) else ""
+        text = local_input(ris or bibtex).read_text(encoding="utf-8-sig", errors="ignore") if (ris or bibtex) else ""
         def values(pattern):
             return [match.group(1).strip() for match in re.finditer(pattern, text, re.M | re.I)]
 
@@ -1093,8 +1101,7 @@ class InteroperabilityManager:
         return {"success": success, "action": action, "dry_run": dry_run, "snapshot_at": now(), "scope": scope, "consistent": consistent, "stats": stats or {}, "items": items or [], "conflicts": conflicts or [], "errors": errors or [], "report_path": None}
 
     def _write_report(self, report, result):
-        path = Path(report)
-        if not path.is_absolute(): path = self.m.wiki_root / path
+        path = wiki_path(self.m.wiki_root, report, "reports", suffixes={".md"})
         path.parent.mkdir(parents=True, exist_ok=True)
         timestamp = now()
         rows = ["---", "title: Researcher Zotero 与 source 绑定审计", "pageType: report", f"id: report.researcher-zotero-audit-{datetime.now().strftime('%Y%m%d')}", f'createdAt: "{timestamp}"', f'updatedAt: "{timestamp}"', "scope: zotero-sources-binding", "---", "", "# Researcher Zotero 与 source 绑定审计", "", f"快照：{result['snapshot_at']}", f"一致性：{'通过' if result['consistent'] else '存在问题'}", "", "## 统计", "", "```json", json.dumps(result["stats"], ensure_ascii=False, indent=2), "```", "", "## Source item key 核对", "", "| Source | Zotero item key | Zotero 匹配数 | Source 绑定数 | 状态 |", "|---|---|---:|---:|---|"]
@@ -1120,8 +1127,7 @@ class InteroperabilityManager:
 
     def _keys_from_report(self, report):
         if not report: return set()
-        path = Path(report)
-        if not path.is_absolute(): path = self.m.wiki_root / path
+        path = wiki_path(self.m.wiki_root, report, "reports", suffixes={".md", ".json"})
         if not path.exists(): return set()
         text = path.read_text(encoding="utf-8-sig", errors="ignore")
         if path.suffix.lower() == ".json":

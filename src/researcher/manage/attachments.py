@@ -5,9 +5,9 @@ import hashlib
 import http.client
 import io
 import json
-import os
 import posixpath
 import re
+import stat
 import time
 import urllib.error
 import urllib.parse
@@ -16,14 +16,19 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
+from researcher.paths import local_input, wiki_path
+from researcher.transport import NoRedirect, https_url, open_service, public_url, zotero_base
 from researcher.utils import WIKI_ROOT, config
+
+
+# 限制压缩包与展开文件各自的最大体积，避免一次读入过量的用户数据。
+_MAX_ATTACHMENT = 512 * 1024 * 1024
+_MAX_PROP = 64 * 1024
 
 
 def _https_origin(url: str) -> tuple[str, str, int] | None:
     try:
-        parsed = urllib.parse.urlsplit(url)
-        if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password:
-            return None
+        parsed = urllib.parse.urlsplit(https_url(url))
         return ("https", parsed.hostname.lower(), parsed.port or 443)
     except ValueError:
         return None
@@ -31,10 +36,17 @@ def _https_origin(url: str) -> tuple[str, str, int] | None:
 
 class _OriginScopedRefererRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if _https_origin(newurl) is None:
+            raise RuntimeError("普通下载仅允许跳转到 HTTPS 地址")
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
         if redirected is not None and _https_origin(req.full_url) != _https_origin(newurl):
             redirected.remove_header("Referer")
         return redirected
+
+
+def open_download(request, *, timeout):
+    """普通文献下载可跳转到出版方的 HTTPS 内容分发站点。"""
+    return urllib.request.build_opener(_OriginScopedRefererRedirectHandler()).open(request, timeout=timeout)
 
 
 class AttachmentManager:
@@ -47,67 +59,61 @@ class AttachmentManager:
         self.zotero = manage_cfg.get("zotero", {})
         self.wiki_root = Path(manage_cfg.get("wiki_root") or WIKI_ROOT).expanduser()
 
-    def _secret(self, value_key: str, environment_key: str) -> str:
-        value = str(self.webdav.get(value_key) or "")
-        environment = str(self.webdav.get(environment_key) or "").strip("${}")
-        return value or os.environ.get(environment, "")
-
     def _auth_header(self) -> str | None:
-        username = self._secret("username", "username_env")
-        password = self._secret("password", "password_env")
+        username = self.webdav.get("username")
+        password = self.webdav.get("password")
         if not username or not password or username.startswith("${") or password.startswith("${"):
             return None
         token = base64.b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
         return f"Basic {token}"
 
     def _webdav_base(self) -> str:
-        return str(self.webdav.get("url") or self.webdav.get("remote_root") or "").rstrip("/")
+        return str(self.webdav.get("url") or "").rstrip("/")
 
     def _webdav_url(self, remote_path: str) -> str:
         base = self._webdav_base()
         if not base:
             raise RuntimeError("missing webdav.url")
-        return f"{base}/{urllib.parse.quote(remote_path.lstrip('/'), safe='/')}"
+        https_url(base, base=True)
+        path = remote_path.lstrip("/")
+        if (not path or "\\" in path or "?" in path or "#" in path or ":" in path
+                or any(part in {"", ".", ".."} for part in path.split("/"))
+                or re.search(r"%[0-9a-fA-F]{2}|[\x00-\x1f]", path)):
+            raise ValueError("WebDAV 文件路径无效")
+        return f"{base}/{urllib.parse.quote(path, safe='/')}"
 
     def _webdav_headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         headers = dict(extra or {})
         auth = self._auth_header()
-        if auth:
-            headers["Authorization"] = auth
+        if not auth:
+            raise RuntimeError("WebDAV 需要 RESEARCHER_WEBDAV_USER 和 RESEARCHER_WEBDAV_PASSWORD")
+        headers["Authorization"] = auth
         return headers
 
-    def _remote_url_auth_opener(self, remote_url: str, scope_referer: bool = False):
-        base = urllib.parse.urlsplit(self._webdav_base())
+    def _remote_url_auth_opener(self, remote_url: str):
+        base_url = self._webdav_base()
+        origin = _https_origin(base_url)
+        if not origin or origin != _https_origin(remote_url):
+            return None
+        base = urllib.parse.urlsplit(https_url(base_url, base=True))
         target = urllib.parse.urlsplit(remote_url)
-        if base.scheme.lower() != "https" or target.scheme.lower() != "https":
+        decoded = urllib.parse.unquote(target.path)
+        if "\\" in decoded or ".." in decoded.split("/") or re.search(r"%[0-9a-fA-F]{2}", decoded):
             return None
-        if base.username or base.password or target.username or target.password:
-            return None
-        try:
-            base_origin = (base.scheme.lower(), (base.hostname or "").lower(), base.port or 443)
-            target_origin = (target.scheme.lower(), (target.hostname or "").lower(), target.port or 443)
-        except ValueError:
-            return None
-        if not base_origin[1] or target_origin != base_origin:
-            return None
-
         base_path = posixpath.normpath(urllib.parse.unquote(base.path or "/"))
-        target_path = posixpath.normpath(urllib.parse.unquote(target.path or "/"))
+        target_path = posixpath.normpath(decoded or "/")
         if base_path != "/" and target_path != base_path and not target_path.startswith(base_path.rstrip("/") + "/"):
             return None
 
-        username = self._secret("username", "username_env")
-        password = self._secret("password", "password_env")
+        username = self.webdav.get("username")
+        password = self.webdav.get("password")
         if not username or not password or username.startswith("${") or password.startswith("${"):
             return None
 
         auth_scope = urllib.parse.urlunsplit((base.scheme, base.netloc, base_path, "", ""))
         password_manager = urllib.request.HTTPPasswordMgrWithDefaultRealm()
         password_manager.add_password(None, [auth_scope, auth_scope.rstrip("/") + "/"], username, password)
-        handlers = [urllib.request.HTTPBasicAuthHandler(password_manager)]
-        if scope_referer:
-            handlers.append(_OriginScopedRefererRedirectHandler())
-        return urllib.request.build_opener(*handlers)
+        return urllib.request.build_opener(urllib.request.HTTPBasicAuthHandler(password_manager), NoRedirect())
 
     @staticmethod
     def _validated_referer(remote_url: str, referer: str | None) -> tuple[str | None, str | None]:
@@ -127,15 +133,17 @@ class AttachmentManager:
     def _webdav_get(self, remote_path: str) -> bytes | None:
         request = urllib.request.Request(self._webdav_url(remote_path), headers=self._webdav_headers())
         try:
-            with urllib.request.urlopen(request, timeout=180) as response:
-                return response.read()
+            with open_service(request, timeout=180) as response:
+                limit = _MAX_PROP if remote_path.endswith(".prop") else _MAX_ATTACHMENT
+                content = response.read(limit + 1)
+                if len(content) > limit:
+                    raise RuntimeError("WebDAV 文件超过允许大小")
+                return content
         except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")[:300]
+            body = exc.read(300).decode("utf-8", errors="replace")
             if exc.code == 404 or (exc.code == 409 and "AncestorsNotFound" in body):
                 return None
-            raise RuntimeError(f"WebDAV GET failed: HTTP {exc.code}: {body}") from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(f"WebDAV GET failed: {exc.reason}") from exc
+            raise RuntimeError(f"WebDAV GET failed: HTTP {exc.code}") from None
 
     def _webdav_put(self, remote_path: str, content: bytes) -> None:
         request = urllib.request.Request(
@@ -145,29 +153,23 @@ class AttachmentManager:
             headers=self._webdav_headers({"Content-Type": "application/octet-stream"}),
         )
         try:
-            with urllib.request.urlopen(request, timeout=180) as response:
+            with open_service(request, timeout=180) as response:
                 if not 200 <= getattr(response, "status", 200) < 300:
                     raise RuntimeError(f"WebDAV PUT failed: HTTP {getattr(response, 'status', 200)}")
         except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")[:300]
-            raise RuntimeError(f"WebDAV PUT failed: HTTP {exc.code}: {body}") from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(f"WebDAV PUT failed: {exc.reason}") from exc
+            raise RuntimeError(f"WebDAV PUT failed: HTTP {exc.code}") from None
 
     def _webdav_mkcol(self, remote_path: str) -> None:
         request = urllib.request.Request(self._webdav_url(remote_path), method="MKCOL", headers=self._webdav_headers())
         try:
-            with urllib.request.urlopen(request, timeout=180) as response:
+            with open_service(request, timeout=180) as response:
                 status = getattr(response, "status", 201)
                 if not 200 <= status < 300:
                     raise RuntimeError(f"WebDAV MKCOL failed: HTTP {status}")
         except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")[:300]
             if exc.code == 405:
                 return
-            raise RuntimeError(f"WebDAV MKCOL failed: HTTP {exc.code}: {body}") from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(f"WebDAV MKCOL failed: {exc.reason}") from exc
+            raise RuntimeError(f"WebDAV MKCOL failed: HTTP {exc.code}") from None
 
     def _webdav_ensure_parent(self, remote_path: str) -> None:
         relative_path = remote_path.lstrip("/")
@@ -185,26 +187,22 @@ class AttachmentManager:
     def _webdav_delete(self, remote_path: str) -> None:
         request = urllib.request.Request(self._webdav_url(remote_path), method="DELETE", headers=self._webdav_headers())
         try:
-            with urllib.request.urlopen(request, timeout=180):
+            with open_service(request, timeout=180):
                 return
         except urllib.error.HTTPError as exc:
             if exc.code != 404:
-                raise RuntimeError(f"WebDAV DELETE failed: HTTP {exc.code}") from exc
+                raise RuntimeError(f"WebDAV DELETE failed: HTTP {exc.code}") from None
 
     def _zotero_base(self) -> str:
-        library_id = str(self.zotero.get("library_id") or self.zotero.get("library_id_env") or "").strip()
-        api_key = str(self.zotero.get("api_key") or self.zotero.get("api_key_env") or "").strip()
-        if not library_id or library_id.startswith("${"):
-            raise RuntimeError("Zotero Web API requires zotero.library_id or zotero.library_id_env")
-        if not api_key or api_key.startswith("${"):
-            raise RuntimeError("Zotero Web API requires zotero.api_key or zotero.api_key_env")
+        library_id = str(self.zotero.get("library_id") or "").strip()
+        api_key = str(self.zotero.get("api_key") or "").strip()
         if self.zotero.get("library_type", "users").strip("/") != "users":
             raise RuntimeError("Zotero WebDAV attachments support personal libraries only")
         base = str(self.zotero.get("web_api_url") or "https://api.zotero.org").rstrip("/")
-        return f"{base}/users/{library_id}"
+        return zotero_base(base, "users", library_id, api_key)
 
     def _zotero_headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
-        api_key = str(self.zotero.get("api_key") or self.zotero.get("api_key_env") or "").strip()
+        api_key = str(self.zotero.get("api_key") or "").strip()
         headers = {"Zotero-API-Version": "3", "Zotero-API-Key": api_key, "Content-Type": "application/json"}
         if extra:
             headers.update(extra)
@@ -212,14 +210,17 @@ class AttachmentManager:
 
     def _zotero_attachment(self, attachment_key: str) -> dict:
         key = str(attachment_key or "").strip().upper()
+        if not re.fullmatch(r"[A-Z0-9]{8}", key):
+            raise ValueError("Zotero 附件 key 必须为 8 位字母或数字")
         request = urllib.request.Request(f"{self._zotero_base()}/items/{urllib.parse.quote(key)}", headers=self._zotero_headers())
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
+            with open_service(request, timeout=30) as response:
                 item = json.loads(response.read().decode("utf-8", errors="replace"))
         except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")[:300]
-            raise RuntimeError(f"Zotero Web API attachment lookup failed: HTTP {exc.code}: {body}") from exc
+            raise RuntimeError(f"Zotero Web API attachment lookup failed: HTTP {exc.code}") from None
         data = item.get("data", item) if isinstance(item, dict) else {}
+        if (item.get("key") or data.get("key")) != key:
+            raise RuntimeError("Zotero 返回的附件标识不符")
         if data.get("itemType") != "attachment":
             raise RuntimeError(f"not a Zotero attachment: {key}")
         if data.get("linkMode") not in {"imported_file", "imported_url"}:
@@ -227,6 +228,8 @@ class AttachmentManager:
         return {"key": key, "version": item.get("version") or data.get("version"), "data": data}
 
     def _zotero_update_attachment(self, attachment: dict, filename: str, md5: str, mtime: int) -> None:
+        if not attachment.get("version"):
+            raise RuntimeError("Zotero 附件缺少版本号")
         data = dict(attachment["data"])
         data.update({"filename": filename, "md5": md5, "mtime": str(mtime)})
         headers = self._zotero_headers({"If-Unmodified-Since-Version": str(attachment["version"])})
@@ -237,11 +240,10 @@ class AttachmentManager:
             headers=headers,
         )
         try:
-            with urllib.request.urlopen(request, timeout=30):
+            with open_service(request, timeout=30):
                 return
         except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")[:300]
-            raise RuntimeError(f"Zotero Web API attachment update failed: HTTP {exc.code}: {body}") from exc
+            raise RuntimeError(f"Zotero Web API attachment update failed: HTTP {exc.code}") from None
 
     def _attachment_paths(self, attachment_key: str) -> tuple[str, str]:
         base = attachment_key.upper()
@@ -254,7 +256,7 @@ class AttachmentManager:
     @staticmethod
     def _archive(filename: str, content: bytes) -> bytes:
         safe_name = Path(filename).name
-        if safe_name != filename or not safe_name:
+        if not AttachmentManager._valid_attachment_filename(filename) or len(content) > _MAX_ATTACHMENT:
             raise ValueError("invalid Zotero attachment filename")
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -268,24 +270,41 @@ class AttachmentManager:
             and Path(filename).name == filename
             and "/" not in filename
             and "\\" not in filename
+            and ":" not in filename
+            and not filename.endswith((".", " "))
+            and not any(ord(c) < 32 for c in filename)
+            and not Path(filename).is_reserved()
             and filename not in {".", ".."}
         )
 
     @staticmethod
     def _unpack(archive_content: bytes, prop_content: bytes, expected_filename: str | None, expected_md5: str | None) -> tuple[str, bytes]:
         try:
+            if len(archive_content) > _MAX_ATTACHMENT or len(prop_content) > _MAX_PROP:
+                raise ValueError("attachment too large")
+            if b"<!DOCTYPE" in prop_content.upper() or b"<!ENTITY" in prop_content.upper():
+                raise ValueError("unexpected XML declarations")
             root = ET.fromstring(prop_content)
             prop_hash = (root.findtext("hash") or "").strip().lower()
             if not re.fullmatch(r"[0-9a-f]{32}", prop_hash):
                 raise ValueError("missing or invalid WebDAV attachment hash")
             with zipfile.ZipFile(io.BytesIO(archive_content)) as archive:
-                names = archive.namelist()
-                if len(names) != 1 or Path(names[0]).name != names[0]:
-                    raise ValueError("invalid Zotero WebDAV archive layout")
-                filename = names[0]
-                content = archive.read(filename)
-        except (ET.ParseError, zipfile.BadZipFile, ValueError) as exc:
-            raise ValueError(f"invalid Zotero WebDAV attachment package: {exc}") from exc
+                entries = archive.infolist()
+                if len(entries) != 1:
+                    raise ValueError("invalid archive layout")
+                info = entries[0]
+                filename = info.filename
+                if (not AttachmentManager._valid_attachment_filename(filename)
+                        or info.orig_filename != filename or info.is_dir() or info.flag_bits & 1
+                        or stat.S_IFMT(info.external_attr >> 16) not in {0, stat.S_IFREG}
+                        or info.file_size > _MAX_ATTACHMENT):
+                    raise ValueError("invalid archive member")
+                with archive.open(info) as member:
+                    content = member.read(_MAX_ATTACHMENT + 1)
+                if len(content) > _MAX_ATTACHMENT or len(content) != info.file_size:
+                    raise ValueError("attachment size mismatch")
+        except (ET.ParseError, zipfile.BadZipFile, RuntimeError, ValueError, OSError):
+            raise ValueError("invalid Zotero WebDAV attachment package") from None
         digest = hashlib.md5(content).hexdigest()
         if digest != prop_hash or (expected_md5 and digest != expected_md5.lower()):
             raise ValueError("Zotero WebDAV attachment checksum mismatch")
@@ -309,16 +328,19 @@ class AttachmentManager:
         return bool(re.fullmatch(r"[A-Z0-9]{8}\.(?:zip|prop)", path, flags=re.IGNORECASE))
 
     def _destination(self, target_path: str) -> Path | None:
-        dest = Path(target_path).expanduser()
-        if not dest.is_absolute():
-            if not dest.parts or dest.parts[0] != "raw":
-                return None
-            dest = self.wiki_root / dest
         try:
-            dest.resolve().relative_to((self.wiki_root / "raw").resolve())
+            dest = wiki_path(self.wiki_root, target_path, "raw")
+            if dest == self.wiki_root.absolute() / "raw" or dest.is_dir():
+                return None
+            return dest
         except ValueError:
             return None
-        return dest
+
+    def _save(self, dest: Path, content: bytes) -> None:
+        # 网络请求期间本地路径可能变化，写入前重新核验。
+        dest = wiki_path(self.wiki_root, dest, "raw")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(content)
 
     @staticmethod
     def _invalid_pdf_download(dest: Path, content: bytes, filename: str | None = None, content_type: str | None = None) -> dict | None:
@@ -351,14 +373,14 @@ class AttachmentManager:
                 raise ValueError("PDF is encrypted and cannot be opened without a password")
             page_counts.append(len(reader.pages))
         except Exception as exc:
-            errors.append(f"pypdf: {exc}")
+            errors.append(f"pypdf: {type(exc).__name__}")
         try:
             import pdfplumber
 
             with pdfplumber.open(io.BytesIO(content)) as pdf:
                 page_counts.append(len(pdf.pages))
         except Exception as exc:
-            errors.append(f"pdfplumber: {exc}")
+            errors.append(f"pdfplumber: {type(exc).__name__}")
 
         if any(count > 0 for count in page_counts):
             return None
@@ -389,14 +411,14 @@ class AttachmentManager:
             reader = PdfReader(io.BytesIO(content), strict=False)
             extracted_text.append(" ".join(page.extract_text() or "" for page in reader.pages[:2]))
         except Exception as exc:
-            extraction_errors.append(str(exc))
+            extraction_errors.append(type(exc).__name__)
         try:
             import pdfplumber
 
             with pdfplumber.open(io.BytesIO(content)) as pdf:
                 extracted_text.append(" ".join(page.extract_text(x_tolerance=1.5) or "" for page in pdf.pages[:2]))
         except Exception as exc:
-            extraction_errors.append(str(exc))
+            extraction_errors.append(type(exc).__name__)
 
         supplement_markers = (
             "supplementto",
@@ -522,9 +544,10 @@ class AttachmentManager:
         dry_run: bool = False,
         attachment_filename: str | None = None,
     ) -> dict:
-        path = Path(file_path).expanduser()
-        if not path.exists():
-            return {"success": False, "error": f"file not found: {file_path}"}
+        try:
+            path = local_input(file_path)
+        except ValueError as exc:
+            return {"success": False, "error": str(exc)}
         if attachment_filename and not attachment_key:
             return {"success": False, "error": "attachment_filename requires attachment_key"}
         if attachment_filename:
@@ -539,7 +562,9 @@ class AttachmentManager:
             upload_started = False
             try:
                 attachment = self._zotero_attachment(attachment_key)
-                original = path.read_bytes()
+                if path.stat().st_size > _MAX_ATTACHMENT:
+                    raise ValueError("附件超过允许大小")
+                original = local_input(path).read_bytes()
                 filename = str(attachment_filename or attachment["data"].get("filename") or path.name).strip()
                 if not self._valid_attachment_filename(filename):
                     raise ValueError("invalid Zotero attachment filename")
@@ -571,10 +596,13 @@ class AttachmentManager:
         if self._reserved_zotero_path(target):
             return {"success": False, "error": "reserved Zotero WebDAV attachment path"}
         try:
+            url = self._webdav_url(target)
+            if dry_run:
+                return {"success": True, "dry_run": True, "remote_path": url}
             self._webdav_put(target, path.read_bytes())
-            return {"success": True, "remote_path": self._webdav_url(target)}
-        except RuntimeError as exc:
-            return {"success": False, "error": str(exc), "remote_path": target}
+            return {"success": True, "remote_path": url}
+        except (RuntimeError, ValueError) as exc:
+            return {"success": False, "error": str(exc)}
 
     def download(
         self,
@@ -615,17 +643,18 @@ class AttachmentManager:
                 )
                 if invalid:
                     return invalid
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(content)
+                self._save(dest, content)
                 return {"success": True, "attachment_key": attachment["key"], "filename": filename, "downloaded_path": str(dest), "remote_paths": [zip_path, prop_path]}
             except Exception as exc:
                 return {"success": False, "error": str(exc), "attachment_key": str(attachment_key).upper()}
         if not remote_url:
             return {"success": False, "error": "remote_url is required without attachment_key"}
+        if _https_origin(remote_url) is None:
+            return {"success": False, "error": "remote_url must be a valid HTTPS URL without user information"}
         referer, referer_error = self._validated_referer(remote_url, referer)
         if referer_error:
             return {"success": False, "error": referer_error}
-        if self._reserved_zotero_path(urllib.parse.urlparse(remote_url).path):
+        if self._reserved_zotero_path(posixpath.normpath(urllib.parse.unquote(urllib.parse.urlparse(remote_url).path))):
             return {"success": False, "error": "reserved Zotero WebDAV attachment path"}
         try:
             for attempt in range(3):
@@ -634,14 +663,14 @@ class AttachmentManager:
                     if referer:
                         headers["Referer"] = referer
                     request = urllib.request.Request(remote_url, headers=headers)
-                    opener = self._remote_url_auth_opener(remote_url, scope_referer=bool(referer))
-                    if referer and opener is None:
-                        opener = urllib.request.build_opener(_OriginScopedRefererRedirectHandler())
-                    response_context = opener.open(request, timeout=180) if opener else urllib.request.urlopen(request, timeout=180)
+                    opener = self._remote_url_auth_opener(remote_url)
+                    response_context = opener.open(request, timeout=180) if opener else open_download(request, timeout=180)
                     with response_context as response:
                         content = response.read()
                         content_type = getattr(response, "headers", {}).get("Content-Type")
                     break
+                except urllib.error.HTTPError:
+                    raise
                 except (http.client.HTTPException, urllib.error.URLError, TimeoutError, ConnectionError):
                     if attempt == 2:
                         raise
@@ -655,8 +684,9 @@ class AttachmentManager:
             invalid = self._invalid_xml_download(dest, content, content_type=content_type)
             if invalid:
                 return invalid
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(content)
-            return {"success": True, "downloaded_path": str(dest), "remote_url": remote_url}
-        except Exception as exc:
-            return {"success": False, "error": str(exc)}
+            self._save(dest, content)
+            return {"success": True, "downloaded_path": str(dest), "remote_url": public_url(remote_url)}
+        except urllib.error.HTTPError as exc:
+            return {"success": False, "error": f"下载失败（HTTP {exc.code}）"}
+        except (OSError, http.client.HTTPException, ValueError, RuntimeError):
+            return {"success": False, "error": "下载失败，请检查链接、网络或目标路径"}

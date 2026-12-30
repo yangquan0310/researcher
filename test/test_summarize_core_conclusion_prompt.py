@@ -254,7 +254,7 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
             "social support was not significant."
         )
 
-        with patch("researcher.summarize.summarizer.urllib.request.urlopen", return_value=response) as call:
+        with patch("researcher.summarize.summarizer.open_service", return_value=response) as call:
             summarizer._call_deepseek(abstract)
 
         payload = json.loads(call.call_args.args[0].data.decode("utf-8"))
@@ -279,7 +279,7 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
                 }]
             }, ensure_ascii=False).encode("utf-8")
 
-            with patch("researcher.summarize.summarizer.urllib.request.urlopen", return_value=response) as call:
+            with patch("researcher.summarize.summarizer.open_service", return_value=response) as call:
                 result = summarizer._call_deepseek(
                     "We compared four methods. Results suggest that technology lowers barriers and reshapes spiritual engagement. In the social evaluation literature, assertiveness is a facet of agency."
                 )
