@@ -6,7 +6,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `researcher_workbench-0.3.0b1-py3-none-any.whl` | CLI、共享代码、MCP 入口、默认配置和版本 |
+| `researcher_workbench-0.3.0b1-py3-none-any.whl` | CLI、共享代码、MCP 入口、默认配置、wiki 指南模板和版本 |
 | `researcher-0.3.0-beta.1.zip` | 单一 `researcher/` 根目录，包含插件清单、MCP 连接、Skill、指南、模板和图标 |
 | `SHA256SUMS` | 两个文件的 SHA-256，校对时须同时核实下载来源 |
 
@@ -24,11 +24,11 @@ researcher --version
 researcher config status
 ```
 
-只用 CLI 可省略 `[mcp]`。已有独立虚拟环境也可用 `python -m pip install` 安装同一文件。运行阶段依赖该 Python 环境及所装依赖，CLI 和 MCP 均不通过 `uv run` 启动。可选的 PDF OCR 还需本机可用的 Tesseract。首次设置及旧配置迁移按[配置说明](configuration.md)先预览。只在确认后写入。更新包时保留 `~/.researcher/` 和原有 wiki。
+只用 CLI 可省略 `[mcp]`。已有独立虚拟环境也可用 `python -m pip install` 安装同一文件。运行阶段依赖该 Python 环境及所装依赖，CLI 和 MCP 无需调用 uv。可选的 PDF OCR 还需本机可用的 Tesseract。基础功能验证先用 `researcher manage init` 核对目录，再按 [README](../README.md) 中的示例初始化、写入及查询本地笔记。首次设置及旧配置迁移按[配置说明](configuration.md)先预览。只在确认后写入。更新包时保留 `~/.researcher/` 和原有 wiki。
 
 ## 本地 Codex 插件
 
-确保启动宿主的环境能找到 `researcher-mcp`。在与发布物对应的干净 Git 工作树中运行以下命令，对照已提交的代码、插件和依赖锁核对发布物，将 ZIP 解到新的本机目录，并在其中生成本地市场。市场路径必须保留，日常加载不依赖开发目录。
+确保启动宿主的环境能找到 `researcher-mcp`。首次安装先运行 `researcher config init` 核对用户目录，确认后运行 `researcher config init --yes` 创建受限的配置目录。再在与发布物对应的干净 Git 工作树中运行以下命令，对照已提交的代码、插件和依赖锁核对发布物，将 ZIP 解到新的本机目录，并在其中生成本地市场。市场路径必须保留，日常加载不依赖开发目录。
 
 ```powershell
 $market = "$HOME/.researcher/releases/0.3.0-beta.1/marketplace"
@@ -61,6 +61,10 @@ uv run --no-sync python tools/verify_release.py
 构建前先提交源代码，再将其提交号记录到 `src/VERSION.json` 的 `source_commit` 并提交版本变更。发布检查要求引用可解析且发布输入未偏移，当前工作树干净。重复构建只能复用字节相同的归档。首次发布前按[安全规范](../SECURITY.md)另查待推送历史、提交身份、授权和私有配置。持续集成不发布包。
 
 ## 回归依据
+
+### 基础安装和本地笔记
+
+基础 CLI 与启用 MCP 的 wheel 必须分别在干净环境安装。在无宿主、无扩展配置、无 uv 可执行文件的环境中，检查初始化预览、授权后补缺、重复执行不覆盖、笔记写入与关键词查询、结构校验和查询脱敏。插件需要的指南、图标和连接声明按文件清单逐项核对。旧版审计背景见[审计修复记录](researcher-audit-remediation-2026-09-17.md)。
 
 ### Zotero 与来源页互通
 

@@ -2,15 +2,15 @@
 
 在安装 Python 包时选择 `mcp` 可选依赖。宿主通过标准输入输出启动 `researcher-mcp`，无需启动网络监听器或使用 `uv`。服务与 CLI 共用 `~/.researcher/` 下的设置和凭据。请把入口所在目录加入宿主的可执行文件搜索路径，重启宿主后用 `tools/list` 核对工具。
 
-服务需要 `mcp>=1.30,<2` 和 `jsonschema>=4.20,<5`。如果只装了 CLI，在发行包所在目录用实际 wheel 文件名替换示例中的文件名，保留 `[mcp]` 后缀。
+服务需要 `mcp>=1.30,<2` 和 `jsonschema>=4.20,<5`。已在虚拟环境安装基础 CLI 时，可在同一环境的仓库根目录增加 MCP 依赖。安装 wheel 的方法见[发布说明](researcher-distribution.md)。
 
-```text
-python -m pip install "./researcher_workbench-<版本>-py3-none-any.whl[mcp]"
+```sh
+python -m pip install ".[mcp]"
 ```
 
 ## 工具与数据去向
 
-所有工具只读。检索、摘要和 Zotero 查询需要联网。调用前确认用户同意相应的数据发送和可能产生的费用。工具只接受下表中的字段，带问号的参数可省略，数组不允许空值或重复项。
+服务提供 11 个只读工具。`wiki_stats`、`validate_wiki`、`lint_wiki` 和 `get_source` 使用本地文件。wiki 初始化、笔记新建、全文搜索和按路径读取使用[独立 CLI](manule.md)，这些操作无需 MCP、Zotero、Obsidian 或 gbrain。文献检索、摘要和 Zotero 查询需要联网。调用前确认用户同意相应的数据发送和可能产生的费用。工具只接受下表中的字段，带问号的参数可省略，数组不允许空值或重复项。
 
 | 工具 | 参数 | 用途与数据去向 |
 |---|---|---|

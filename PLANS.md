@@ -76,8 +76,8 @@
 | `feature/wiki-init`，`.worktree/wiki-init` | CLI 执行者，接收指南分支合入后的 `alpha`，限管理命令、路径校验及单元测试 | 已验收。`af55294` 拒绝映射盘，合入 `e20a232` 后通过 805 项与 36 个子测试。 |
 | `fix/optional-services`，`.worktree/optional-services` | MCP 执行者，接收 `f5df19c`，限配置解析、命令配置选择和相关测试说明 | 已验收。`ae63b06` 复核后合入 `1359aa3`，通过 825 项与 36 个子测试。 |
 | `feature/wiki-core`，`.worktree/wiki-core` | 协调人，接收 `f5df19c`，限手册、指南和安全边界 | 已验收。`a51a7ae` 复核后合入 `b46ee45`，通过 764 项与 36 个子测试。 |
-| `feature/wiki-notes`，`.worktree/wiki-notes` | 协调人，从初始化、配置和指南合入后的 `alpha` 接收，限 CLI、笔记读写及测试 | 进行中。接收 `1359aa3`。原回归禁止 `manage query`，按新决定改为验证本地查询可用，仍不开放旧查询的报告写入与正则参数。 |
-| `feature/wiki-install`，`.worktree/wiki-install` | MCP 执行者，接收初始化及基础功能合入后的 `alpha`，限安装回归与技能操作指南 | 未启动。无开发目录或服务凭据时，安装包能独立初始化并校验，MCP 保持只读。 |
+| `feature/wiki-notes`，`.worktree/wiki-notes` | 协调人，从初始化、配置和指南合入后的 `alpha` 接收，限 CLI、笔记读写及测试 | 已验收。`feb9cf7` 复核后合入 `da7ecda`，通过 866 项与 36 个子测试。原回归禁止 `manage query`，按新决定改为验证本地查询可用，仍不开放旧查询的报告写入与正则参数。 |
+| `feature/wiki-install`，`.worktree/wiki-install` | MCP 执行者，接收初始化及基础功能合入后的 `alpha`，限安装回归与技能操作指南 | 进行中。接收 `62df1d4`，无开发目录或服务凭据时，安装包能独立初始化并校验，MCP 保持只读。 |
 | `feature/wiki-beta`，`.worktree/wiki-beta` | 协调人，接收全部验收通过的 `alpha`，限版本、集成问题和交付登记 | 未启动。重新检查基线、安装及本机 CLI 与插件，保留原配置和 wiki。 |
 
 ## GitHub 发布前文档检查
@@ -86,5 +86,6 @@
 
 | 任务与工作树 | 执行者、输入与范围 | 状态和验收 |
 |---|---|---|
-| `docs/plugin-guides`，`.worktree/plugin-guides` | CLI 执行者接收 `1359aa3`，仅查改 Skill 内写作指南、模板及摘要和来源页说明 | 进行中。核对包内链接、特定机器路径、可选扩展和实际能力，不改研究方法。 |
-| `docs/release-review`，`.worktree/release-review` | 协调人接收功能和插件集成后的 `alpha`，核对根文档、工程手册、插件与构建说明 | 未启动。按实际参数和打包清单复核示例、链接、版本、公开风险与许可状态。 |
+| `docs/plugin-guides`，`.worktree/plugin-guides` | CLI 执行者接收 `1359aa3`，仅查改 Skill 内写作指南、模板及摘要和来源页说明 | 已验收。核查 17 份材料，`986522c` 合入 `62df1d4`。核对包内链接、特定机器路径、可选扩展和实际能力。 |
+| `docs/cli-manual`，`.worktree/cli-manual` | CLI 执行者接收 `62df1d4`，限 CLI 手册 | 进行中。按解析器、实际读写与权限核对参数和示例。 |
+| `docs/release-review`，`.worktree/release-review` | 协调人接收 `62df1d4`，核对根文档、工程手册和构建说明 | 进行中。按实际参数和打包清单复核示例、链接、版本、公开风险与许可状态。 |
