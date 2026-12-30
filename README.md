@@ -6,7 +6,7 @@
 
 ## 从 GitHub 安装到 Codex
 
-在能运行 `codex plugin --help` 的终端中执行下面三行。需要 Git，第一行用 [uv](https://docs.astral.sh/uv/getting-started/installation/) 安装独立的 Python 3.11 环境、CLI 和本地 MCP 服务。后两行由 Codex 直接从 GitHub 添加市场并安装插件。无需手动克隆仓库或解压 ZIP。
+先准备 Git、[Codex CLI](https://developers.openai.com/codex/cli/) 和 [uv](https://docs.astral.sh/uv/getting-started/installation/)。把下面三行粘贴到终端，或[直接把安装请求交给 Codex](docs/installation.md#让-codex-帮你安装)。无需手动克隆仓库或解压 ZIP。
 
 ```sh
 uv tool install --python 3.11 "researcher-workbench[mcp] @ git+https://github.com/yangquan0310/researcher.git@beta"
@@ -14,7 +14,9 @@ codex plugin marketplace add yangquan0310/researcher
 codex plugin add researcher@researcher-plugins
 ```
 
-已装好本版 CLI 和 MCP 服务时，只需执行后两行。如果先装了插件，可在 Codex 的技能列表中选择 **Researcher 首次设置**，检查并补齐运行环境。也可以[用 Python 和 pip 安装](docs/installation.md#使用-python-和-pip)。运行时无需 uv。旧版 `researcher-local` 用户请先看[迁移步骤](docs/installation.md#从本地市场迁移)。
+第一行安装独立的 Python 3.11 环境、CLI 和本地 MCP 服务。后两行让 Codex 直接从 GitHub 添加市场并安装插件。已装好配套运行环境时，只需执行后两行。
+
+如果先装了插件，可在 Codex 的技能列表中选择 **Researcher 首次设置**，检查并补齐运行环境。也可以[用 Python 和 pip 安装](docs/installation.md#使用-python-和-pip)。运行时无需 uv。旧版 `researcher-local` 用户请先看[迁移步骤](docs/installation.md#从本地市场迁移)。
 
 **检查安装**　运行 `researcher --version` 和 `codex plugin list --marketplace researcher-plugins`。如果第一条命令找不到，按终端提示运行 `uv tool update-shell`，重新打开终端。完全退出并重启 Codex，在新对话中试试下面这句话。
 
