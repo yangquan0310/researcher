@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """researcher CLI."""
 
 from __future__ import annotations
@@ -7,34 +7,49 @@ import argparse
 import json
 import sys
 from datetime import date, datetime
-from pathlib import Path
 
+from researcher import __version__
+from researcher._redaction import redact
+from researcher.configuration import configure
 from researcher.utils import config
 
-if hasattr(sys.stdout, "reconfigure"):
-    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
-if hasattr(sys.stderr, "reconfigure"):
-    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
+
+class _UsageError(Exception):
+    pass
+
+
+class _HelpText(Exception):
+    pass
 
 
 class JsonArgumentParser(argparse.ArgumentParser):
+    """参数解析不操作进程输出，也不终止调用方。"""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, allow_abbrev=False, **kwargs)
+
     def error(self, message: str) -> None:
-        result = {
-            "schema_version": "1.0",
-            "success": False,
-            "action": "parse",
-            "dry_run": False,
-            "snapshot_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-            "scope": "cli",
-            "consistent": None,
-            "stats": {},
-            "items": [],
-            "conflicts": [],
-            "errors": [{"code": "invalid-arguments", "message": message}],
-            "report_path": None,
-        }
-        print(json.dumps(result, ensure_ascii=False, indent=2))
-        self.exit(2)
+        # argparse 的默认错误可能包含用户误粘贴的密钥和完整路径。
+        options = [opt for opt in self._option_string_actions if opt.startswith("--") and opt in message]
+        hint = "、".join(options)
+        raise _UsageError(f"命令参数无效，请检查 {hint}" if hint else "命令参数无效，请使用 --help 查看用法")
+
+    def _print_message(self, message, file=None):
+        raise _HelpText(message)
+
+    def exit(self, status=0, message=None):
+        if not status:
+            raise _HelpText(message or "")
+        raise _UsageError("命令参数无效")
+
+
+def _envelope(action: str, scope: str, *, dry_run=False) -> dict:
+    return {
+        "schema_version": "1.0", "success": True, "action": action,
+        "dry_run": dry_run, "snapshot_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "scope": scope, "consistent": None, "stats": {}, "items": [], "conflicts": [],
+        "errors": [], "report_path": None,
+    }
 
 
 def cmd_search(args, cfg):
@@ -196,7 +211,17 @@ def cmd_manage(args, cfg):
 
 def build_parser() -> argparse.ArgumentParser:
     parser = JsonArgumentParser(prog="researcher", description="researcher CLI")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="module", required=True, parser_class=JsonArgumentParser)
+
+    p = sub.add_parser("config", help="配置状态、初始化和迁移")
+    commands = p.add_subparsers(dest="config_cmd", required=True, parser_class=JsonArgumentParser)
+    commands.add_parser("status", help="只显示字段名和配置来源")
+    for name, help_text in (("init", "初始化用户配置"), ("migrate", "复制旧配置中的 Researcher 凭据")):
+        command = commands.add_parser(name, help=help_text)
+        mode = command.add_mutually_exclusive_group()
+        mode.add_argument("--dry-run", action="store_true", help="仅预览（默认）")
+        mode.add_argument("--yes", action="store_true", help="明确确认写入")
 
     p = sub.add_parser("search", help="文献检索")
     query = p.add_mutually_exclusive_group(required=True)
@@ -336,20 +361,59 @@ def json_default(value: object) -> str:
     raise TypeError(f"Object of type {type(value).__name__} is not JSON serializable")
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+def execute(argv: list[str], cfg=None) -> tuple[int, dict]:
+    """共享的进程内调度。只返回退出码和结果，不打印、不退出。"""
     try:
-        cfg = config()
-        result = args.handler(args, cfg)
-    except Exception as exc:
-        result = {"success": False, "error": str(exc)}
+        args = build_parser().parse_args(argv)
+    except _UsageError as exc:
+        return 2, _envelope("parse", "cli") | {
+            "success": False, "errors": [{"code": "invalid-arguments", "message": str(exc)}],
+        }
+    except _HelpText as exc:
+        action = "version" if "--version" in argv else "help"
+        return 0, _envelope(action, "cli") | {"text": str(exc)}
+
+    write = getattr(args, "yes", False)
+    try:
+        if args.module == "config":
+            result = configure(args.config_cmd, write=write)
+        else:
+            if cfg is None:
+                cfg = config()
+            result = args.handler(args, cfg)
+    except (Exception, SystemExit) as exc:
+        if isinstance(exc, OSError) and exc.filename is not None:
+            message = "文件或目录访问失败"
+        elif isinstance(exc, SystemExit):
+            message = "业务操作提前结束"
+        else:
+            message = str(exc)
+        result = {"success": False, "error": message}
     if args.module == "manage":
         result = standard_manage_result(result, args)
     elif args.module == "search":
         result = standard_search_result(result, args)
-    print(json.dumps(result, ensure_ascii=False, indent=2, default=json_default))
-    return 1 if not result.get("success", True) or (getattr(args, "strict", False) and result.get("consistent") is False) else 0
+    else:
+        result = _envelope(args.config_cmd, "config", dry_run=not write) | result
+        if result.get("error"):
+            result["errors"].append({"code": "configuration-failed", "message": result["error"]})
+    failed = not result.get("success", True) or (getattr(args, "strict", False) and result.get("consistent") is False)
+    return int(failed), redact(result, cfg)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """只有 CLI 入口负责编码、显示帮助、打印 JSON 和参数错误退出。"""
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
+    code, result = execute(sys.argv[1:] if argv is None else argv)
+    if result["action"] in {"help", "version"}:
+        print(result["text"], end="")
+    else:
+        print(json.dumps(result, ensure_ascii=False, indent=2, default=json_default))
+    if code == 2:
+        raise SystemExit(code)
+    return code
 
 
 def standard_manage_result(result: dict, args) -> dict:

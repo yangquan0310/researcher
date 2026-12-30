@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import os
 import re
-import json
 from pathlib import Path
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
+
+from . import DATA_DIR
+from .configuration import config, load_local_env
 
 
 # ─── 路径常量 ────────────────────────────────────────
@@ -24,7 +25,7 @@ WIKI_SYNTHESES = WIKI_ROOT / "syntheses"
 WIKI_CONCEPTS = WIKI_ROOT / "concepts"
 WIKI_REPORTS = WIKI_ROOT / "reports"
 WIKI_RAW_PAPERS = WIKI_ROOT / "raw" / "papers"
-_SKILL_ROOT = Path(__file__).resolve().parent.parent
+_SKILL_ROOT = DATA_DIR
 
 
 def ensure_wiki_dirs():
@@ -36,116 +37,6 @@ def ensure_wiki_dirs():
         raw_root / "notes", raw_root / "assets",
     ]:
         d.mkdir(parents=True, exist_ok=True)
-
-
-# ─── config ──────────────────────────────────────────
-
-def load_local_env(path: str | None = None) -> dict[str, str]:
-    """加载私有环境变量，现有进程变量优先。"""
-    loaded: dict[str, str] = {}
-    configured = os.environ.get("RESEARCHER_ENV")
-    explicit = bool(path or configured)
-    if path:
-        paths = [Path(path).expanduser()]
-    else:
-        paths = [Path(configured).expanduser()] if configured else [
-            _SKILL_ROOT / ".env",
-            Path.home() / ".codex" / ".env",
-        ]
-    for env_path in paths:
-        if not env_path.exists():
-            if explicit:
-                raise FileNotFoundError(f"researcher env not found: {env_path}")
-            continue
-        for line in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
-            raw = line.strip()
-            if not raw or raw.startswith("#") or "=" not in raw:
-                continue
-            key, value = raw.split("=", 1)
-            key = key.strip()
-            value = value.strip().strip('"').strip("'")
-            if key and value and key not in os.environ:
-                os.environ[key] = value
-                loaded[key] = value
-    return loaded
-
-
-def _number(name: str, default: float | int, cast):
-    value = os.environ.get(name)
-    return cast(value) if value else default
-
-
-def _list(name: str, default: list[str]) -> list[str]:
-    value = os.environ.get(name)
-    return [part.strip() for part in value.split(",") if part.strip()] if value is not None else default
-
-
-def config(path: str | Path | None = None) -> dict:
-    """从技能根目录配置和环境变量生成模块配置。"""
-    load_local_env(str(path) if path else None)
-    defaults = json.loads((_SKILL_ROOT / "config.json").read_text(encoding="utf-8"))
-    search_defaults = defaults["search"]
-    summarize_defaults = defaults["summarize"]
-    manage_defaults = defaults["manage"]
-    default_root = str(manage_defaults["wiki_root"])
-    if default_root.startswith("~/"):
-        default_root = str(Path.home() / default_root[2:])
-    wiki_root = os.environ.get("WIKI_ROOT") or str(Path(default_root).expanduser())
-    webdav_url = os.environ.get("RESEARCHER_WEBDAV_URL", "").strip().rstrip("/")
-    webdav_user = os.environ.get("RESEARCHER_WEBDAV_USER", "").strip()
-    webdav_password = os.environ.get("RESEARCHER_WEBDAV_PASSWORD", "")
-    webdav_values = (webdav_url, webdav_user, webdav_password)
-    if any(webdav_values) and not all(webdav_values):
-        raise ValueError("RESEARCHER_WEBDAV_URL, RESEARCHER_WEBDAV_USER, and RESEARCHER_WEBDAV_PASSWORD must be set together")
-    if all(webdav_values):
-        parsed = urlsplit(webdav_url)
-        if parsed.scheme.lower() != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment:
-            raise ValueError("RESEARCHER_WEBDAV_URL must be an HTTPS URL to the Zotero folder")
-        zotero_root = parsed.path.rstrip("/")
-        if not zotero_root or zotero_root == "/":
-            raise ValueError("RESEARCHER_WEBDAV_URL must include the Zotero folder name")
-        webdav = {
-            "provider": "koofr" if parsed.hostname.lower() == "app.koofr.net" else "webdav",
-            "url": urlunsplit((parsed.scheme, parsed.netloc, quote(unquote(zotero_root), safe="/"), "", "")),
-            "username": webdav_user,
-            "password": webdav_password,
-        }
-    else:
-        webdav = {**manage_defaults["webdav"], "username": "", "password": ""}
-    return {
-        "search": {
-            "arxiv": {"request_interval": _number("ARXIV_REQUEST_INTERVAL", search_defaults["arxiv"]["request_interval"], float)},
-            "wanfang": {
-                **search_defaults["wanfang"],
-                "app_key": os.environ.get("WFDATA_APP_KEY", "").strip(),
-            },
-            "semantic_scholar": {
-                "api_key": os.environ.get("SEMANTIC_SCHOLAR_API_KEY", ""),
-                "fields": os.environ.get("SEMANTIC_SCHOLAR_FIELDS", search_defaults["semantic_scholar"]["fields"]),
-                "request_interval": _number("SEMANTIC_SCHOLAR_REQUEST_INTERVAL", search_defaults["semantic_scholar"]["request_interval"], float),
-            },
-        },
-        "summarize": {
-            "api_base": os.environ.get("SUMMARIZE_API_BASE", summarize_defaults["api_base"]),
-            "api_key": os.environ.get("SUMMARIZE_API_KEY", ""),
-            "model": summarize_defaults["model"],
-            "max_tokens": int(summarize_defaults["max_tokens"]),
-            "thinking_enabled": summarize_defaults["thinking_enabled"],
-            "timeout": _number("SUMMARIZE_TIMEOUT", summarize_defaults["timeout"], int),
-        },
-        "manage": {
-            "wiki_root": wiki_root,
-            "validation": {"forbidden_root_items": _list("VALIDATION_FORBIDDEN_ROOT_ITEMS", manage_defaults["validation"]["forbidden_root_items"])},
-            "webdav": webdav,
-            "zotero": {
-                "api_key": os.environ.get("ZOTERO_API_KEY", ""),
-                "library_id": os.environ.get("ZOTERO_USER_ID", ""),
-                "library_type": os.environ.get("ZOTERO_LIBRARY_TYPE", manage_defaults["zotero"]["library_type"]),
-                "pull_excluded_parent_titles": _list("ZOTERO_PULL_EXCLUDED_PARENT_TITLES", manage_defaults["zotero"]["pull_excluded_parent_titles"]),
-                "web_api_url": os.environ.get("ZOTERO_WEB_API_URL", manage_defaults["zotero"]["web_api_url"]),
-            },
-        },
-    }
 
 
 # ─── frontmatter ─────────────────────────────────────

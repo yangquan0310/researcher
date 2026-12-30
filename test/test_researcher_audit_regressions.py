@@ -1287,7 +1287,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         manage_parser = top_level.choices["manage"]
         manage_action = next(action for action in manage_parser._actions if action.dest == "manage_cmd")
 
-        self.assertEqual(set(top_level.choices), {"search", "manage"})
+        self.assertEqual(set(top_level.choices), {"search", "manage", "config"})
         self.assertIn("summarize", manage_action.choices)
         self.assertNotIn("query", manage_action.choices)
         self.assertNotIn("index", manage_action.choices)
