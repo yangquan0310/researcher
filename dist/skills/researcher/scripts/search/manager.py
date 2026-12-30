@@ -7,8 +7,7 @@ from typing import List
 
 from scripts.search.base import BaseSearcher, Paper
 from scripts.search.semantic_scholar import SemanticScholarSearcher
-from scripts.search.google_scholar import GoogleScholarSearcher
-from scripts.search.cnki import CnkiSearcher
+from scripts.search.wanfang import WanfangSearcher
 from scripts.search.arxiv import ArxivSearcher
 
 
@@ -22,8 +21,7 @@ class SearchManager:
         self.cfg = cfg
         self.sources: dict[str, BaseSearcher] = {
             "semantic_scholar": SemanticScholarSearcher(cfg),
-            "google_scholar": GoogleScholarSearcher(cfg),
-            "cnki": CnkiSearcher(cfg),
+            "wanfang": WanfangSearcher(cfg),
             "arxiv": ArxivSearcher(cfg),
         }
 
@@ -31,7 +29,7 @@ class SearchManager:
         """选 source
 
         Args:
-            source: 指定 source 名（如 "cnki"）；None 则自动路由
+            source: 指定 source 名（如 "wanfang"）；None 则自动路由
             **kwargs: 用于自动路由的辅助参数（keyword）
 
         Returns:
@@ -57,7 +55,7 @@ class SearchManager:
         if "source" in kwargs:
             # 单源
             source = kwargs.pop("source")
-            papers, removed = self.deduplicate(self.sources[source].search(**kwargs))
+            papers, removed = self.deduplicate(self.pick(source).search(**kwargs))
             return {
                 "success": True,
                 "primary_engine": source,
@@ -67,12 +65,14 @@ class SearchManager:
             }
 
         if "sources" in kwargs:
-            # 多源并行
+            # 发出请求前先核对全部来源，避免部分检索后才发现无效来源。
             sources = kwargs.pop("sources")
+            if not sources or any(not name for name in sources):
+                raise ValueError("检索来源不能为空")
+            searchers = [self.pick(name) for name in dict.fromkeys(sources)]
             all_papers = []
-            for s in sources:
-                papers = self.sources[s].search(**kwargs)
-                all_papers.extend(papers)
+            for searcher in searchers:
+                all_papers.extend(searcher.search(**kwargs))
             unique, removed = self.deduplicate(all_papers)
             return {
                 "success": True,
@@ -85,8 +85,10 @@ class SearchManager:
         # 自动路由 + fallback
         keyword = kwargs.get("keyword", "")
         primary, fallback = self._route(keyword)
-        limit = kwargs.get("limit", 20)
         papers = primary.search(**kwargs)
+        limit = kwargs.get("limit")
+        if limit is None:
+            limit = primary.default_limit if isinstance(primary, WanfangSearcher) else 20
         fallback_used = None
         if fallback and len(papers) < limit:
             extra = fallback.search(**{**kwargs, "limit": limit - len(papers)})
@@ -124,24 +126,19 @@ class SearchManager:
         if doi:
             return f"doi:{doi.lower()}"
         if paper.paper_id:
-            return f"id:{paper.paper_id.strip().lower()}"
+            collection = paper.external_ids.get("WanfangCollection", "")
+            return f"id:{paper.source}:{collection}:{paper.paper_id.strip().lower()}"
         title = re.sub(r"[^\w\u4e00-\u9fff]+", "", (paper.title or "").lower())
         return f"title:{title}" if title else ""
 
     def _route(self, keyword: str) -> tuple[BaseSearcher, BaseSearcher | None]:
-        """自动路由决策
-
-        - 中文 → CNKI（primary）+ SemSch（fallback）
-        - 英文 + 数/物关键词 → arXiv（primary）+ SemSch（fallback）
-        - 英文 → SemSch（primary）+ Google Scholar（fallback）
-        """
-        if not keyword:
-            return self.sources["semantic_scholar"], self.sources["google_scholar"]
+        """中文先查万方，数理或预印本词先查 arXiv，其他英文只查 Semantic Scholar。"""
+        scholar = self.sources["semantic_scholar"]
         if self._chinese(keyword):
-            return self.sources["cnki"], self.sources["semantic_scholar"]
+            return self.sources["wanfang"], scholar
         if self._arxiv(keyword):
-            return self.sources["arxiv"], self.sources["semantic_scholar"]
-        return self.sources["semantic_scholar"], self.sources["google_scholar"]
+            return self.sources["arxiv"], scholar
+        return scholar, None
 
     def _chinese(self, text: str) -> bool:
         return bool(re.search(r"[\u4e00-\u9fff]", text))
