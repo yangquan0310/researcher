@@ -1,14 +1,16 @@
-﻿# Researcher 命令手册
+# Researcher 命令手册
 
-本文档说明 `researcher` 技能对外可用的命令、参数和行为约定。  
+本文档说明 `researcher` CLI 对外可用的命令、参数和行为约定。
+
 迁移与发布说明见 [`researcher-distribution.md`](researcher-distribution.md)。
 
 ## 总览
 
-`researcher` 目前提供两个一级入口：
+`researcher` 提供三组命令。
 
-- `search`
-- `manage`
+- `config` 管理本机配置
+- `search` 检索论文
+- `manage` 管理 wiki 与 Zotero
 
 其中 `manage summarize` 负责读取单个 Zotero 条目并生成结构化摘要；`manage` 还负责 wiki、Zotero 和 WebDAV 相关操作。
 
@@ -16,7 +18,7 @@
 
 ## 配置
 
-Researcher 从技能根目录 `config.json` 读取分模块的非敏感默认值。私有值可由技能根目录 `.env`、用户 Codex `.env` 或 `RESEARCHER_ENV` 指定的文件提供，宿主进程环境变量优先；MCP key 由对应 MCP 服务管理。
+`researcher --version` 显示版本。`researcher config status` 检查配置，`researcher config init` 预览初始化，`researcher config migrate` 预览旧凭据迁移。核对范围后才加 `--yes`。用户配置存放在 `~/.researcher/`。详见[配置与迁移](configuration.md)与[MCP 手册](mcp.md)。
 
 ## `search`
 
@@ -45,12 +47,12 @@ Researcher 从技能根目录 `config.json` 读取分模块的非敏感默认值
 ### 示例
 
 ```powershell
-python src/scripts/main.py search --keyword "working memory" --source semantic_scholar
-python src/scripts/main.py search --keyword "quantum optics" --source arxiv
-python src/scripts/main.py search --keyword "认知负荷" --sources wanfang,semantic_scholar
-python src/scripts/main.py search --keyword "工作记忆" --source wanfang --collections OpenPeriodical,OpenThesis --year-min 2020 --limit 10
-python src/scripts/main.py search --keyword "工作记忆与学习成绩有什么关系" --source wanfang --vector --limit 5
-python src/scripts/main.py search --source wanfang --collection OpenPeriodical --doc-id dbch202004054
+researcher search --keyword "working memory" --source semantic_scholar
+researcher search --keyword "quantum optics" --source arxiv
+researcher search --keyword "认知负荷" --sources wanfang,semantic_scholar
+researcher search --keyword "工作记忆" --source wanfang --collections OpenPeriodical,OpenThesis --year-min 2020 --limit 10
+researcher search --keyword "工作记忆与学习成绩有什么关系" --source wanfang --vector --limit 5
+researcher search --source wanfang --collection OpenPeriodical --doc-id dbch202004054
 ```
 
 ## `manage summarize`
@@ -74,7 +76,7 @@ Annual Reviews 等期刊的 PDF 可能在摘要后附有 “Review in Advance fi
 ### 用法
 
 ```powershell
-python src/scripts/main.py manage summarize --item-key RM4V9XK8 [--abstract "已核验摘要"]
+researcher manage summarize --item-key RM4V9XK8 [--abstract "已核验摘要"]
 ```
 
 ### 参数
@@ -112,8 +114,8 @@ python src/scripts/main.py manage summarize --item-key RM4V9XK8 [--abstract "已
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage summarize --item-key RM4V9XK8
-python src/scripts/main.py manage summarize --item-key RM4V9XK8 --abstract "已核验摘要文本"
+researcher manage summarize --item-key RM4V9XK8
+researcher manage summarize --item-key RM4V9XK8 --abstract "已核验摘要文本"
 ```
 
 ## `manage`
@@ -123,7 +125,7 @@ wiki 工作台入口。用于检查、查询、整理、同步和维护 wiki 数
 ### 用法
 
 ```powershell
-python src/scripts/main.py manage <subcommand> [options]
+researcher manage <subcommand> [options]
 ```
 
 ## `manage validate`
@@ -144,8 +146,8 @@ python src/scripts/main.py manage <subcommand> [options]
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage validate
-python src/scripts/main.py manage validate --source-wiki <wiki-path>
+researcher manage validate
+researcher manage validate --source-wiki <wiki-path>
 ```
 
 ## `manage lint`
@@ -159,8 +161,8 @@ python src/scripts/main.py manage validate --source-wiki <wiki-path>
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage lint
-python src/scripts/main.py manage lint --path sources/example.md
+researcher manage lint
+researcher manage lint --path sources/example.md
 ```
 
 ## `manage list`
@@ -174,7 +176,7 @@ python src/scripts/main.py manage lint --path sources/example.md
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage list
+researcher manage list
 ```
 
 ## `manage get`
@@ -190,7 +192,7 @@ python src/scripts/main.py manage list
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage get --source-id source.smith-2024-memory
+researcher manage get --source-id source.smith-2024-memory
 ```
 
 ## `manage filter`
@@ -208,8 +210,8 @@ python src/scripts/main.py manage get --source-id source.smith-2024-memory
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage filter --has-zotero-key true
-python src/scripts/main.py manage filter --has-doi false --page-type source
+researcher manage filter --has-zotero-key true
+researcher manage filter --has-doi false --page-type source
 ```
 
 ## `manage stats`
@@ -223,7 +225,7 @@ python src/scripts/main.py manage filter --has-doi false --page-type source
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage stats
+researcher manage stats
 ```
 
 ## `manage add`
@@ -247,9 +249,9 @@ python src/scripts/main.py manage stats
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage add --item-key TSGZHJMK
-python src/scripts/main.py manage add --item-key TSGZHJMK --dry-run
-python src/scripts/main.py manage add --item-key TSGZHJMK --overwrite --no-fulltext
+researcher manage add --item-key TSGZHJMK
+researcher manage add --item-key TSGZHJMK --dry-run
+researcher manage add --item-key TSGZHJMK --overwrite --no-fulltext
 ```
 
 ## `manage pull`
@@ -270,8 +272,8 @@ Zotero 对应字段为空而 source 已有值时，pull 保留 source 原值并�
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage pull --source-file sources/example.md
-python src/scripts/main.py manage pull --item-key ABCD1234 --yes
+researcher manage pull --source-file sources/example.md
+researcher manage pull --item-key ABCD1234 --yes
 ```
 
 ## `manage push`
@@ -296,10 +298,10 @@ python src/scripts/main.py manage pull --item-key ABCD1234 --yes
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage push --source-file sources/example.md
-python src/scripts/main.py manage push --item-key ABCD1234 --yes
-python src/scripts/main.py manage push --source-file sources/example.md --clear-field zotero_volume
-python src/scripts/main.py manage push --source-file sources/example.md --clear-field zotero_volume --yes
+researcher manage push --source-file sources/example.md
+researcher manage push --item-key ABCD1234 --yes
+researcher manage push --source-file sources/example.md --clear-field zotero_volume
+researcher manage push --source-file sources/example.md --clear-field zotero_volume --yes
 ```
 
 ## `manage upload`
@@ -326,10 +328,10 @@ python src/scripts/main.py manage push --source-file sources/example.md --clear-
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --remote-path raw/paper.pdf
-python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --attachment-key ABCD1234 --yes
-  python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --attachment-key ABCD1234 --attachment-filename "Verified title.pdf" --dry-run --yes
-python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --attachment-key ABCD1234 --dry-run --yes
+researcher manage upload --file-path C:\papers\paper.pdf --remote-path raw/paper.pdf
+researcher manage upload --file-path C:\papers\paper.pdf --attachment-key ABCD1234 --yes
+  researcher manage upload --file-path C:\papers\paper.pdf --attachment-key ABCD1234 --attachment-filename "Verified title.pdf" --dry-run --yes
+researcher manage upload --file-path C:\papers\paper.pdf --attachment-key ABCD1234 --dry-run --yes
 ```
 
 ## `manage reparent`
@@ -356,8 +358,8 @@ python src/scripts/main.py manage upload --file-path C:\papers\paper.pdf --attac
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage reparent --attachment-key ABCD1234 --from-parent-item-key EFGH5678 --parent-item-key IJKL9012
-python src/scripts/main.py manage reparent --attachment-key ABCD1234 --from-parent-item-key EFGH5678 --parent-item-key IJKL9012 --yes
+researcher manage reparent --attachment-key ABCD1234 --from-parent-item-key EFGH5678 --parent-item-key IJKL9012
+researcher manage reparent --attachment-key ABCD1234 --from-parent-item-key EFGH5678 --parent-item-key IJKL9012 --yes
 ```
 
 ## `manage detach`
@@ -383,8 +385,8 @@ python src/scripts/main.py manage reparent --attachment-key ABCD1234 --from-pare
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage detach --attachment-key ABCD1234 --from-parent-item-key EFGH5678
-python src/scripts/main.py manage detach --attachment-key ABCD1234 --from-parent-item-key EFGH5678 --yes
+researcher manage detach --attachment-key ABCD1234 --from-parent-item-key EFGH5678
+researcher manage detach --attachment-key ABCD1234 --from-parent-item-key EFGH5678 --yes
 ```
 
 ## `manage download`
@@ -413,9 +415,9 @@ python src/scripts/main.py manage detach --attachment-key ABCD1234 --from-parent
 ### 示例
 
 ```powershell
-python src/scripts/main.py manage download --remote-url https://example.com/paper.pdf --target-path raw\paper.pdf
-python src/scripts/main.py manage download --remote-url https://publisher.example/download/paper.pdf --referer https://publisher.example/article/123 --target-path raw\paper.pdf
-python src/scripts/main.py manage download --attachment-key ABCD1234 --target-path raw\paper.pdf
+researcher manage download --remote-url https://example.com/paper.pdf --target-path raw\paper.pdf
+researcher manage download --remote-url https://publisher.example/download/paper.pdf --referer https://publisher.example/article/123 --target-path raw\paper.pdf
+researcher manage download --attachment-key ABCD1234 --target-path raw\paper.pdf
 ```
 
 ## `manage audit`
@@ -423,9 +425,9 @@ python src/scripts/main.py manage download --attachment-key ABCD1234 --target-pa
 只读审计 Zotero 顶层书目与 `sources/` 的唯一绑定、失效 key、重复绑定及现有反向 tag 冲突；不核查题录内容或 `syntheses/`。全库审计通过 Zotero Web API 分页遍历顶层条目，排除附件、笔记、批注和删除项；带 `--path` 或 `--item-key` 的子集审计只按目标 item key 请求 Zotero 条目，同时扫描本地 source 以确认绑定唯一。只有未声明 Zotero item key 和 `zotero_type`，且 `题录` 中明确有 `来源性质：……非学术文献` 的 source 才豁免绑定，其他无 key source 仍报告问题。Zotero API 不可用时返回阻塞错误，绝不据此给出一致结论。
 
 ```powershell
-python src/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
-python src/scripts/main.py manage audit --collection-key ABCD1234 --strict
-python src/scripts/main.py manage audit --path sources/example.md --item-key ABCD1234
+researcher manage audit --scope all --report reports/researcher-zotero-audit.md
+researcher manage audit --collection-key ABCD1234 --strict
+researcher manage audit --path sources/example.md --item-key ABCD1234
 ```
 
 支持 `--scope`、`--collection-key`、可重复的 `--path` 与 `--item-key`、`--report`、`--json`、`--strict`。子集检查的 `stats.coverage` 为 `subset`，不能据此推断全库一致。审计报告会单独记录操作错误，Zotero 不可访问不视为一致。
@@ -435,14 +437,14 @@ python src/scripts/main.py manage audit --path sources/example.md --item-key ABC
 这些命令涉及 wiki 或 Zotero 写入，均采用两阶段操作：先以 `--dry-run` 检查完整预览，再使用 `--yes` 执行。没有 `--yes` 时不会写入。
 
 ```powershell
-python src/scripts/main.py manage backfill --scope all --dry-run
-python src/scripts/main.py manage backfill --from-report reports/researcher-zotero-audit.md --yes
-python src/scripts/main.py manage merge --keep-item-key ABCD1234 --remove-item-key EFGH5678 --dry-run
-python src/scripts/main.py manage merge --keep-item-key ABCD1234 --remove-item-key EFGH5678 --prefer-keep-field url --yes
-python src/scripts/main.py manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
-python src/scripts/main.py manage refresh --source-file sources/example.md --dry-run
-python src/scripts/main.py manage publish --source-file sources/example.md --ris metadata.ris --dry-run
-python src/scripts/main.py manage tag --from-report reports/researcher-zotero-audit.md --dry-run
+researcher manage backfill --scope all --dry-run
+researcher manage backfill --from-report reports/researcher-zotero-audit.md --yes
+researcher manage merge --keep-item-key ABCD1234 --remove-item-key EFGH5678 --dry-run
+researcher manage merge --keep-item-key ABCD1234 --remove-item-key EFGH5678 --prefer-keep-field url --yes
+researcher manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
+researcher manage refresh --source-file sources/example.md --dry-run
+researcher manage publish --source-file sources/example.md --ris metadata.ris --dry-run
+researcher manage tag --from-report reports/researcher-zotero-audit.md --dry-run
 ```
 
 `publish` 必须提供正式 RIS 或 BibTeX，并且 source 或交换文件需具备 DOI、ISBN、arXiv、PMID 等强标识符；创建时会保留交换文件中的作者、期刊、卷期页、摘要与 URL。source 与交换文件的强标识符、标题或年份冲突时会拒绝创建。标题或作者年份近似匹配不会触发创建。`refresh` 只更新允许的 Zotero 元数据字段，保留 source 的人工正文。

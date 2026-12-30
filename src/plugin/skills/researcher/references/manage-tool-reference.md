@@ -1,6 +1,6 @@
 # researcher manage 工具手册
 
-本手册以 `scripts/main.py` 当前公开的 `manage` 子命令为准。以下命令从配置的 wiki 根目录运行，默认 `~/.agents/wiki`；`manage` 只负责 wiki 与 Zotero 的结构化操作，不生成论文或综述正文。
+本手册以 `researcher` 当前公开的 `manage` 子命令为准。以下命令从配置的 wiki 根目录运行，默认 `~/.agents/wiki`；`manage` 只负责 wiki 与 Zotero 的结构化操作，不生成论文或综述正文。
 
 无标签全文 PDF/TXT 若在题名和作者/单位元数据之后紧接独立摘要段，可将该段作为候选；候选须通过更严格的长度、句数、研究内容及结果/主张线索校验，并由后续独立正文段提供边界。解析器不把任意首段直接当摘要。
 

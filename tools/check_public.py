@@ -66,7 +66,7 @@ def check_bytes(name: str, data: bytes) -> list[str]:
     ]
 
 
-def check_index() -> list[str]:
+def index_files() -> tuple[dict[str, bytes], list[str]]:
     # 从索引取内容，未暂存的本机文件及忽略项不参与检查。
     entries = subprocess.check_output(["git", "ls-files", "--stage", "-z"], cwd=ROOT).split(b"\0")
     files = []
@@ -82,15 +82,21 @@ def check_index() -> list[str]:
     data = subprocess.check_output(["git", "cat-file", "--batch"], cwd=ROOT, input=b"".join(
         oid + b"\n" for oid, _ in files
     ))
+    contents = {}
     for oid, name in files:
         head, _, data = data.partition(b"\n")
         fields = head.split()
         if len(fields) != 3 or fields[:2] != [oid, b"blob"]:
             raise RuntimeError("读取 Git 文件失败")
         size = int(fields[2])
-        errors.extend(check_bytes(name, data[:size]))
+        contents[name] = data[:size]
+        errors.extend(check_bytes(name, contents[name]))
         data = data[size + 1:]
-    return errors
+    return contents, errors
+
+
+def check_index() -> list[str]:
+    return index_files()[1]
 
 
 if __name__ == "__main__":

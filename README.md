@@ -18,32 +18,43 @@
 
 外部检索、wiki 与 Zotero 同步、Obsidian 笔记编辑、gbrain RAG 分别由不同工具负责，不能互相替代。RAG 或检索结果只能作为线索；学术结论仍须回到原始文献、Zotero 条目和来源页面核验。
 
+## 安装与首次使用
+
+使用 Python 3.11 或更高版本。下载并核对同版本的 wheel 与插件 ZIP 后，在发布目录打开终端。下例用 `uv` 创建隔离安装。CLI 和 MCP 启动时都无需调用 `uv`。
+
+```powershell
+uv tool install "./researcher_workbench-0.3.0b1-py3-none-any.whl[mcp]"
+researcher --version
+researcher config status
+researcher config init
+researcher config init --yes
+researcher manage stats
+```
+
+仅使用 CLI 时去掉 `[mcp]`。也可以在自己的虚拟环境里用 `python -m pip install` 安装同一 wheel。只需将该环境的命令目录加入宿主的 `PATH`，无需激活开发环境。插件通过标准输入输出启动 `researcher-mcp`，提供 11 个检索、核查与预览工具。详细步骤见[发布与安装](docs/researcher-distribution.md)和[MCP 手册](docs/mcp.md)。
+
 ## 仓库结构
 
-- `src/`：基本功能的唯一事实源，开发与修改均从这里开始。
-- `dist/`：由基本功能生成的通用安装包。
-- `dist/skills/researcher/`：唯一发布目录，包含可安装的技能内容。
-- `docs/`：命令手册、适配说明、开发与维护文档。
-
-## 安装
-
-开发时直接使用 `src/`。建议将 `dist/skills/researcher/` 整个目录安装到用户根目录的 `~/.agents/skills/researcher/`。不同宿主可共享同一安装包，并按自己的技能发现机制加载该目录；安装包不携带凭据配置文件。
+- `src/researcher/` 存放 CLI、MCP 与共用业务模块。`src/scripts/main.py` 保留源码调用兼容性。
+- `src/plugin/` 包含插件清单、Skill、参考指南与通用图标。
+- `src/config.json` 和 `src/VERSION.json` 分别存放公开默认值、版本与源码基线。
+- `test/`、`tools/` 和 `docs/` 分别维护测试、构建校验及开发手册。`dist/<版本>/` 仅保存本地生成的发布物。
 
 ## 环境变量
 
-技能根目录的 `config.json` 保存按 `search`、`summarize`、`manage` 分组的非敏感默认值。私有值可由技能根目录 `.env`、用户 Codex `.env` 或 `RESEARCHER_ENV` 指定的文件提供；宿主进程环境变量优先。`.env` 不提交、不打包；MCP 凭据由各 MCP 服务管理。已声明支持的环境变量可覆盖公开配置默认值；摘要模型只由 `config.json` 的 `summarize.model` 决定，不读取环境变量。
+进程环境优先。用户设置位于 `~/.researcher/config.json`，私有值使用 `~/.researcher/.env` 或 `RESEARCHER_ENV` 指定的文件。迁移前先运行 `researcher config migrate`，核对来源和冲突，确认后才加 `--yes`。摘要模型只读 `config.json` 中的 `summarize.model`。详见[配置与迁移](docs/configuration.md)。
 
 | 变量 | 用途 | 环境来源 |
 |---|---|---|
-| `WIKI_ROOT` | wiki 根目录；未设置时默认 `~/.agents/wiki` | researcher 宿主进程环境变量 |
+| `WIKI_ROOT` | wiki 根目录；未设置时默认 `~/.agents/wiki` | 私有 `.env` 或宿主进程环境变量 |
 | `JINA_API_KEY` | Jina MCP 的网页阅读、搜索和内容提取 | Jina MCP 宿主进程环境变量 |
 | `EXA_API_KEY` | Exa MCP 的语义检索与研究型发现 | Exa MCP 宿主进程环境变量 |
 | `TAVILY_API_KEY` | Tavily MCP 的联网检索 | Tavily MCP 宿主进程环境变量 |
 | `SUMMARIZE_API_KEY` | `manage summarize` 的摘要结构化处理 | 私有 `.env` 或宿主进程环境变量 |
 | `WFDATA_APP_KEY` | 万方关键词、语义检索与单条详情 | 私有 `.env` 或宿主进程环境变量 |
-| `SEMANTIC_SCHOLAR_API_KEY` | Semantic Scholar 学术元数据检索 | researcher 宿主进程环境变量 |
-| `ZOTERO_USER_ID` | Zotero Web API 的个人库 ID | researcher 宿主进程环境变量 |
-| `ZOTERO_API_KEY` | Zotero Web API 写入与同步 | researcher 宿主进程环境变量 |
+| `SEMANTIC_SCHOLAR_API_KEY` | Semantic Scholar 学术元数据检索 | 私有 `.env` 或宿主进程环境变量 |
+| `ZOTERO_USER_ID` | Zotero Web API 的个人库 ID | 私有 `.env` 或宿主进程环境变量 |
+| `ZOTERO_API_KEY` | Zotero Web API 写入与同步 | 私有 `.env` 或宿主进程环境变量 |
 | `RESEARCHER_WEBDAV_URL` | Zotero WebDAV 文件夹的 HTTPS 地址 | 私有 `.env` 或宿主进程环境变量 |
 | `RESEARCHER_WEBDAV_USER` | WebDAV 用户名 | 私有 `.env` 或宿主进程环境变量 |
 | `RESEARCHER_WEBDAV_PASSWORD` | WebDAV 密码或应用密码 | 私有 `.env` 或宿主进程环境变量 |
@@ -68,18 +79,18 @@ WebDAV 配置统一使用 `RESEARCHER_WEBDAV_URL`、`RESEARCHER_WEBDAV_USER`、`
 
 ## 知识库操作
 
-以下以开发目录为例，使用 `python src/scripts/main.py`。安装后请将命令中的路径替换为本地技能目录内的 `scripts/main.py`。完整参数和返回格式见 [命令手册](docs/manule.md)。
+下列命令通过已安装的 CLI 运行。外部检索与摘要服务可能计费，请按需调用。完整参数和返回格式见 [命令手册](docs/manule.md)。
 
 ### 外部检索
 
 Jina、Exa、Tavily 通过已配置的 MCP 服务直接使用。Python 检索入口依赖 `requests`，支持万方、Semantic Scholar 和 arXiv。解析 wiki 页面属性时另需 `PyYAML`。含汉字的检索词默认优先查询万方。原来显式指定 `cnki` 或 `google_scholar` 的命令需改用现有来源。
 
 ```powershell
-python src/scripts/main.py search --keyword "工作记忆" --source wanfang --collections OpenPeriodical,OpenThesis --year-min 2020 --limit 10
-python src/scripts/main.py search --keyword "工作记忆与学习成绩有什么关系" --source wanfang --vector --limit 5
-python src/scripts/main.py search --source wanfang --collection OpenPeriodical --doc-id dbch202004054
-python src/scripts/main.py search --keyword "quantum optics" --source arxiv
-python src/scripts/main.py search --keyword "working memory" --source semantic_scholar --limit 10
+researcher search --keyword "工作记忆" --source wanfang --collections OpenPeriodical,OpenThesis --year-min 2020 --limit 10
+researcher search --keyword "工作记忆与学习成绩有什么关系" --source wanfang --vector --limit 5
+researcher search --source wanfang --collection OpenPeriodical --doc-id dbch202004054
+researcher search --keyword "quantum optics" --source arxiv
+researcher search --keyword "working memory" --source semantic_scholar --limit 10
 ```
 
 ### manager 与 Zotero 同步
@@ -87,31 +98,31 @@ python src/scripts/main.py search --keyword "working memory" --source semantic_s
 `manage` 负责 wiki 结构检查、来源页管理、Zotero item 属性对齐和 WebDAV 附件传递：
 
 ```powershell
-python src/scripts/main.py manage stats
-python src/scripts/main.py manage validate
-python src/scripts/main.py manage lint
-python src/scripts/main.py manage list
-python src/scripts/main.py manage get --source-id source.example
-python src/scripts/main.py manage filter --has-zotero-key true
-python src/scripts/main.py manage add --item-key TSGZHJMK --dry-run
-python src/scripts/main.py manage pull --source-file sources/example.md
-python src/scripts/main.py manage pull --source-file sources/example.md --yes
-python src/scripts/main.py manage push --item-key ABCD1234
-python src/scripts/main.py manage push --item-key ABCD1234 --yes
-python src/scripts/main.py manage upload --file-path <pdf-path> --remote-path <webdav-path>
-python src/scripts/main.py manage upload --file-path <pdf-path> --remote-path raw/<filename>.pdf
-python src/scripts/main.py manage upload --file-path <pdf-path> --attachment-key ABCD1234 --yes
-python src/scripts/main.py manage download --remote-url <webdav-url> --target-path raw/<filename>.pdf
-python src/scripts/main.py manage download --remote-url <publisher-download-url> --referer <same-origin-article-url> --target-path raw/<filename>.pdf
-python src/scripts/main.py manage download --attachment-key ABCD1234 --target-path raw/<filename>.pdf
-python src/scripts/main.py manage summarize --item-key RM4V9XK8
-python src/scripts/main.py manage audit --scope all --report reports/researcher-zotero-audit.md
-python src/scripts/main.py manage merge --keep-item-key ABCD2345 --remove-item-key EFGH6789 --dry-run
-python src/scripts/main.py manage backfill --scope all --dry-run
-python src/scripts/main.py manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
-python src/scripts/main.py manage refresh --source-file sources/example.md --dry-run
-python src/scripts/main.py manage publish --source-file sources/example.md --ris metadata.ris --dry-run
-python src/scripts/main.py manage tag --dry-run
+researcher manage stats
+researcher manage validate
+researcher manage lint
+researcher manage list
+researcher manage get --source-id source.example
+researcher manage filter --has-zotero-key true
+researcher manage add --item-key TSGZHJMK --dry-run
+researcher manage pull --source-file sources/example.md
+researcher manage pull --source-file sources/example.md --yes
+researcher manage push --item-key ABCD1234
+researcher manage push --item-key ABCD1234 --yes
+researcher manage upload --file-path <pdf-path> --remote-path <webdav-path>
+researcher manage upload --file-path <pdf-path> --remote-path raw/<filename>.pdf
+researcher manage upload --file-path <pdf-path> --attachment-key ABCD1234 --yes
+researcher manage download --remote-url <webdav-url> --target-path raw/<filename>.pdf
+researcher manage download --remote-url <publisher-download-url> --referer <same-origin-article-url> --target-path raw/<filename>.pdf
+researcher manage download --attachment-key ABCD1234 --target-path raw/<filename>.pdf
+researcher manage summarize --item-key RM4V9XK8
+researcher manage audit --scope all --report reports/researcher-zotero-audit.md
+researcher manage merge --keep-item-key ABCD2345 --remove-item-key EFGH6789 --dry-run
+researcher manage backfill --scope all --dry-run
+researcher manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
+researcher manage refresh --source-file sources/example.md --dry-run
+researcher manage publish --source-file sources/example.md --ris metadata.ris --dry-run
+researcher manage tag --dry-run
 ```
 
 `manage pull/push` 默认只预览已唯一绑定的 Zotero 顶层 item 与 source YAML 之间的属性差异；加 `--yes` 才写入。不再传输 Zotero 子笔记或 wiki 正文。`pull` 新增题录字段时保持 YAML 公共基础字段、source 目录字段与扩展字段的分组顺序。
@@ -164,6 +175,6 @@ Office CLI 可通过 MCP 或 CLI 入口处理 Word、Excel 与 PowerPoint 文件
 
 - [命令手册](docs/manule.md)
 - [通用发布说明](docs/researcher-distribution.md)
-- [架构展望（讨论稿）](docs/roadmap.md)
+- [架构展望](docs/roadmap.md)
 - [审计整改说明](docs/researcher-audit-remediation-2026-09-17.md)
 - [开发规范](AGENTS.md)

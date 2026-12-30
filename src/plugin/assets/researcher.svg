@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Researcher</title>
+  <rect x="3" y="3" width="122" height="122" rx="30" fill="#103855" stroke="#86DAD2" stroke-width="4"/>
+  <path fill="#FAF9EF" d="M19 34Q42 30 60 43V99Q39 87 19 91Z"/>
+  <path fill="#A6EFE0" d="M68 43Q86 30 109 34V91Q89 87 68 99Z"/>
+  <path d="M29 48Q41 47 50 53M29 62Q40 61 50 67M29 76Q40 75 50 81" stroke="#225978" stroke-width="5" stroke-linecap="round" fill="none"/>
+  <path d="M94 75L111 94" stroke="#103855" stroke-linecap="round" stroke-width="15"/>
+  <circle cx="83" cy="62" r="22" fill="#103855"/>
+  <path d="M95 76L110 93" stroke="#FFCD70" stroke-linecap="round" stroke-width="7"/>
+  <circle cx="83" cy="62" r="15" fill="#103855" stroke="#FFCD70" stroke-width="6"/>
+  <path d="M76 62Q76 56 83 55" stroke="#FAF9EF" stroke-linecap="round" stroke-width="3.5" fill="none"/>
+</svg>

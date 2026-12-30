@@ -4,7 +4,7 @@
 
 ## 输入与输出
 
-- 调用：`python scripts/main.py manage summarize --item-key <Zotero key>`；`--abstract` 可提供已核验的摘要。
+- 调用：`researcher manage summarize --item-key <Zotero key>`；`--abstract` 可提供已核验的摘要。
 - 只读返回 JSON 信封；业务字段包括 `yaml`、`bibliography`、`abstract`、`abstract_source`、`abstract_evidence_path`、`one_sentence_summary`、`key_points` 和 `errors`。命令不创建或覆盖 source 页面，也不修改 Zotero。
 - `yaml`、`bibliography`、`one_sentence_summary`、`key_points` 分别对应 source 的 YAML、题录、一句话总结和关键内容；这些是待核验的候选内容，不是已完成的笔记。
 - `bibliography.isbn` 保留 Zotero `ISBN` 字段中的原始分隔形式；内部用于身份匹配的规范化值不得用于替代题录显示值，多种 ISBN 必须保持边界可辨。

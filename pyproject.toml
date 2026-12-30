@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "researcher-workbench"
+dynamic = ["version"]
+description = "文献检索、科研知识库管理、Zotero 同步与本地 MCP 工具"
+requires-python = ">=3.11"
+dependencies = [
+    "requests>=2.32.5,<3",
+    "urllib3>=2.6.3,<3",
+    "PyYAML>=6.0.2,<7",
+    "pypdf>=6.7,<8",
+    "pdfplumber>=0.11.8,<0.13",
+    "pypdfium2>=4.30,<6",
+]
+
+[project.optional-dependencies]
+mcp = [
+    "mcp>=1.30,<2",
+    "jsonschema>=4.20,<5",
+]
+
+[project.scripts]
+researcher = "researcher.main:main"
+researcher-mcp = "researcher.mcp_server:main"
+
+[dependency-groups]
+dev = [
+    "hatchling>=1.27,<2",
+    "packaging>=24.2",
+    "pytest>=8.4,<10",
+]
+
+[tool.hatch.version]
+path = "src/VERSION.json"
+pattern = '"version"\s*:\s*"(?P<version>[^"]+)"'
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/researcher"]
+only-include = ["src/researcher"]
+exclude = ["**/__pycache__/**", "**/.env*", "**/*.pyc", "**/.*"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"src/config.json" = "researcher/config.json"
+"src/VERSION.json" = "researcher/VERSION.json"
+
+[tool.hatch.build.targets.sdist]
+include = ["/pyproject.toml", "/src/researcher/**/*.py", "/src/config.json", "/src/VERSION.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["test"]
+pythonpath = ["src", "."]
