@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 import yaml
 
-from researcher.paths import wiki_files, wiki_path
+from researcher.paths import checked_wiki_root, create_new_file, wiki_files, wiki_path
 from researcher.transport import ServiceConfigurationError, open_service, zotero_base, zotero_url
 from researcher._settings import DEFAULTS
 from researcher.utils import config, frontmatter, wiki_root
@@ -609,6 +609,62 @@ class WikiSourceManager:
         """从单篇 source 推送已映射属性到 Zotero 顶层 item。"""
         from researcher.manage.property_sync import ItemPropertySync
         return ItemPropertySync(self).push(source_file=source_file, item_key=item_key, dry_run=dry_run, yes=yes, clear_fields=clear_fields, replace_issn=replace_issn)
+
+    def init(self, path: str | None = None, *, yes: bool = False) -> dict:
+        """预检整个 wiki，确认后只补齐缺少的目录和指南。"""
+        root = checked_wiki_root(self.wiki_root if path is None else path)
+        raw_dirs = [f"raw/{name}" for name in ("articles", "papers", "books", "notes", "assets")]
+        items, conflicts, errors = [], [], []
+        for name in [*self.required_dirs, *raw_dirs, *self.required_files]:
+            directory = name not in self.required_files
+            try:
+                target = wiki_path(root, name)
+                if name in self.forbidden_root_items:
+                    raise ValueError("必需项被配置列为禁用项")
+                exists = target.exists()
+                if exists and not (target.is_dir() if directory else target.is_file()):
+                    raise ValueError("文件与目录类型冲突")
+                action = "keep" if exists else "create"
+            except ValueError as exc:
+                conflicts.append({"path": name, "message": str(exc)})
+                action = "conflict"
+            items.append({"path": name, "kind": "directory" if directory else "file", "action": action})
+
+        pending = [item for item in items if item["action"] == "create"]
+        if conflicts:
+            errors.append({"code": "wiki-init-conflict", "message": "目标存在冲突，未创建任何内容"})
+        elif any(item["kind"] == "file" for item in pending):
+            try:
+                # 安装工具可以把只读包资源硬链接到缓存。wiki 中的目标仍须独立。
+                template = Path(__file__).with_name("wiki-guide.md")
+                if template.is_symlink() or not template.is_file():
+                    raise ValueError("缺少包内指南")
+                guide = template.read_bytes()
+                if not guide.decode("utf-8").strip():
+                    raise ValueError("包内指南为空")
+            except (ValueError, OSError):
+                errors.append({"code": "invalid-template", "message": "包内 wiki 指南缺失或无效，请检查安装"})
+
+        if yes and pending and not errors:
+            try:
+                checked_wiki_root(root, create=True)
+                for item in pending:
+                    target = wiki_path(checked_wiki_root(root), item["path"])
+                    if item["kind"] == "directory":
+                        target.mkdir()
+                    else:
+                        create_new_file(target, guide)
+                    item["action"] = "created"
+            except (ValueError, OSError):
+                errors.append({"code": "wiki-init-failed", "message": "无法创建缺失项，请检查目标目录后重新预览"})
+
+        actions = [item["action"] for item in items]
+        return {
+            "success": not errors, "dry_run": not yes, "wiki_root": str(root),
+            "items": items, "conflicts": conflicts, "errors": errors,
+            "stats": {"existing": actions.count("keep"), "pending": actions.count("create"),
+                      "created": actions.count("created"), "conflicts": len(conflicts)},
+        }
 
     def validate(self, source_wiki: str | None = None) -> dict:
         """Validate six-directory Codex wiki structure and forbidden root items."""
