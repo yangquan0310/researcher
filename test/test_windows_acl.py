@@ -10,6 +10,7 @@ if os.name != "nt":
     pytest.skip("仅在 Windows 检查原生访问控制列表", allow_module_level=True)
 
 from researcher import _windows_acl as acl
+from researcher._private_files import create_private_file
 
 
 @pytest.fixture
@@ -74,3 +75,96 @@ def test_private_file_rejects_another_inherited_principal(check_descriptor):
     user = acl._user_sid()
     with pytest.raises(ValueError):
         check_descriptor(f"O:{user}D:(A;ID;FA;;;{user})(A;ID;FR;;;WD)", directory=False)
+
+
+@pytest.fixture
+def private_home(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    directory = tmp_path / ".researcher"
+    acl.create_directory(directory)
+    return directory
+
+
+def test_staged_file_requests_token_user_at_creation(private_home, monkeypatch):
+    # 普通账户的默认所有者也可能正好是用户，故在真实创建前核对传给系统的描述符。
+    create = acl._kernel.CreateFileW
+    created = []
+
+    def inspect(path, access, share, attrs, disposition, flags, template):
+        security = ct.cast(attrs, ct.POINTER(acl._Attributes)).contents
+        assert not security.bInheritHandle
+        assert share == 0
+        assert disposition == 1  # CREATE_NEW
+        owner, defaulted, user = ct.c_void_p(), wt.BOOL(), ct.c_void_p()
+        assert acl._advapi.GetSecurityDescriptorOwner(
+            ct.c_void_p(security.lpSecurityDescriptor), ct.byref(owner), ct.byref(defaulted)
+        )
+        assert owner.value and not defaulted
+        assert acl._advapi.ConvertStringSidToSidW(acl._user_sid(), ct.byref(user))
+        try:
+            assert acl._advapi.EqualSid(owner, user)
+        finally:
+            acl._kernel.LocalFree(user)
+        created.append(path)
+        return create(path, access, share, attrs, disposition, flags, template)
+
+    monkeypatch.setattr(acl._kernel, "CreateFileW", inspect)
+    content = '{"manage":{"wiki_root":"~/资料库"}}' + "\n"
+    create_private_file("config.json", content)
+    assert len(created) == 1
+    target = private_home / "config.json"
+    assert list(private_home.iterdir()) == [target]
+    assert target.read_bytes() == content.encode("utf-8")
+    acl.check_private(target, directory=False)
+
+
+def test_staging_collision_preserves_existing_file(private_home, monkeypatch):
+    import secrets
+
+    monkeypatch.setattr(secrets, "token_hex", lambda n: "occupied")
+    existing = private_home / ".new-occupied"
+    existing.write_bytes(b"previous")
+    with pytest.raises(OSError):
+        create_private_file("config.json", "{}")
+    assert list(private_home.iterdir()) == [existing]
+    assert existing.read_bytes() == b"previous"
+
+
+def test_success_does_not_remove_a_reused_staging_name(private_home, monkeypatch):
+    rename = os.rename
+
+    def publish(staged, path):
+        rename(staged, path)
+        staged.write_bytes(b"other writer")
+
+    monkeypatch.setattr(os, "rename", publish)
+    create_private_file("config.json", "{}")
+    assert (private_home / "config.json").read_bytes() == b"{}"
+    assert [p.read_bytes() for p in private_home.glob(".new-*")] == [b"other writer"]
+
+
+@pytest.mark.parametrize("step", ["msvcrt.open_osfhandle", "os.fdopen"])
+def test_staging_failure_closes_handle_and_removes_new_file(private_home, monkeypatch, step):
+    def fail(*args, **kwargs):
+        raise OSError("模拟打开失败")
+
+    monkeypatch.setattr(step, fail)
+    with pytest.raises(OSError, match="模拟打开失败"):
+        create_private_file("config.json", "{}")
+    assert not list(private_home.iterdir())
+
+
+def test_staged_file_permissions_are_checked_before_writing(private_home, monkeypatch):
+    check = acl.check_private
+
+    def reject_file(path, directory):
+        check(path, directory)
+        if not directory:
+            assert path.stat().st_size == 0
+            raise ValueError("模拟权限不安全")
+
+    monkeypatch.setattr(acl, "check_private", reject_file)
+    with pytest.raises(ValueError, match="模拟权限不安全"):
+        create_private_file("config.json", "{}")
+    assert not list(private_home.iterdir())
