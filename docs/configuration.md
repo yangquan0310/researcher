@@ -26,6 +26,8 @@ researcher config init --yes
 
 ## 非敏感设置
 
+宿主启动 MCP 时可能只转发部分进程变量。若使用自定义 wiki，请将 `manage.wiki_root` 写入 `~/.researcher/config.json`，再对照 CLI 的 `manage stats` 与 MCP 的 `wiki_stats` 确认目标一致。默认路径无需另设。
+
 `config.json` 是 JSON 对象，可只填希望覆盖的项。例如将个人资料库放在主目录的 `papers` 目录下，修改摘要超时。
 
 ```json

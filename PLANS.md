@@ -12,7 +12,7 @@
 | 命令与配置 `.worktree/cli-home` | `feature/cli-home` | CLI 执行者、MCP 执行者 | CLI、配置、迁移、相关测试与使用说明 | 独立运行、预览与回退、配置隔离 | 已验收 |
 | MCP `.worktree/local-mcp` | `feature/local-mcp` | MCP 执行者、安全执行者 | MCP 服务、协议测试和工具手册 | 发现与调用成功，拒绝越权读写 | 已验收 |
 | 业务保护 `.worktree/service-safety` | `fix/service-safety` | 安全执行者、CLI 执行者 | 检索、管理、摘要模块的通信与路径校验及测试 | 凭据、重定向、目录和错误边界通过 | 已验收 |
-| 插件与构建 `.worktree/plugin-build` | `feature/plugin-build` | 协调人、安全执行者 | 插件、包声明、构建校验、持续集成、安装说明 | 构建清单与版本一致，隔离安装可用 | 已验收（构建代码） |
+| 插件与构建 `.worktree/plugin-build` | `feature/plugin-build` | 协调人、安全执行者 | 插件、包声明、构建校验、持续集成、安装说明 | 构建清单与版本一致，隔离安装可用 | 已验收 |
 | 集成与发布 `.worktree/beta-integration` | `fix/beta-integration` | 协调人、独立核查人 | 集成检查、回归修正、发布记录和版本 | 清理后全量回归，beta 安装及本机只读验收 | 进行中 |
 
 ## 验收依据
@@ -32,3 +32,5 @@
 - 插件清单及本地服务声明通过 Agent Plugins 1.0 格式检查，在隔离宿主配置中试装成功。独立核查后补齐依赖锁、联接和同版本替换检查。集成阶段核对最终版本及实际发布物，补充成功结果脱敏、清理测试收集警告，完成前不安装正式使用的 beta。
 
 - 插件构建提交 `92fe913`。工作树 549 项、合入 `07e2d8c` 后 750 项通过，确认打包清单和复用目录拒绝异常链接。`fix/beta-integration` 基于 `07e2d8c`，由协调人处理配置与成功输出的脱敏、版本、锁、验收证据，安全执行者只读核查。测试时仅在临时用户目录展开已核验的 wheel 与插件。
+
+- 本轮保持 CLI 各命令既有的预览和写入参数，不新增统一强制确认。独立 CLI 与 MCP 共用配置。`4b4fbd7` 在 Windows Python 3.11、3.12 以及 Ubuntu 24.04 Python 3.12 各通过 755 项及 30 个子测试。隔离 Codex 会话发现 1 个 Skill 与 11 项工具，实际执行 `wiki_stats` 与 `get_source`。核验发现宿主可能过滤 `WIKI_ROOT`，已在手册明确持久化方式。

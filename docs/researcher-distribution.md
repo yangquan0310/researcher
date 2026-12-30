@@ -96,11 +96,11 @@ PDF 页面将 `Article info` 与 `Abstract` 标签并排排版、且把 `Abstrac
 
 - 顶层 `search` 与所有 `manage` 命令返回统一 JSON；`success` 表示执行状态，`consistent` 表示结构或绑定一致性，只有 `--strict` 会因一致性问题返回非零。
 - Zotero 全库读取、条目、笔记、全文索引和写入统一使用 Web API；不可访问时返回 `blocked`。
-- 写入类命令先用 `--dry-run` 预览，再用 `--yes` 确认；不覆盖 source 的人工正文。
+- 沿用[命令手册](manule.md)中各命令的写入选项。属性同步默认预览，写入时加 `--yes`。`manage add` 和普通上传可用 `--dry-run` 预览。`manage download` 和 `audit --report` 指定路径后会写入本地文件。MCP 不提供执行写入的工具。
 - Zotero 单条创建响应的 item key 位于 `success` 映射；`manage publish` 同时兼容该格式与批量响应格式，并在失败时保留逐项原因。响应不明确时先按强标识符只读核查，不盲目重试创建。
 - `manage publish` 按 Zotero 原生条目类型映射页数：图书总页数写入 `numPages`，期刊/章节页码范围写入 `pages`，避免发送目标类型不支持的字段。
 - 坚果云附件通过 HTTPS WebDAV 传递；已有 Zotero 存储型附件按 `.zip/.prop` 包处理。
-- 普通 URL 下载对瞬时连接中断和不完整响应最多重试 2 次；目标文件只在内容校验成功后写入。
+- 传输和展开限制见[服务保护说明](service-safety.md)。普通 URL 下载对瞬时连接中断和不完整响应最多重试 2 次；目标文件只在内容校验成功后写入。
 - 普通 URL 下载可显式提供同源 HTTPS `Referer`；跨源重定向时会剥离该请求头，且不向外部 URL 发送 WebDAV 凭据。
 
 ### 摘要文本损坏防护

@@ -43,4 +43,4 @@ PDF 摘要解析除支持 `Abstract: ...` 外，也兼容标题大小写的 `Abs
 
 中文摘要的语言校验允许紧邻中文描述的实验条件标识 `go/no-go`、`go` 和 `no-go`，作为实验方法标签且紧邻“范式/任务”的 `oddball`，常用 R 接口包名 `rstan`（如“rstan链接”），以及中文句子中作为术语标签的必要英文词组（如 `new liberalism`、`neoliberalism`、`SCD plus`）；这些内容不得单独触发英文修正重试，普通英文句仍按未翻译行文处理。修正顺序为两次常规语言修正、一次最终修正、一次证据约束字段修正，最后可用一次仅包含现有 JSON 的短上下文翻译兜底；最终仍含普通英文时返回结构化错误。
 
-完整迁移和同步规则见 [`docs/researcher-distribution.md`](../../docs/researcher-distribution.md)。
+迁移前保留旧文件并核对库类型、wiki 目录和凭据来源。自定义 wiki 的路径可写在 `~/.researcher/config.json` 的 `manage.wiki_root`。将 `researcher manage stats` 和 `wiki_stats` 的结果进行比对，确认两个入口使用同一库。同步操作见[管理手册](manage-tool-reference.md)。
