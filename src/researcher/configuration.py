@@ -73,16 +73,16 @@ def load_local_env(path: str | Path | None = None) -> dict[str, str]:
     return {key: value for key, value in values.items() if key not in os.environ}
 
 
-def _effective(path: str | Path | None = None):
+def _effective(path: str | Path | None = None, *, basic: str | None = None):
     files = _sources(path)
     process = {key: os.environ[key] for key in _KNOWN if key in os.environ}
     values, origins = _combine({"process": process, **files})
-    return build_settings(values, origins), values, origins, list(files)
+    return build_settings(values, origins, basic=basic), values, origins, list(files)
 
 
-def config(path: str | Path | None = None) -> dict:
-    """读取一次配置快照。禁用跨调用缓存，防止复用已撤销的凭据。"""
-    settings, _, _, _ = _effective(path)
+def config(path: str | Path | None = None, *, basic: str | None = None) -> dict:
+    """读取一次配置快照。基础命令保留全部私有值用于输出脱敏。"""
+    settings, _, _, _ = _effective(path, basic=basic)
     return settings
 
 
