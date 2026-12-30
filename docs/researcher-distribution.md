@@ -73,7 +73,7 @@ uv run --no-sync python tools/verify_release.py --codex
 
 `--codex` 需要支持插件管理和 app-server 的 Codex CLI。省略该选项可单独验证基础 CLI 与 MCP。安装检查不会启动模型对话。持续集成在 Python 3.11 上加测 Windows 和 Linux 的 Codex 加载。
 
-在独立的用户目录和空白 `CODEX_HOME` 中安装配套 Python 包及 MCP 依赖，执行首页的市场和插件安装命令。先检查 Codex 返回的来源、版本和启用状态，再开启新会话确认 Researcher Skill、11 个工具及 `wiki_stats` 的真实返回。持续集成只用已提交的公开市场清单、已核验的插件 ZIP 和 wheel 创建临时安装源，在测试目录中安装、调用和卸载。发布后另从 GitHub 复验市场来源、版本与启用状态，检查升级、卸载和重装，确认笔记不受影响。
+在独立的用户目录和空白 `CODEX_HOME` 中安装配套 Python 包及 MCP 依赖，执行首页的市场和插件安装命令。先检查 Codex 返回的来源、版本和启用状态，再开启新会话确认 Researcher Skill、11 个工具及 `wiki_stats` 的真实返回。在此阶段限制测试宿主的 Git 传输为本地文件，避免后台刷新外部市场。持续集成只用已提交的公开市场清单、已核验的插件 ZIP 和 wheel 创建临时安装源，在测试目录中安装、调用和卸载。发布后另从 GitHub 复验市场来源、版本与启用状态，检查升级、卸载和重装，确认笔记不受影响。
 
 ## 回归依据
 

@@ -27,7 +27,7 @@ codex plugin list --marketplace researcher-plugins
 
 第一条命令添加仓库提供的市场。第二条安装其中的 Researcher。列表应显示 `researcher@researcher-plugins`、`installed, enabled` 和与 `researcher --version` 相同的版本号。无需另用 `codex mcp add`，也无需手工复制 Skill 或编辑 Codex 配置。
 
-使用插件目录界面时，也可在添加市场后打开插件目录，选择 **Researcher** 市场中的 **Researcher** 并安装。支持安装后设置的客户端可运行插件的配置向导来检查本地环境。
+使用插件目录界面时，也可在添加市场后打开插件目录，选择 **Researcher** 市场中的 **Researcher** 并安装。支持安装后设置的客户端可运行插件的配置向导，或在技能列表中明确选择 **Researcher 首次设置**（`researcher:researcher-setup`）检查本地环境。
 
 ### 3. 验证首次使用
 

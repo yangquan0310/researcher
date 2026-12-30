@@ -46,8 +46,9 @@ def check_session(codex: str, root: Path) -> None:
             thread = call("thread/start", cwd=str(root), sandbox="read-only",
                           approvalPolicy="never", ephemeral=True)["thread"]["id"]
             skills = call("skills/list", cwds=[str(root)], forceReload=True)["data"][0]["skills"]
-            check(any(s["enabled"] and s["name"] == "researcher:researcher" for s in skills),
-                  "Codex 会话未启用 Researcher 技能")
+            enabled = {s["name"] for s in skills if s["enabled"]}
+            check({"researcher:researcher", "researcher:researcher-setup"} <= enabled,
+                  "Codex 会话未启用 Researcher 技能或首次设置")
             # MCP 进程在会话创建后异步启动。
             deadline = time.monotonic() + 30
             while True:
