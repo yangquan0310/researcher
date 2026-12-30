@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
-from scripts.summarize.summarizer import Summarizer
+from researcher.summarize.summarizer import Summarizer
 
 
 ABSTRACT = (
@@ -154,7 +154,7 @@ class SummarizerXmlAbstractTests(unittest.TestCase):
                 zotero_item=lambda key: item,
                 pdf=lambda key: None,
             )
-            with patch("scripts.summarize.summarizer.WikiSourceManager", return_value=manager):
+            with patch("researcher.summarize.summarizer.WikiSourceManager", return_value=manager):
                 with patch.object(
                     self.summarizer,
                     "_call_deepseek",

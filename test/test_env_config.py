@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from scripts import utils
+from researcher import utils
 
 
 class EnvConfigTests(unittest.TestCase):
@@ -92,7 +92,7 @@ class EnvConfigTests(unittest.TestCase):
         self.assertNotIn("zotero_path", webdav)
 
     def test_attachment_destination_uses_configured_wiki_root(self):
-        from scripts.manage.attachments import AttachmentManager
+        from researcher.manage.attachments import AttachmentManager
 
         with tempfile.TemporaryDirectory() as temp:
             manager = AttachmentManager({"wiki_root": temp, "webdav": {}})

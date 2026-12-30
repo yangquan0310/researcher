@@ -17,13 +17,13 @@ from pypdf import PdfWriter
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(ROOT / "src")))
 
-from scripts.manage.manager import WikiSourceManager
-from scripts.manage.interoperability import InteroperabilityManager, normalize_doi, normalize_isbn
-from scripts.manage.attachments import AttachmentManager, _OriginScopedRefererRedirectHandler
-from scripts.search.base import Paper
-from scripts.search.manager import SearchManager
-from scripts import main as cli
-from scripts import utils
+from researcher.manage.manager import WikiSourceManager
+from researcher.manage.interoperability import InteroperabilityManager, normalize_doi, normalize_isbn
+from researcher.manage.attachments import AttachmentManager, _OriginScopedRefererRedirectHandler
+from researcher.search.base import Paper
+from researcher.search.manager import SearchManager
+from researcher import main as cli
+from researcher import utils
 
 
 def write_page(path: Path, page_id: str, body: str = "# 页面\n") -> None:
@@ -230,7 +230,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertFalse(any(issue["issue"] == "related-section-not-final" for issue in issues))
 
     def test_frontmatter_supports_nested_yaml_lists(self):
-        from scripts.utils import frontmatter
+        from researcher.utils import frontmatter
 
         metadata, _ = frontmatter(
             "---\nsourceIds:\n  - doi/10.1000/example\nzotero_refs:\n  - key: ITEM1\n    role: primary\n---\n# 页面\n"
@@ -282,7 +282,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             manage_cmd="add", item_key="ITEM1", slug=None, title=None, note_title=None,
             no_fulltext=False, overwrite=False, dry_run=True,
         )
-        with patch("scripts.manage.WikiSourceManager", FakeManager):
+        with patch("researcher.manage.WikiSourceManager", FakeManager):
             result = cli.cmd_manage(args, {})
 
         self.assertTrue(result["success"])
@@ -303,7 +303,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             manage_cmd="pull", source_file="sources/example.md", item_key=None,
             dry_run=False, yes=False,
         )
-        with patch("scripts.manage.WikiSourceManager", FakeManager):
+        with patch("researcher.manage.WikiSourceManager", FakeManager):
             result = cli.cmd_manage(args, {})
 
         self.assertTrue(result["success"])
@@ -552,7 +552,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertFalse(any(row["issue"] == "synthesis-citation-without-source" for row in result["items"]))
 
     def test_report_key_extraction_and_yaml_safe_update(self):
-        from scripts.utils import frontmatter
+        from researcher.utils import frontmatter
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -688,7 +688,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            with patch("scripts.utils.Path.home", return_value=home):
+            with patch("researcher.utils.Path.home", return_value=home):
                 loaded = utils.config()
 
             self.assertEqual(loaded["manage"]["webdav"]["username"], "private-user")
@@ -775,12 +775,12 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 return False
 
         manager = AttachmentManager({"webdav": {"url": "https://dav.example/"}})
-        with patch("scripts.manage.attachments.urllib.request.urlopen", return_value=Response()) as open_url:
+        with patch("researcher.manage.attachments.urllib.request.urlopen", return_value=Response()) as open_url:
             manager._webdav_mkcol("zotero")
         self.assertEqual(open_url.call_args.args[0].get_method(), "MKCOL")
 
         error = HTTPError("https://dav.example/zotero", 405, "exists", {}, BytesIO(b"already exists"))
-        with patch("scripts.manage.attachments.urllib.request.urlopen", side_effect=error):
+        with patch("researcher.manage.attachments.urllib.request.urlopen", side_effect=error):
             manager._webdav_mkcol("zotero")
 
     def test_attachment_upload_rejects_filename_paths(self):
@@ -834,7 +834,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             target.parent.mkdir()
             target.write_bytes(b"existing-user-content")
             manager = AttachmentManager({"wiki_root": str(root)})
-            with patch("scripts.manage.attachments.urllib.request.urlopen", return_value=Response()):
+            with patch("researcher.manage.attachments.urllib.request.urlopen", return_value=Response()):
                 result = manager.download("https://example.invalid/paper.pdf", "raw/paper.pdf")
 
             self.assertFalse(result["success"])
@@ -860,7 +860,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             manager = AttachmentManager({"wiki_root": str(root)})
-            with patch("scripts.manage.attachments.urllib.request.urlopen", return_value=Response()):
+            with patch("researcher.manage.attachments.urllib.request.urlopen", return_value=Response()):
                 result = manager.download("https://example.invalid/paper", "raw/paper.pdf")
 
             self.assertTrue(result["success"])
@@ -885,7 +885,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             manager = AttachmentManager({"wiki_root": str(root)})
-            with patch("scripts.manage.attachments.urllib.request.urlopen", return_value=Response()):
+            with patch("researcher.manage.attachments.urllib.request.urlopen", return_value=Response()):
                 result = manager.download("https://example.invalid/paper.pdf", "raw/paper.pdf")
 
             self.assertFalse(result["success"])
@@ -918,10 +918,10 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             manager = AttachmentManager({"wiki_root": str(root)})
             with (
                 patch(
-                    "scripts.manage.attachments.urllib.request.urlopen",
+                    "researcher.manage.attachments.urllib.request.urlopen",
                     side_effect=[Response(incomplete), Response(complete)],
                 ) as open_url,
-                patch("scripts.manage.attachments.time.sleep"),
+                patch("researcher.manage.attachments.time.sleep"),
             ):
                 result = manager.download("https://example.invalid/paper.pdf", "raw/paper.pdf")
 
@@ -946,7 +946,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             manager = AttachmentManager({"wiki_root": str(root)})
-            with patch("scripts.manage.attachments.urllib.request.urlopen", return_value=Response()):
+            with patch("researcher.manage.attachments.urllib.request.urlopen", return_value=Response()):
                 result = manager.download("https://example.invalid/article.xml", "raw/article.xml")
 
             target = root / "raw" / "article.xml"
@@ -971,7 +971,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             manager = AttachmentManager({"wiki_root": str(root)})
-            with patch("scripts.manage.attachments.urllib.request.urlopen", return_value=Response()):
+            with patch("researcher.manage.attachments.urllib.request.urlopen", return_value=Response()):
                 result = manager.download("https://example.invalid/article.xml", "raw/article.xml")
 
             self.assertTrue(result["success"])
@@ -1009,7 +1009,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 requests.append(request)
                 return Response()
 
-            with patch("scripts.manage.attachments.urllib.request.urlopen", side_effect=open_url):
+            with patch("researcher.manage.attachments.urllib.request.urlopen", side_effect=open_url):
                 result = manager.download("https://papers.example/paper.pdf", "raw/paper.pdf")
 
             self.assertTrue(result["success"])
@@ -1046,7 +1046,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             root = Path(temp)
             manager = AttachmentManager({"wiki_root": str(root)})
             opener = Opener()
-            with patch("scripts.manage.attachments.urllib.request.build_opener", return_value=opener):
+            with patch("researcher.manage.attachments.urllib.request.build_opener", return_value=opener):
                 result = manager.download(
                     "https://publisher.example/files/paper.pdf",
                     "raw/paper.pdf",
@@ -1060,7 +1060,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
     def test_remote_download_rejects_cross_origin_referer_without_request(self):
         with tempfile.TemporaryDirectory() as temp:
             manager = AttachmentManager({"wiki_root": temp})
-            with patch("scripts.manage.attachments.urllib.request.urlopen") as open_url:
+            with patch("researcher.manage.attachments.urllib.request.urlopen") as open_url:
                 result = manager.download(
                     "https://publisher.example/files/paper.pdf",
                     "raw/paper.pdf",
@@ -1191,7 +1191,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         )
         manager = AttachmentManager({"webdav": {"url": "https://dav.example/dav/zotero"}})
 
-        with patch("scripts.manage.attachments.urllib.request.urlopen", side_effect=missing_parent):
+        with patch("researcher.manage.attachments.urllib.request.urlopen", side_effect=missing_parent):
             self.assertIsNone(manager._webdav_get("ATTACH01.prop"))
 
     def test_missing_zotero_webdav_package_explains_local_storage_is_not_checked(self):
@@ -1202,7 +1202,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             attachment = {"key": "ATTACH01", "data": {"filename": "paper.pdf"}}
 
             with (
-                patch("scripts.manage.attachments.WIKI_ROOT", root),
+                patch("researcher.manage.attachments.WIKI_ROOT", root),
                 patch.object(manager, "_zotero_attachment", return_value=attachment),
                 patch.object(manager, "_webdav_get", return_value=None),
             ):
@@ -1264,7 +1264,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertEqual(isbn["isbn"], "0306406152")
 
     def test_source_update_replaces_supplied_source_ids(self):
-        from scripts.utils import frontmatter
+        from researcher.utils import frontmatter
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -1292,10 +1292,10 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertNotIn("query", manage_action.choices)
         self.assertNotIn("index", manage_action.choices)
 
-    @patch("scripts.summarize.summarizer.WikiSourceManager")
-    @patch("scripts.summarize.summarizer.Summarizer._call_deepseek")
+    @patch("researcher.summarize.summarizer.WikiSourceManager")
+    @patch("researcher.summarize.summarizer.Summarizer._call_deepseek")
     def test_summarize_returns_zotero_bibliography_and_deepseek_json(self, call_deepseek, manager_class):
-        from scripts.summarize import Summarizer
+        from researcher.summarize import Summarizer
 
         manager = manager_class.return_value
         manager.zotero_item.return_value = {
@@ -1336,10 +1336,10 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertEqual(len(result["key_points"]), 2)
         call_deepseek.assert_called_once()
 
-    @patch("scripts.summarize.summarizer.WikiSourceManager")
-    @patch("scripts.summarize.summarizer.Summarizer._call_deepseek")
+    @patch("researcher.summarize.summarizer.WikiSourceManager")
+    @patch("researcher.summarize.summarizer.Summarizer._call_deepseek")
     def test_summarize_rejects_unsupported_zotero_item_type(self, call_deepseek, manager_class):
-        from scripts.summarize import Summarizer
+        from researcher.summarize import Summarizer
 
         manager = manager_class.return_value
         manager.zotero_item.return_value = {

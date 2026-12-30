@@ -13,9 +13,9 @@ import requests
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
-from scripts import utils
-from scripts.main import main
-from scripts.search import Paper, SearchManager, WanfangSearcher
+from researcher import utils
+from researcher.main import main
+from researcher.search import Paper, SearchManager, WanfangSearcher
 
 
 def record(identifier="p1"):
@@ -55,7 +55,7 @@ class WanfangTests(unittest.TestCase):
 
     def cli(self, *args):
         stdout = io.StringIO()
-        with patch("scripts.main.config", return_value=self.cfg), contextlib.redirect_stdout(stdout):
+        with patch("researcher.main.config", return_value=self.cfg), contextlib.redirect_stdout(stdout):
             try:
                 code = main(["search", *args])
             except SystemExit as exc:
@@ -220,7 +220,7 @@ class WanfangTests(unittest.TestCase):
 
     def test_other_sources_do_not_require_wanfang_key(self):
         self.cfg["search"]["wanfang"]["app_key"] = ""
-        with patch("scripts.search.SemanticScholarSearcher.search", return_value=[]):
+        with patch("researcher.search.SemanticScholarSearcher.search", return_value=[]):
             self.assertEqual(self.cli("--keyword", "study")[0], 0)
         self.assertEqual(self.cli("--keyword", "测试")[0], 1)
         self.post.assert_not_called()

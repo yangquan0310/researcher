@@ -7,8 +7,8 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from scripts.main import build_parser
-from scripts.manage.attachments import AttachmentManager
+from researcher.main import build_parser
+from researcher.manage.attachments import AttachmentManager
 
 
 class DownloadExpectedTitleTests(unittest.TestCase):

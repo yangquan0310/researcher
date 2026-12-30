@@ -1,2 +1,8 @@
-src/** text eol=lf
-dist/skills/researcher/** text eol=lf
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.zip binary
+*.whl binary
+*.ps1 text eol=crlf
