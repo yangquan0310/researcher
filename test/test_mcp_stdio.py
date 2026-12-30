@@ -28,7 +28,7 @@ sys.path.insert(0, sys.argv[1])
 from researcher import main as cli, mcp_server
 
 serve = mcp_server._serve
-original_execute = getattr(cli, "execute", None)
+original_execute = cli.execute
 
 def offline(*args, **kwargs):
     raise AssertionError("offline")
@@ -45,10 +45,7 @@ def execute(argv):
     if argv[:2] not in (["manage", "stats"], ["manage", "validate"], ["manage", "get"]):
         raise AssertionError("unexpected command")
     cfg = {"manage": {"wiki_root": os.environ["WIKI_ROOT"]}}
-    if original_execute is not None:
-        return original_execute(argv, cfg=cfg)
-    args = cli.build_parser().parse_args(argv)
-    return 0, cli.standard_manage_result(cli.cmd_manage(args, cfg), args)
+    return original_execute(argv, cfg=cfg)
 
 cli.execute = execute
 mcp_server._serve = start

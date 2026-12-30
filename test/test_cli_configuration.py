@@ -346,6 +346,21 @@ def test_redaction_preserves_paper_titles_and_removes_auth_fields():
     assert "hidden-fixture" not in json.dumps(result)
 
 
+@pytest.mark.parametrize("text", [
+    "参考 https://user:dummy+secret@example.org/path",
+    "https://user:dummy%2Bsecret@example.org/path",
+    "https://example.org/data?X-Amz-Signature=dummy-secret",
+    "https://example.org/data?%74oken=dummy-secret",
+    "external Bearer dummy-secret",
+])
+def test_success_payload_hides_incidental_authentication(text):
+    with patch("researcher.main.cmd_search", return_value={"papers": [{"title": "Basic research", "abstract": text}]}):
+        code, result = execute(["search", "--keyword", "sample"], cfg={})
+    assert code == 0
+    assert result["papers"][0]["title"] == "Basic research"
+    assert "dummy" not in json.dumps(result)
+
+
 def test_in_process_execution_does_not_print_or_exit(capsys):
     for args, expected in [
         (["--version"], 0), (["manage", "--help"], 0), (["search"], 2),
