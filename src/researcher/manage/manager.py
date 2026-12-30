@@ -1,9 +1,4 @@
-"""manager.py - Codex wiki workbench.
-
-This module is the single script entry point for managing the Codex wiki from
-the researcher skill. It keeps operations evidence-oriented and mostly
-read-only: scan, validate, lint, search, and write objective reports.
-"""
+"""管理本地 wiki、查询和新建笔记，并按需与 Zotero 交换数据。"""
 
 from __future__ import annotations
 
@@ -16,14 +11,21 @@ import urllib.error
 import tempfile
 from html import escape
 from html.parser import HTMLParser
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import yaml
 
+from researcher._redaction import redact_note_blocks
 from researcher.paths import checked_wiki_root, create_new_file, wiki_files, wiki_path
 from researcher.transport import ServiceConfigurationError, open_service, zotero_base, zotero_url
 from researcher._settings import DEFAULTS
 from researcher.utils import config, frontmatter, wiki_root
+
+
+PAGE_TYPES = {
+    "concepts": "concept", "entities": "entity", "raw": "raw", "reports": "report",
+    "sources": "source", "syntheses": "synthesis",
+}
 
 
 class DuplicateYamlKeyError(ValueError):
@@ -80,7 +82,7 @@ class WikiSourceManager:
             for title in zotero_cfg["pull_excluded_parent_titles"]
             if str(title).strip()
         }
-        self.required_dirs = ["concepts", "entities", "raw", "reports", "sources", "syntheses"]
+        self.required_dirs = list(PAGE_TYPES)
         self.required_files = ["AGENTS.md"]
         self.forbidden_root_items = list(manage_cfg.get("validation", {}).get(
             "forbidden_root_items", DEFAULTS["manage"]["validation"]["forbidden_root_items"],
@@ -114,6 +116,95 @@ class WikiSourceManager:
             root = self.wiki_root / dirname
             pages.extend(wiki_files(self.wiki_root, root))
         return pages
+
+    @staticmethod
+    def _is_note(parts: list[str]) -> bool:
+        return (len(parts) >= 2 and parts[0] in PAGE_TYPES
+                and all(part and not part.startswith(".") for part in parts)
+                and parts[-1].lower() not in {"agents.md", "agents.override.md"})
+
+    def _note_path(self, name: str) -> Path:
+        """本地读写只接受六个内容目录中的相对路径。"""
+        parts = name.replace("\\", "/").split("/")
+        if not self._is_note(parts):
+            raise ValueError("请指定内容目录内的 Markdown 笔记路径")
+        return wiki_path(checked_wiki_root(self.wiki_root), name, suffixes={".md"})
+
+    def write(self, name: str, content: str, *, yes: bool = False) -> dict:
+        """从完整 Markdown 或普通原始笔记新建一页，不覆盖已有文件。"""
+        target = self._note_path(name)
+        if not target.parent.is_dir():
+            raise ValueError("目标目录不存在，请先核对 wiki 或执行 manage init")
+        if target.exists():
+            raise ValueError("目标文件已存在，已保留原文件")
+        rel = self.rel(target)
+        text = content.removeprefix("\ufeff").replace("\r\n", "\n")
+        if not text.strip() or "\0" in text:
+            raise ValueError("笔记内容为空或含有空字符")
+        if text.partition("\n")[0].rstrip() != "---" and rel.startswith("raw/notes/"):
+            now = datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds")
+            meta = {"title": target.stem, "pageType": "raw", "id": "raw." + self.slug(target.stem),
+                    "createdAt": now, "updatedAt": now, "rawType": "note", "path": rel}
+            front = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True)
+            text = f"---\n{front}---\n\n{text}"
+        else:
+            match = re.match(r"^---[ \t]*\n(.*?)\n---[ \t]*\n", text, re.DOTALL)
+            if not match or not text[match.end():].strip():
+                raise ValueError("请提供包含 YAML 属性和正文的完整 Markdown")
+            try:
+                meta = yaml.load(match[1], Loader=_UniqueKeySafeLoader)
+            except (yaml.YAMLError, ValueError, TypeError) as exc:
+                raise ValueError("笔记的 YAML 无效或包含重复字段") from exc
+        area = rel.split("/", 1)[0]
+        if not isinstance(meta, dict) or meta.get("pageType") != PAGE_TYPES[area]:
+            raise ValueError("页面类型与目标目录不一致")
+        issues = []
+        self.lint_schema(rel, meta, issues)
+        if issues:
+            raise ValueError("笔记缺少必要字段或格式无效，请核对 " + issues[0].get("field", "id"))
+        if meta["id"] != meta["id"].strip():
+            raise ValueError("页面标识符不能含首尾空白")
+        if area == "raw" and (meta["path"] != rel or
+                              rel.startswith("raw/notes/") and meta["rawType"] != "note"):
+            raise ValueError("原始材料的路径或类型与文件位置不一致")
+        for page in self.pages():
+            existing = page.read_text(encoding="utf-8-sig", errors="replace")
+            if frontmatter(existing)[0].get("id") == meta["id"]:
+                raise ValueError("页面标识符已存在")
+        if yes:
+            create_new_file(self._note_path(name), text.encode("utf-8"))
+        item = {"path": rel, "id": meta["id"], "title": meta["title"], "action": "created" if yes else "create"}
+        return {"success": True, "dry_run": not yes, "items": [item], "stats": {"created": int(yes)}}
+
+    def query_notes(self, *, path: str | None, keyword: str | None, limit: int | None) -> dict:
+        """按相对路径读取内容，或在本地标题、正文中做字面检索。"""
+        if path is not None:
+            if limit is not None:
+                raise ValueError("--limit 仅用于关键词查询")
+            target = self._note_path(path)
+            if not target.is_file():
+                raise ValueError("未找到对应的 Markdown 笔记")
+            text = target.read_text(encoding="utf-8-sig")
+            items = [{"path": self.rel(target), "content": redact_note_blocks(text)}]
+        else:
+            if not keyword or not keyword.strip() or (limit is not None and limit < 1):
+                raise ValueError("关键词不能为空，返回条数须为正整数")
+            checked_wiki_root(self.wiki_root)
+            pattern = re.compile(re.escape(keyword.strip()), re.IGNORECASE)
+            items = []
+            for page in self.pages():
+                rel = self.rel(page)
+                if not self._is_note(rel.split("/")):
+                    continue
+                text = page.read_text(encoding="utf-8-sig", errors="replace")
+                meta, body = frontmatter(redact_note_blocks(text))
+                title = str(meta.get("title") or page.stem)
+                line = next((s.strip() for s in [title, *body.splitlines()] if pattern.search(s)), None)
+                if line is not None:
+                    items.append({"path": rel, "title": title, "snippet": line})
+                    if len(items) == limit:
+                        break
+        return {"success": True, "items": items, "stats": {"count": len(items)}}
 
     def select_pages(self, paths: list[str] | None = None, allowed_dirs: set[str] | None = None) -> list[Path]:
         """按 wiki 相对路径选择文件或目录，拒绝越界与空匹配。"""
@@ -745,7 +836,7 @@ class WikiSourceManager:
 
     def lint_schema(self, rel: str, metadata: dict, issues: list[dict]) -> None:
         """只检查 AGENTS.md 必要字段的存在与字段值格式。"""
-        expected = {"raw": "raw", "sources": "source", "syntheses": "synthesis", "concepts": "concept", "entities": "entity", "reports": "report"}[rel.split("/", 1)[0]]
+        expected = PAGE_TYPES[rel.split("/", 1)[0]]
         page_type = clean(metadata.get("pageType"))
         common = ("title", "pageType", "id", "createdAt", "updatedAt")
         for key in common:
@@ -754,7 +845,7 @@ class WikiSourceManager:
         for key in ("title", "pageType", "id"):
             if metadata.get(key) is not None and not isinstance(metadata[key], str):
                 issues.append({"file": rel, "issue": "invalid-field-type", "field": key})
-        if page_type and page_type not in {"raw", "source", "synthesis", "concept", "entity", "report"}:
+        if page_type and page_type not in PAGE_TYPES.values():
             issues.append({"file": rel, "issue": "invalid-field-value", "field": "pageType", "value": page_type})
         page_id = clean(metadata.get("id"))
         if page_id and isinstance(metadata.get("id"), str) and (not page_type or not page_id.startswith(page_type + ".") or not page_id[len(page_type) + 1:].strip() or re.search(r"\s", page_id)):

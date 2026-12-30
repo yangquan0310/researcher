@@ -1288,7 +1288,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
         self.assertEqual(set(top_level.choices), {"search", "manage", "config"})
         self.assertIn("summarize", manage_action.choices)
-        self.assertNotIn("query", manage_action.choices)
+        self.assertIn("query", manage_action.choices)
+        self.assertNotIn("--report", manage_action.choices["query"]._option_string_actions)
+        self.assertNotIn("--regex", manage_action.choices["query"]._option_string_actions)
         self.assertNotIn("index", manage_action.choices)
 
     @patch("researcher.summarize.summarizer.WikiSourceManager")
