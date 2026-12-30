@@ -96,11 +96,13 @@ def cmd_search(args, cfg):
 
 def cmd_manage(args, cfg):
     from researcher.manage import WikiSourceManager
-    from researcher.manage.interoperability import InteroperabilityManager
     m = WikiSourceManager(cfg)
     if args.manage_cmd == "init":
         return m.init(args.path, yes=args.yes)
-    interoperability = InteroperabilityManager(m)
+    if args.manage_cmd == "write":
+        return m.write(args.path, args.content, yes=args.yes)
+    if args.manage_cmd == "query":
+        return m.query_notes(path=args.path, keyword=args.keyword, limit=args.limit)
     if args.manage_cmd == "validate":
         return m.validate(source_wiki=args.source_wiki)
     if args.manage_cmd == "lint":
@@ -170,6 +172,8 @@ def cmd_manage(args, cfg):
     if args.manage_cmd == "summarize":
         from researcher.summarize import Summarizer
         return Summarizer(cfg).summarize(args.item_key, abstract=args.abstract)
+    from researcher.manage.interoperability import InteroperabilityManager
+    interoperability = InteroperabilityManager(m)
     if args.manage_cmd == "audit":
         return interoperability.audit(args.scope, args.collection_key, args.report, paths=args.path, item_keys=args.item_key, detailed=args.details)
     if args.manage_cmd == "remove":
@@ -245,9 +249,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp = p.add_subparsers(dest="manage_cmd", required=True, parser_class=JsonArgumentParser)
     sp_init = sp.add_parser("init", help="预览或补齐 wiki 目录和操作指南")
     sp_init.add_argument("--path", help="仅为此次初始化指定本地目录")
-    mode = sp_init.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", action="store_true", help="仅预览（默认）")
-    mode.add_argument("--yes", action="store_true", help="确认创建缺失项，保留已有文件")
+    sp_write = sp.add_parser("write", help="预览或新建本地 Markdown 笔记")
+    sp_write.add_argument("--path", required=True, help="wiki 中的相对路径，例如 raw/notes/记录.md")
+    sp_write.add_argument("--content", required=True, help="完整 Markdown，raw/notes/ 下也可直接提供正文")
+    for command in (sp_init, sp_write):
+        mode = command.add_mutually_exclusive_group()
+        mode.add_argument("--dry-run", action="store_true", help="仅预览（默认）")
+        mode.add_argument("--yes", action="store_true", help="确认创建缺失项，保留已有文件")
+    sp_query = sp.add_parser("query", help="查询本地笔记的标题和正文，或读取指定页面")
+    query = sp_query.add_mutually_exclusive_group(required=True)
+    query.add_argument("--keyword", help="要查找的文本")
+    query.add_argument("--path", help="要读取的 wiki 相对路径")
+    sp_query.add_argument("--limit", type=int, help="关键词查询返回的最大页数")
     sp_validate = sp.add_parser("validate")
     sp_validate.add_argument("--source-wiki")
     sp_lint = sp.add_parser("lint")
@@ -447,7 +460,7 @@ def standard_manage_result(result: dict, args) -> dict:
         "schema_version": "1.0",
         "success": bool(raw.get("success", True)),
         "action": args.manage_cmd,
-        "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False) or (args.manage_cmd in {"init", "pull", "push", "backfill", "bind", "refresh", "publish", "tag", "reparent", "detach"} and not getattr(args, "yes", False)))),
+        "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False) or (args.manage_cmd in {"init", "write", "pull", "push", "backfill", "bind", "refresh", "publish", "tag", "reparent", "detach"} and not getattr(args, "yes", False)))),
         "snapshot_at": raw.get("snapshot_at"),
         "scope": raw.get("scope", getattr(args, "scope", "wiki")),
         "consistent": consistency,

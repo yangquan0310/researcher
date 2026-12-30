@@ -64,7 +64,7 @@
 | 工作区与输入 | 允许修改范围 | 状态与验收 |
 |---|---|---|
 | `alpha` 的 `3a702d3`，`fix/cli-only` 在 `.worktree/cli-only` | 入口、构建清单校验、对应测试及文档 | 已验收。基线 763 项，`2eb20f5` 经独立核查，合入 `c05b7a2` 后通过 764 项测试与 36 个子测试。保留完整的基线检查。 |
-| wiki 的 `main` 提交 `aad860e5`，`docs/wiki-cli` 在 `.worktree/wiki-cli` | 仅操作指南中的 Researcher 调用 | 待核查。`00d8a51d` 通过十条示例参数及独立核查，安装后复验初始化并撤下本机转发脚本。 |
+| wiki 的 `main` 提交 `aad860e5`，`docs/wiki-cli` 在 `.worktree/wiki-cli` | 仅操作指南中的 Researcher 调用与扩展规则 | 待核查。`00d8a51d` 及 `3869f5e8` 经独立复核，安装后复验示例并撤下本机转发脚本。 |
 
 ## Wiki 初始化
 
@@ -72,10 +72,19 @@
 
 | 任务与工作树 | 负责人、输入与写入范围 | 状态与验收 |
 |---|---|---|
-| `feature/wiki-guide`，`.worktree/wiki-guide` | 协调人，从入口清理合入后的 `alpha` 接收，限指南模板、打包配置、使用及安全说明 | 需返工。`36c9f21` 已通过独立复核及打包检查，合入 `f5df19c`。依据新决定由基础功能分支补充无需扩展的用法。 |
-| `feature/wiki-init`，`.worktree/wiki-init` | CLI 执行者，接收指南分支合入后的 `alpha`，限管理命令、路径校验及单元测试 | 进行中。接收 `f5df19c`，默认只预览，授权后仅补齐缺项，验证冲突和重入。 |
-| `fix/optional-services`，`.worktree/optional-services` | MCP 执行者，接收 `f5df19c`，限配置解析、命令配置选择和相关测试说明 | 进行中。基础功能不校验未选用的扩展服务，保留显式安全约束和脱敏。 |
-| `feature/wiki-core`，`.worktree/wiki-core` | 协调人，接收 `f5df19c`，限手册、指南和安全边界 | 进行中。明确基础功能、可选扩展与笔记规则。 |
-| `feature/wiki-notes`，`.worktree/wiki-notes` | 协调人，从初始化、配置和指南合入后的 `alpha` 接收，限 CLI、笔记读写及测试 | 未启动。无扩展时可写本地 Markdown、按路径和关键词查询。只允许六目录内的笔记，保留用户文件。 |
+| `feature/wiki-guide`，`.worktree/wiki-guide` | 协调人，从入口清理合入后的 `alpha` 接收，限指南模板、打包配置、使用及安全说明 | 已验收。`36c9f21` 通过独立复核及打包检查，合入 `f5df19c`。`a51a7ae` 补充无需扩展的用法并复核。 |
+| `feature/wiki-init`，`.worktree/wiki-init` | CLI 执行者，接收指南分支合入后的 `alpha`，限管理命令、路径校验及单元测试 | 已验收。`af55294` 拒绝映射盘，合入 `e20a232` 后通过 805 项与 36 个子测试。 |
+| `fix/optional-services`，`.worktree/optional-services` | MCP 执行者，接收 `f5df19c`，限配置解析、命令配置选择和相关测试说明 | 已验收。`ae63b06` 复核后合入 `1359aa3`，通过 825 项与 36 个子测试。 |
+| `feature/wiki-core`，`.worktree/wiki-core` | 协调人，接收 `f5df19c`，限手册、指南和安全边界 | 已验收。`a51a7ae` 复核后合入 `b46ee45`，通过 764 项与 36 个子测试。 |
+| `feature/wiki-notes`，`.worktree/wiki-notes` | 协调人，从初始化、配置和指南合入后的 `alpha` 接收，限 CLI、笔记读写及测试 | 进行中。接收 `1359aa3`。原回归禁止 `manage query`，按新决定改为验证本地查询可用，仍不开放旧查询的报告写入与正则参数。 |
 | `feature/wiki-install`，`.worktree/wiki-install` | MCP 执行者，接收初始化及基础功能合入后的 `alpha`，限安装回归与技能操作指南 | 未启动。无开发目录或服务凭据时，安装包能独立初始化并校验，MCP 保持只读。 |
 | `feature/wiki-beta`，`.worktree/wiki-beta` | 协调人，接收全部验收通过的 `alpha`，限版本、集成问题和交付登记 | 未启动。重新检查基线、安装及本机 CLI 与插件，保留原配置和 wiki。 |
+
+## GitHub 发布前文档检查
+
+用户要求全面核对 README 及相关文档，保留本机交付范围。协调人负责集成和接收，独立核查人检查提交与发布包，用户接收核查结论。所有检查以 Git 跟踪文件为准，区分历史记录、使用文档及实际安装内容。
+
+| 任务与工作树 | 执行者、输入与范围 | 状态和验收 |
+|---|---|---|
+| `docs/plugin-guides`，`.worktree/plugin-guides` | CLI 执行者接收 `1359aa3`，仅查改 Skill 内写作指南、模板及摘要和来源页说明 | 进行中。核对包内链接、特定机器路径、可选扩展和实际能力，不改研究方法。 |
+| `docs/release-review`，`.worktree/release-review` | 协调人接收功能和插件集成后的 `alpha`，核对根文档、工程手册、插件与构建说明 | 未启动。按实际参数和打包清单复核示例、链接、版本、公开风险与许可状态。 |
