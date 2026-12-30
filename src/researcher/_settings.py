@@ -44,7 +44,7 @@ def _unique_keys(pairs: list) -> dict:
 DEFAULTS = json.loads((DATA_DIR / "config.json").read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
 
 
-def _merge(target: dict, user: dict, prefix: str = "") -> None:
+def _merge(target: dict, user: dict, prefix: str = "", *, skip: tuple[str, ...] = ()) -> None:
     if not isinstance(user, dict):
         raise ValueError("config.json 须使用 JSON 对象")
     for key, value in user.items():
@@ -52,9 +52,11 @@ def _merge(target: dict, user: dict, prefix: str = "") -> None:
         if key not in target or "." in key:
             raise ValueError("config.json 含不支持的字段")
         if path in _FIELDS:
-            target[key] = _checked(path, value, target[key])
+            # 只跳过已登记且未启用的标量偏好。未知字段、嵌套对象和数组仍按原规则处理。
+            if not path.startswith(skip) or isinstance(value, (dict, list)):
+                target[key] = _checked(path, value, target[key])
         elif isinstance(target[key], dict) and any(k.startswith(path + ".") for k in _FIELDS):
-            _merge(target[key], value, path + ".")
+            _merge(target[key], value, path + ".", skip=skip)
         else:
             raise ValueError("用户 config.json 不允许设置凭据或服务地址")
 
@@ -121,15 +123,20 @@ def _endpoint(raw: str, name: str, *, folder: bool = False) -> str:
     return urlunsplit(("https", address.netloc, quote(path, safe="/"), "", ""))
 
 
-def build_settings(env: dict[str, str], origins: dict[str, str]) -> dict:
+def build_settings(env: dict[str, str], origins: dict[str, str], *, basic: str | None = None) -> dict:
+    skip = ("summarize.", "manage.zotero.") if basic in {"search", "manage"} else ()
+    if basic == "manage":
+        skip += ("search.",)
     values = deepcopy(DEFAULTS)
     user = read_text(home_path() / "config.json")
     if user is not None:
         try:
-            _merge(values, json.loads(user, object_pairs_hook=_unique_keys))
+            _merge(values, json.loads(user, object_pairs_hook=_unique_keys), skip=skip)
         except (json.JSONDecodeError, RecursionError):
             raise ValueError("用户 config.json 的 JSON 格式无效") from None
     for field, name in _FIELDS.items():
+        if field.startswith(skip):
+            continue
         keys = field.split(".")
         block = values
         for key in keys[:-1]:
@@ -143,23 +150,27 @@ def build_settings(env: dict[str, str], origins: dict[str, str]) -> dict:
     search["wanfang"]["app_key"] = env.get("WFDATA_APP_KEY", "").strip()
     search["semantic_scholar"]["api_key"] = env.get("SEMANTIC_SCHOLAR_API_KEY", "").strip()
     summarize["api_key"] = env.get("SUMMARIZE_API_KEY", "").strip()
+    manage["wiki_root"] = str(absolute_path(manage["wiki_root"], "manage.wiki_root"))
+    zotero = manage["zotero"]
+    zotero["api_key"] = env.get("ZOTERO_API_KEY", "").strip()
+    zotero["library_id"] = env.get("ZOTERO_USER_ID", "").strip()
+    webdav = manage["webdav"]
+    fields = ("RESEARCHER_WEBDAV_URL", "RESEARCHER_WEBDAV_USER", "RESEARCHER_WEBDAV_PASSWORD")
+    url, user, password = (env.get(name, "") for name in fields)
+    webdav.update(username=user.strip(), password=password)
+    if skip:
+        # 基础命令不启用扩展。保留原私有值用于脱敏，调度时仅传递本次所需的配置。
+        webdav["url"] = url
+        return values
+
     default_api = summarize["api_base"]
     summarize["api_base"] = _endpoint(env.get("SUMMARIZE_API_BASE", default_api), "SUMMARIZE_API_BASE")
     if (summarize["api_base"] != default_api and summarize["api_key"]
             and origins.get("SUMMARIZE_API_BASE") != origins.get("SUMMARIZE_API_KEY")):
         raise ValueError("SUMMARIZE_API_BASE 和 SUMMARIZE_API_KEY 须来自同一配置源")
 
-    manage["wiki_root"] = str(absolute_path(manage["wiki_root"], "manage.wiki_root"))
-    zotero = manage["zotero"]
     if env.get("ZOTERO_WEB_API_URL", zotero["web_api_url"]).rstrip("/") != zotero["web_api_url"]:
         raise ValueError("ZOTERO_WEB_API_URL 仅支持官方 Zotero API")
-    zotero["api_key"] = env.get("ZOTERO_API_KEY", "").strip()
-    zotero["library_id"] = env.get("ZOTERO_USER_ID", "").strip()
-
-    webdav = manage["webdav"]
-    fields = ("RESEARCHER_WEBDAV_URL", "RESEARCHER_WEBDAV_USER", "RESEARCHER_WEBDAV_PASSWORD")
-    url, user, password = (env.get(name, "") for name in fields)
-    webdav.update(username=user.strip(), password=password)
     if url or user or password:
         if not (url and user.strip() and password) or len({origins.get(name) for name in fields}) > 1:
             raise ValueError("RESEARCHER_WEBDAV_URL、RESEARCHER_WEBDAV_USER 和 RESEARCHER_WEBDAV_PASSWORD 须在同一配置源中提供")

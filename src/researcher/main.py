@@ -378,9 +378,16 @@ def execute(argv: list[str], cfg=None) -> tuple[int, dict]:
         if args.module == "config":
             result = configure(args.config_cmd, write=write)
         else:
+            basic = cfg is None and (args.module == "search" or args.manage_cmd in {
+                "init", "write", "query", "list", "get", "filter", "validate", "lint", "stats",
+            })
             if cfg is None:
-                cfg = config()
-            result = args.handler(args, cfg)
+                cfg = config(basic=args.module if basic else None)
+            active = cfg
+            if basic:
+                section = cfg.get(args.module, {})
+                active = {args.module: {k: v for k, v in section.items() if k not in {"zotero", "webdav"}}}
+            result = args.handler(args, active)
     except (Exception, SystemExit) as exc:
         if isinstance(exc, OSError) and exc.filename is not None:
             message = "文件或目录访问失败"

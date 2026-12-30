@@ -249,6 +249,126 @@ def test_custom_summary_endpoint_cannot_redirect_another_sources_key(home, monke
     assert not (home / ".researcher").exists()
 
 
+@pytest.mark.parametrize("command", ["stats", "get", "list", "filter", "validate", "lint"])
+def test_local_commands_use_configured_wiki_without_extensions(home, command):
+    root = home / "notes"
+    (root / "sources").mkdir(parents=True)
+    (root / "sources" / "sample.md").write_text(
+        "---\nid: source.sample\ntitle: local-only\npageType: source\n---\n", encoding="utf-8",
+    )
+    legacy(home, {
+        "WIKI_ROOT": "~/notes",
+        "RESEARCHER_WEBDAV_URL": PRIVATE["RESEARCHER_WEBDAV_URL"],
+        "SUMMARIZE_TIMEOUT": "not-a-number",
+        "ZOTERO_LIBRARY_TYPE": "unconfigured",
+    })
+    extra = ["--source-id", "source.sample"] if command == "get" else []
+    code, result = execute(["manage", command, *extra])
+    assert code == 0 and result["success"]
+    if command == "stats":
+        assert result["stats"]["total_sources"] == 1
+    if command == "get":
+        assert result["source"]["title"] == "local-only"
+    assert not (home / ".agents" / "wiki").exists()
+
+
+def test_basic_commands_keep_extension_values_out_of_business_and_results(home):
+    legacy(home, {**PRIVATE, "ZOTERO_WEB_API_URL": "https://other.example.test"})
+    # 返回的题录或笔记可能碰巧包含本机已知的私有值。
+    sample = " ".join(PRIVATE.values())
+    with patch("researcher.search.SearchManager") as search, patch("researcher.manage.WikiSourceManager") as wiki:
+        search.return_value.search.return_value = {"papers": [{"title": sample}]}
+        wiki.return_value.stats.return_value = {"sample": sample}
+        for argv in (["search", "--keyword", "sample"], ["manage", "stats"]):
+            code, result = execute(argv)
+            assert code == 0 and result["success"]
+            assert not any(value in json.dumps(result) for value in PRIVATE.values())
+    search_cfg = search.call_args.args[0]
+    assert set(search_cfg) == {"search"}
+    assert search_cfg["search"]["wanfang"]["app_key"] == PRIVATE["WFDATA_APP_KEY"]
+    assert search_cfg["search"]["semantic_scholar"]["api_key"] == PRIVATE["SEMANTIC_SCHOLAR_API_KEY"]
+    local_cfg = wiki.call_args.args[0]
+    assert set(local_cfg) == {"manage"}
+    assert {"zotero", "webdav"}.isdisjoint(local_cfg["manage"])
+
+
+@pytest.mark.parametrize("extension", [
+    {"summarize": {"timeout": 0}},
+    {"manage": {"zotero": {"library_type": "not-ready"}}},
+])
+def test_unused_preference_does_not_block_local_notes(extension):
+    create_private_file("config.json", json.dumps(extension))
+    assert execute(["manage", "stats"])[0] == 0
+    run("status", expected=1)
+
+
+def test_cli_search_ignores_incomplete_webdav_and_summary(home):
+    legacy(home, {
+        "RESEARCHER_WEBDAV_URL": PRIVATE["RESEARCHER_WEBDAV_URL"],
+        "SUMMARIZE_API_BASE": "http://summary.example.test",
+        "ARXIV_REQUEST_INTERVAL": "0",
+    })
+    with patch("researcher.search.arxiv.open_service") as service:
+        service.return_value.__enter__.return_value.read.return_value = b'<feed xmlns="http://www.w3.org/2005/Atom"/>'
+        code, result = execute(["search", "--source", "arxiv", "--keyword", "memory"])
+        assert code == 0 and result["primary_engine"] == "arxiv"
+        request = service.call_args.args[0]
+        assert request.full_url.startswith("https://export.arxiv.org/")
+        assert not request.has_header("Authorization")
+        assert service.call_count == 1
+        code, result = execute(["search", "--source", "wanfang", "--keyword", "memory"])
+        assert code == 1 and "WFDATA_APP_KEY" in result["error"]
+        assert service.call_count == 1
+    run("status", expected=1)
+    run("migrate", expected=1)
+
+
+def test_mcp_local_command_uses_same_basic_settings(home):
+    pytest.importorskip("mcp")
+    from researcher.mcp_server import _invoke
+
+    legacy(home, {"RESEARCHER_WEBDAV_URL": PRIVATE["RESEARCHER_WEBDAV_URL"]})
+    assert _invoke("wiki_stats", {})["success"]
+    assert not _invoke("preview_pull", {"item_key": "ABCD1234"})["success"]
+    with patch("researcher.search.arxiv.open_service") as service, patch("researcher.search.arxiv.time.sleep"):
+        service.return_value.__enter__.return_value.read.return_value = b'<feed xmlns="http://www.w3.org/2005/Atom"/>'
+        result = _invoke("search_papers", {"source": "arxiv", "keyword": "memory"})
+        assert result["success"] and result["primary_engine"] == "arxiv"
+        service.assert_called_once()
+
+
+@pytest.mark.parametrize("key,value,command", [
+    ("ZOTERO_WEB_API_URL", "https://other.example.test", ["audit"]),
+    ("SUMMARIZE_API_BASE", "http://other.example.test", ["summarize", "--item-key", "ABCD1234"]),
+    ("RESEARCHER_WEBDAV_URL", "https://dav.example.test/folder", ["upload", "--file-path", "raw/book.pdf"]),
+])
+def test_selected_extension_and_config_checks_still_reject_invalid_settings(home, key, value, command):
+    legacy(home, {key: value})
+    assert execute(["manage", "stats"])[0] == 0
+    with patch("researcher.manage.WikiSourceManager") as wiki:
+        code, result = execute(["manage", *command])
+        assert code == 1 and key in result["error"]
+        wiki.assert_not_called()
+    run("status", expected=1)
+    run("migrate", expected=1)
+
+
+@pytest.mark.parametrize("argv", [["manage", "stats"], ["search", "--source", "arxiv", "--keyword", "sample"]])
+def test_basic_commands_keep_path_and_user_json_protections(home, monkeypatch, argv):
+    legacy(home, {"WIKI_ROOT": "~/notes"})
+    with patch("researcher.manage.WikiSourceManager") as wiki, patch("researcher.search.SearchManager") as search:
+        monkeypatch.setenv("RESEARCHER_ENV", str(home / "missing.env"))
+        assert execute(argv)[0] == 1
+        monkeypatch.delenv("RESEARCHER_ENV")
+        monkeypatch.setenv("WIKI_ROOT", "~/../other")
+        assert execute(argv)[0] == 1
+        monkeypatch.delenv("WIKI_ROOT")
+        create_private_file("config.json", '{"summarize":{"api_base":"https://other.example.test"}}')
+        assert execute(argv)[0] == 1
+        wiki.assert_not_called()
+        search.assert_not_called()
+
+
 def test_default_lookup_ignores_cwd(home, monkeypatch):
     folder = home / "cwd"
     folder.mkdir()
