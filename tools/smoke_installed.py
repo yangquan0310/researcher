@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 
+AUTH_FIXTURE = "synthetic-probe"
 TOOLS = {
     "search_papers", "search_wanfang_sentences", "get_wanfang_document", "summarize_paper",
     "get_source", "wiki_stats", "validate_wiki", "lint_wiki", "audit_bindings", "preview_pull", "preview_push",
@@ -60,7 +61,9 @@ def initialize_wiki(wiki: Path) -> None:
 
 
 def write_notes(wiki: Path) -> None:
-    args = ("write", "--path", "raw/notes/阅读记录.md", "--content", "核对记忆测量方法。")
+    # 让关键词和虚构的认证字段落在同一行，同时验证全文和命中片段的脱敏。
+    content = f"核对记忆测量方法。 Authorization: Bearer {AUTH_FIXTURE}"
+    args = ("write", "--path", "raw/notes/阅读记录.md", "--content", content)
     preview = manage(*args)
     require(preview["dry_run"] and preview["stats"]["created"] == 0 and not (wiki / args[2]).exists(),
             "笔记预览写入了文件")
@@ -68,6 +71,7 @@ def write_notes(wiki: Path) -> None:
     require(not saved["dry_run"] and saved["stats"]["created"] == 1
             and saved["items"][0]["id"] == preview["items"][0]["id"]
             and (wiki / args[2]).is_file(), "本地笔记写入失败")
+    require(content in (wiki / args[2]).read_text(encoding="utf-8"), "测试笔记未保留原始示例字段")
     source = (
         "---\ntitle: 本地示例\npageType: source\nid: source.example\n"
         "createdAt: 2026-01-01T00:00:00+08:00\nupdatedAt: 2026-01-01T00:00:00+08:00\n"
@@ -82,12 +86,16 @@ def write_notes(wiki: Path) -> None:
 
 def query_notes() -> None:
     name = "raw/notes/阅读记录.md"
-    page = manage("query", "--path", name)["items"][0]
+    result = manage("query", "--path", name)
+    page = result["items"][0]
+    require(AUTH_FIXTURE not in json.dumps(result) and "[已隐藏]" in page["content"], "按路径查询未脱敏")
     require(page["path"] == name and "rawType: note" in page["content"] and "核对记忆测量方法。" in page["content"],
             "本地笔记正文或自动生成的属性不符")
     hits = manage("query", "--keyword", "记忆测量", "--limit", "5")
+    require(AUTH_FIXTURE not in json.dumps(hits), "关键词查询返回了认证字段值")
     require(hits["stats"]["count"] == 1 and hits["items"][0]["path"] == name
             and "记忆测量" in hits["items"][0]["snippet"], "本地关键词查询结果不符")
+    require("[已隐藏]" in hits["items"][0]["snippet"], "关键词命中片段未脱敏")
 
 
 async def protocol(stats: dict, source: dict) -> None:
