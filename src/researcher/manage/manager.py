@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 import yaml
 
-from researcher.paths import create_new_file, wiki_files, wiki_init_root, wiki_path
+from researcher.paths import checked_wiki_root, create_new_file, wiki_files, wiki_path
 from researcher.transport import ServiceConfigurationError, open_service, zotero_base, zotero_url
 from researcher._settings import DEFAULTS
 from researcher.utils import config, frontmatter, wiki_root
@@ -612,7 +612,7 @@ class WikiSourceManager:
 
     def init(self, path: str | None = None, *, yes: bool = False) -> dict:
         """预检整个 wiki，确认后只补齐缺少的目录和指南。"""
-        root = wiki_init_root(self.wiki_root if path is None else path)
+        root = checked_wiki_root(self.wiki_root if path is None else path)
         raw_dirs = [f"raw/{name}" for name in ("articles", "papers", "books", "notes", "assets")]
         items, conflicts, errors = [], [], []
         for name in [*self.required_dirs, *raw_dirs, *self.required_files]:
@@ -647,9 +647,9 @@ class WikiSourceManager:
 
         if yes and pending and not errors:
             try:
-                wiki_init_root(root, create=True)
+                checked_wiki_root(root, create=True)
                 for item in pending:
-                    target = wiki_path(wiki_init_root(root), item["path"])
+                    target = wiki_path(checked_wiki_root(root), item["path"])
                     if item["kind"] == "directory":
                         target.mkdir()
                     else:

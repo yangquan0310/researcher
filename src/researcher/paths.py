@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 import tempfile
 from pathlib import Path, PureWindowsPath
 
@@ -57,8 +58,8 @@ def wiki_path(root: Path, value: str | Path, area: str | None = None, *, suffixe
     return current
 
 
-def wiki_init_root(value: str | Path, *, create: bool = False) -> Path:
-    """从本地卷根逐层检查，避免通过已有父目录的链接初始化其他位置。"""
+def checked_wiki_root(value: str | Path, *, create: bool = False) -> Path:
+    """检查本地 wiki 根目录与已有父目录，明确指定后才补齐缺失目录。"""
     raw = str(value).replace("\\", "/")
     if (not raw.strip() or raw.startswith("//") or raw.startswith("~//")
             or (raw.startswith("~") and raw != "~" and not raw.startswith("~/"))):
@@ -69,6 +70,12 @@ def wiki_init_root(value: str | Path, *, create: bool = False) -> Path:
     root = path.absolute()
     if root == root.parent or root.as_posix().startswith("//"):
         raise ValueError("请在本地卷根下选择一个子目录")
+    if sys.platform == "win32":
+        import ctypes
+        if ctypes.windll.kernel32.GetDriveTypeW(root.anchor) == 4:  # DRIVE_REMOTE
+            raise ValueError("wiki 不能位于映射网络盘")
+    if root.is_relative_to(home_path()):
+        raise ValueError("wiki 不能位于 Researcher 私有配置目录")
     for part in root.parts[1:]:
         _component(part)
         if any(c in part for c in '<>"|?*'):

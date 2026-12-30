@@ -14,7 +14,7 @@ sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).
 
 from researcher.main import execute, main
 from researcher.manage import manager
-from researcher.paths import create_new_file
+from researcher.paths import checked_wiki_root, create_new_file
 
 GUIDE = Path(manager.__file__).with_name("wiki-guide.md")
 RAW = {"raw/articles", "raw/papers", "raw/books", "raw/notes", "raw/assets"}
@@ -121,6 +121,23 @@ def test_invalid_flags_do_not_write(wiki, args):
 def test_invalid_or_unsafe_targets(wiki, value):
     run("--path", value, "--yes", expected=1)
     assert not list(Path.home().iterdir())
+
+
+def test_mapped_drive_rejected_before_any_path_probe(wiki):
+    with patch("ctypes.windll", create=True) as windows, patch("sys.platform", "win32"), \
+            patch.object(Path, "lstat", side_effect=AssertionError("禁止探测映射网络盘")):
+        windows.kernel32.GetDriveTypeW.return_value = 4
+        with pytest.raises(ValueError, match="映射网络盘"):
+            checked_wiki_root(wiki, create=True)
+        windows.kernel32.GetDriveTypeW.assert_called_once_with(wiki.anchor)
+    assert not wiki.parent.exists()
+
+
+def test_direct_creation_cannot_enter_private_directory(wiki):
+    private = Path.home() / ".researcher"
+    with pytest.raises(ValueError, match="私有配置目录"):
+        checked_wiki_root(private / "new-wiki", create=True)
+    assert not private.exists()
 
 
 def test_volume_root_and_non_directory_ancestor_are_blocked(wiki):
