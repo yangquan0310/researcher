@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 
 from build_release import source_files
@@ -15,7 +17,7 @@ from release_common import (ROOT, check_wheel, filenames, plugin_source, require
                             verified_release, versions)
 
 
-def install(work: Path, wheel: Path, mcp: bool, offline: bool) -> None:
+def install(work: Path, wheel: Path, mcp: bool, offline: bool, codex: bool = False) -> None:
     label = "mcp" if mcp else "cli"
     venv = work / label
     lock = work / (label + ".txt")
@@ -45,14 +47,27 @@ def install(work: Path, wheel: Path, mcp: bool, offline: bool) -> None:
     env.update(HOME=str(home), USERPROFILE=str(home), TEMP=str(home), TMP=str(home),
                TMPDIR=str(home), PATH=str(bin_dir), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
                PYTHONNOUSERSITE="1", WIKI_ROOT=str(home / "wiki"))
+    version = versions((ROOT / "src/VERSION.json").read_bytes())[0]
     subprocess.run([str(python), "-I", "-B", "-X", "utf8", str(ROOT / "tools/smoke_installed.py"),
-                    label, versions((ROOT / "src/VERSION.json").read_bytes())[0]],
+                    label, version],
                    cwd=home, env=env, check=True, timeout=120)
+    if mcp and codex:
+        # 只在第二轮允许调用本机 Codex 及其启动器，优先使用隔离安装的 Python 入口。
+        # 宿主可能过滤 WIKI_ROOT，使用上一步 CLI 新建的临时用户配置指定同一套样本。
+        config = home / ".researcher" / "config.json"
+        config.write_text(json.dumps({"manage": {"wiki_root": env.pop("WIKI_ROOT")}}), encoding="utf-8")
+        temp = home / "tmp"
+        temp.mkdir()
+        env.update(CODEX_HOME=str(home / ".codex"), TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp),
+                   PATH=os.pathsep.join([str(bin_dir), os.environ["PATH"]]))
+        subprocess.run([str(python), "-I", "-B", "-X", "utf8", str(ROOT / "tools/smoke_codex.py"),
+                        version], cwd=home, env=env, check=True, timeout=150)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--offline", action="store_true", help="仅使用已缓存的第三方依赖")
+    parser.add_argument("--codex", action="store_true", help="在空白 Codex 环境试装并调用插件")
     args = parser.parse_args()
     files = source_files()
     version_file = files["src/VERSION.json"]
@@ -61,12 +76,24 @@ def main() -> None:
     wheel, plugin = verified_release(folder)
     check_wheel(wheel, version_file, files)
     require(plugin == plugin_source(files), "插件内容与提交不符")
-    with TemporaryDirectory(prefix="researcher-install-") as tmp:
-        work = Path(tmp)
+    tmp = TemporaryDirectory(prefix="researcher-install-")
+    try:
+        work = Path(tmp.name)
         package = work / filenames(version_file)[0]
         package.write_bytes(wheel)
         for mcp in (False, True):
-            install(work, package, mcp, args.offline)
+            install(work, package, mcp, args.offline, args.codex)
+    finally:
+        # Windows 上 Codex 退出后可能仍有进程短暂持有缓存目录的句柄。
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                tmp.cleanup()
+                break
+            except PermissionError as exc:
+                if getattr(exc, "winerror", None) != 32 or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.25)
     print("同版本 wheel 和插件核验通过，已验证两种隔离安装")
 
 

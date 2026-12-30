@@ -1,24 +1,26 @@
-# Researcher 发布与安装
+# Researcher 构建、发布与验收
+
+从 GitHub 安装、更新和卸载请看[用户安装指南](installation.md)。以下步骤用于维护者构建、核验和离线试装。
 
 ## 发布物
 
-同一源码生成两个版本一致的包。插件采用语义版本 `0.3.0-beta.2`，对应的 Python 预发布版本为 `0.3.0b2`。此次 beta 将相同版本配套使用。`schema_version` 只描述命令结果。
+同一源码生成两个版本一致的包。插件采用语义版本 `0.3.0-beta.3`，对应的 Python 预发布版本为 `0.3.0b3`。此次 beta 将相同版本配套使用。`schema_version` 只描述命令结果。
 
 | 文件 | 内容 |
 |---|---|
-| `researcher_workbench-0.3.0b2-py3-none-any.whl` | CLI、共享代码、MCP 入口、默认配置、wiki 指南模板和版本 |
-| `researcher-0.3.0-beta.2.zip` | 单一 `researcher/` 根目录，包含插件清单、MCP 连接、Skill、指南、模板和图标 |
+| `researcher_workbench-0.3.0b3-py3-none-any.whl` | CLI、共享代码、MCP 入口、默认配置、wiki 指南模板和版本 |
+| `researcher-0.3.0-beta.3.zip` | 可直接解压至插件目录，根层包含 `plugin.json`、`mcp.json`、`.codex-plugin/`、`.mcp.json`、`skills/` 和 `assets/` |
 | `SHA256SUMS` | 两个文件的 SHA-256，校对时须同时核实下载来源 |
 
-## 安装
+## 从本地发布物安装
 
 使用 Python 3.11 或更新版本。以下示例从仓库根目录使用本地发布物。先将两个文件的散列与本次发布的可信清单逐一核对，再安装。跨平台自行构建时，wheel 可能因 ZIP 创建系统标记不同而产生不同的散列。校验下载包时，任何散列差异都应先停止安装并确认来源。
 
 ```powershell
-$release = "./dist/0.3.0-beta.2"
+$release = "./dist/0.3.0-beta.3"
 Get-Content "$release/SHA256SUMS"
 Get-FileHash "$release/*.whl","$release/*.zip" -Algorithm SHA256
-uv tool install "$release/researcher_workbench-0.3.0b2-py3-none-any.whl[mcp]"
+uv tool install "$release/researcher_workbench-0.3.0b3-py3-none-any.whl[mcp]"
 Get-Command researcher,researcher-mcp
 researcher --version
 researcher config status
@@ -26,12 +28,12 @@ researcher config status
 
 只用 CLI 可省略 `[mcp]`。已有独立虚拟环境也可用 `python -m pip install` 安装同一文件。运行阶段依赖该 Python 环境及所装依赖，CLI 和 MCP 无需调用 uv。可选的 PDF OCR 还需本机可用的 Tesseract。基础功能验证先用 `researcher manage init` 核对目录，再按 [README](../README.md) 中的示例初始化、写入及查询本地笔记。首次设置及旧配置迁移按[配置说明](configuration.md)先预览。只在确认后写入。更新包时保留 `~/.researcher/` 和原有 wiki。
 
-## 本地 Codex 插件
+## 本地市场和离线验收
 
 确保启动宿主的环境能找到 `researcher-mcp`。首次安装先运行 `researcher config init` 核对用户目录，确认后运行 `researcher config init --yes` 创建受限的配置目录。再在与发布物对应的干净 Git 工作树中运行以下命令，对照已提交的代码、插件和依赖锁核对发布物，将 ZIP 解到新的本机目录，并在其中生成本地市场。市场路径必须保留，日常加载不依赖开发目录。
 
 ```powershell
-$market = "$HOME/.researcher/releases/0.3.0-beta.2/marketplace"
+$market = "$HOME/.researcher/releases/0.3.0-beta.3/marketplace"
 python tools/stage_plugin.py --release $release --target $market
 codex plugin marketplace add $market
 codex plugin add researcher@researcher-local --json
@@ -40,9 +42,9 @@ codex plugin list --marketplace researcher-local --json
 
 在新会话确认 Researcher 技能与 11 个工具。先用 `wiki_stats` 核查只读调用。安装列表、协议握手和会话加载要分别检查。若找不到服务，先在启动宿主的同一环境核查 `PATH` 与 MCP 依赖。未启用 MCP 时可以直接用 CLI，已发出的外部请求不可通过第二入口自动重发。
 
-插件根目录的 `plugin.json`、`mcp.json` 供支持通用清单的宿主读取。`.codex-plugin/plugin.json` 和 `.mcp.json` 兼容本地 Codex。它们引用同一份 Skill、图标和本机命令。项目根目录的 `.agents/plugins/marketplace.json` 用于开发发现，独立安装时只使用发布 ZIP 解出的插件。没有插件机制的宿主可单独加载 `skills/researcher/` 并按需调用 CLI。不要同时启用同名的旧技能和新插件。
+插件根目录的 `plugin.json`、`mcp.json` 供支持通用清单的宿主读取。`.codex-plugin/plugin.json` 和 `.mcp.json` 兼容本地 Codex。它们引用同一份 Skill、图标和本机命令。仓库根目录的 `.agents/plugins/marketplace.json` 将 GitHub 市场 `researcher-plugins` 指向 `./plugins/researcher`。离线验收市场 `researcher-local` 只加载核验过的 ZIP。没有插件机制的宿主可单独加载 `skills/researcher/` 并按需调用 CLI。不要同时启用同名的旧技能和新插件。
 
-## 更新与回退
+## 本地验收市场的更新与回退
 
 保留已核验的前一版 wheel、插件 ZIP 和市场目录。升级与回退时保留 `~/.researcher/` 中的用户设置和原 wiki。先在隔离的宿主配置中验证新版。将脚本和操作指南中的调用改为 `researcher`。
 
@@ -60,10 +62,16 @@ uv sync --locked --extra mcp --group dev --no-install-project
 uv run --no-sync python -m pytest -q -p no:cacheprovider test
 uv run --no-sync python tools/check_public.py
 uv run --no-sync python tools/build_release.py
-uv run --no-sync python tools/verify_release.py
+uv run --no-sync python tools/verify_release.py --codex
 ```
 
 构建前先提交源代码，再将其提交号记录到 `src/VERSION.json` 的 `source_commit` 并提交版本变更。发布检查要求引用可解析且发布输入未偏移，当前工作树干净。重复构建只能复用字节相同的归档。首次发布前按[安全规范](../SECURITY.md)另查待推送历史、提交身份、授权和私有配置。持续集成不发布包。
+
+## Codex 安装验收
+
+`--codex` 需要支持插件管理和 app-server 的 Codex CLI。省略该选项可单独验证基础 CLI 与 MCP。安装检查不会启动模型对话。持续集成在 Python 3.11 上加测 Windows 和 Linux 的 Codex 加载。
+
+在独立的用户目录和空白 `CODEX_HOME` 中安装配套 Python 包及 MCP 依赖，执行首页的市场和插件安装命令。先检查 Codex 返回的来源、版本和启用状态，再开启新会话确认 Researcher Skill、11 个工具及 `wiki_stats` 的真实返回。检查卸载和重装，保留测试库。持续集成使用检出的本地市场和已核验的 wheel，发布后另从 GitHub 复验。
 
 ## 回归依据
 
