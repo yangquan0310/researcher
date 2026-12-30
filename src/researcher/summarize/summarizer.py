@@ -12,7 +12,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
-from researcher.utils import WIKI_REPORTS, WIKI_SOURCES, config, frontmatter
+from researcher._settings import DEFAULTS
+from researcher.utils import config, frontmatter, wiki_root
 from researcher.manage import WikiSourceManager
 from researcher.paths import wiki_files, wiki_path
 from researcher.transport import https_url, open_service
@@ -115,14 +116,9 @@ class Summarizer:
 
     def __init__(self, cfg: dict | None = None):
         self.cfg = cfg or config()
-        wiki_root = self.cfg.get("manage", self.cfg).get("wiki_root")
-        if not wiki_root or str(wiki_root).startswith("${"):
-            self.sources_dir = WIKI_SOURCES
-            self.reports_dir = WIKI_REPORTS
-        else:
-            root = Path(wiki_root).expanduser()
-            self.sources_dir = root / "sources"
-            self.reports_dir = root / "reports"
+        root = wiki_root(self.cfg)
+        self.sources_dir = root / "sources"
+        self.reports_dir = root / "reports"
 
     @staticmethod
     def _authors(creators: list[dict]) -> list[str]:
@@ -378,7 +374,7 @@ class Summarizer:
         if not model:
             raise RuntimeError("摘要模型未配置；请在 config.json 的 summarize.model 中设置模型名称。")
 
-        base_url = str(settings.get("api_base") or "https://api.deepseek.com").rstrip("/")
+        base_url = str(settings.get("api_base", DEFAULTS["summarize"]["api_base"])).rstrip("/")
         system_prompt = (
             "你是严谨的科研助手。只能依据提供的摘要文本，不得补充文本中没有的事实。"
             "摘要文本可能来自用户参数、Zotero 条目或 source raw PDF 中明确标记的摘要段。"
@@ -421,7 +417,7 @@ class Summarizer:
             if not isinstance(thinking_enabled, bool):
                 raise RuntimeError("思考模式配置无效；summarize.thinking_enabled 必须为布尔值。")
             payload["thinking"] = {"type": "enabled" if thinking_enabled else "disabled"}
-        timeout = int(settings.get("timeout") or 60)
+        timeout = int(settings.get("timeout", DEFAULTS["summarize"]["timeout"]))
         raw = self._deepseek_completion_with_json_retry(base_url, api_key, timeout, payload)
         summary, points = self._parse_deepseek_summary(raw)
         summary, points = self._normalize_observational_mediation_effects(abstract, summary, points)

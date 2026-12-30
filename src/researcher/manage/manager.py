@@ -22,7 +22,8 @@ import yaml
 
 from researcher.paths import wiki_files, wiki_path
 from researcher.transport import ServiceConfigurationError, open_service, zotero_base, zotero_url
-from researcher.utils import config, frontmatter, WIKI_ROOT
+from researcher._settings import DEFAULTS
+from researcher.utils import config, frontmatter, wiki_root
 
 
 class DuplicateYamlKeyError(ValueError):
@@ -62,28 +63,28 @@ class WikiSourceManager:
     def __init__(self, cfg: dict | None = None):
         self.cfg = cfg or config()
         manage_cfg = self.cfg.get("manage", self.cfg)
-        wiki_root = manage_cfg.get("wiki_root")
-        self.wiki_root = Path(wiki_root).expanduser() if wiki_root and not str(wiki_root).startswith("${") else WIKI_ROOT
-        self.wiki_root = self.wiki_root.absolute()
+        self.wiki_root = wiki_root(manage_cfg)
         self.sources_dir = self.wiki_root / "sources"
         self.syntheses_dir = self.wiki_root / "syntheses"
         self.concepts_dir = self.wiki_root / "concepts"
         self.entities_dir = self.wiki_root / "entities"
         self.reports_dir = self.wiki_root / "reports"
         self.raw_papers_dir = self.wiki_root / "raw" / "papers"
-        zotero_cfg = manage_cfg.get("zotero", {})
-        self.zotero_web_api_url = zotero_cfg.get("web_api_url", "https://api.zotero.org").rstrip("/")
-        self.zotero_library_type = zotero_cfg.get("library_type", "users").strip("/")
+        zotero_cfg = DEFAULTS["manage"]["zotero"] | manage_cfg.get("zotero", {})
+        self.zotero_web_api_url = zotero_cfg["web_api_url"].rstrip("/")
+        self.zotero_library_type = zotero_cfg["library_type"].strip("/")
         self.zotero_library_id = str(zotero_cfg.get("library_id") or "").strip()
         self.zotero_api_key = str(zotero_cfg.get("api_key") or "").strip()
         self.zotero_pull_excluded_parent_titles = {
             str(title).strip()
-            for title in zotero_cfg.get("pull_excluded_parent_titles", ["Addon Item"])
+            for title in zotero_cfg["pull_excluded_parent_titles"]
             if str(title).strip()
         }
         self.required_dirs = ["concepts", "entities", "raw", "reports", "sources", "syntheses"]
         self.required_files = ["AGENTS.md"]
-        self.forbidden_root_items = list(manage_cfg.get("validation", {}).get("forbidden_root_items", []))
+        self.forbidden_root_items = list(manage_cfg.get("validation", {}).get(
+            "forbidden_root_items", DEFAULTS["manage"]["validation"]["forbidden_root_items"],
+        ))
 
     def _scan(self) -> list[dict]:
         """扫描 wiki sources/ 返回所有 source 摘要"""
@@ -986,7 +987,7 @@ class WikiSourceManager:
                     zotero_url(self.zotero_web_base(), base_path + "?" + query),
                     headers=self.zotero_web_headers(),
                 )
-                with open_service(request, timeout=20) as response:
+                with open_service(request, timeout=DEFAULTS["manage"]["zotero"]["timeout"]) as response:
                     payload = json.loads(response.read().decode("utf-8", errors="replace"))
                     header_total = response.headers.get("Total-Results")
                 if not isinstance(payload, list):
@@ -1092,7 +1093,7 @@ class WikiSourceManager:
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None,
         )
         try:
-            with open_service(req, timeout=20) as response:
+            with open_service(req, timeout=DEFAULTS["manage"]["zotero"]["timeout"]) as response:
                 if method == "DELETE":
                     return {"status": response.status}
                 text = response.read().decode("utf-8")

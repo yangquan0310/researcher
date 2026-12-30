@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import re
-from urllib.parse import quote, quote_plus
+from urllib.parse import quote, quote_plus, unquote
 
 _HIDDEN = "[已隐藏]"
 _PRIVATE = (
     r"(?:authorization|proxy-authorization|cookie|set-cookie|(?:x[-_])?(?:api|app)[-_]?key|"
-    r"(?:access|refresh|auth)[-_]?token|token|password|secret|client[-_]?secret|"
+    r"(?:access|refresh|auth|id|security)[-_]?token|token|password|secret|client[-_]?secret|"
+    r"credential|session[-_]?id|(?:aws|oss)?access[-_]?key(?:[-_]?id)?|googleaccessid|key-pair-id|"
     r"(?:x-amz-)?signature|sig|zotero-api-key|username|library_id)"
 )
 _FIELD = re.compile(rf"(?:[\w-]+[_-])?{_PRIVATE}", re.I)
@@ -20,6 +21,23 @@ _AUTH = re.compile(r"(?i)\b(?:basic|bearer)\s+\S+")
 _LINK = re.compile(r"(?i)https?://[^\s'\"<>]+")
 _LOCAL = re.compile(r"""(?:[A-Za-z]:[\\/]|\\\\|(?<![\w:/])/(?!/))[^'"\r\n,;]+""")
 _MAIL = re.compile(r"\b[^\s@]+@[^\s@]+\.[^\s@]+\b")
+
+
+_BEARER = re.compile(r"(?i)\bbearer\s+(?!tokens?(?:\s|$))\S+")
+_USER_INFO = re.compile(r"(?i)^https?://[^/\s?#]*@")
+
+
+def _safe_link(match: re.Match) -> str:
+    """保持普通来源链接原样，移除含认证字段、用户信息或签名的地址。"""
+    original = link = match.group()
+    for _ in range(8):
+        if _USER_INFO.search(link) or _HEADER.search(link):
+            return _HIDDEN
+        decoded = unquote(link)
+        if decoded == link:
+            return original
+        link = decoded
+    return _HIDDEN
 
 
 def _private_values(cfg: dict) -> list[str]:
@@ -55,7 +73,8 @@ def redact(result: dict, cfg: dict | None = None) -> dict:
         for secret in values:
             if len(secret) > 4 or error or value == secret:
                 value = value.replace(secret, _HIDDEN)
-        value = _HEADER.sub(_HIDDEN, value)
+        value = _LINK.sub(_safe_link, value)
+        value = _HEADER.sub(_HIDDEN, _BEARER.sub(_HIDDEN, value))
         if error:
             value = _LINK.sub(_HIDDEN, _AUTH.sub(_HIDDEN, value))
             value = _LOCAL.sub(_HIDDEN, _MAIL.sub(_HIDDEN, value))

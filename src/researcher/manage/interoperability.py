@@ -1118,10 +1118,7 @@ class InteroperabilityManager:
                 rows.append(f"- `{error.get('code', 'error')}`：{error.get('message', '')}")
         else:
             rows.append("- 无。")
-        demand_reports = sorted(self.m.reports_dir.glob("*researcher-zotero-sources-互通功能需求报告-2026-09-20.md"))
         rows.extend(["", "## 限制", "", "- 本报告仅记录 API 快照时可见的绑定关系，不核验题录或正文。"])
-        if demand_reports:
-            rows.extend(["", "## 相关链接", "", f"- [[reports/{demand_reports[0].stem}]]"])
         path.write_text("\n".join(rows), encoding="utf-8")
         return self.m.rel(path)
 

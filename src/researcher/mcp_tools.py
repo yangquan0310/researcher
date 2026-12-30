@@ -54,7 +54,7 @@ class ToolSpec:
             raise ValueError
         if _private_query(values.get("keyword", "")):
             raise ValueError
-        if values.get("year_min", 1000) > values.get("year_max", 2999):
+        if "year_min" in values and "year_max" in values and values["year_min"] > values["year_max"]:
             raise ValueError
         result = list(self.command)
         for field in self.validator.schema["properties"]:

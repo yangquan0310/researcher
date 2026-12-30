@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 import math
 import re
@@ -37,6 +38,10 @@ def _unique_keys(pairs: list) -> dict:
     if len(result) != len(pairs):
         raise ValueError("config.json 不允许重复字段")
     return result
+
+
+# 只保留包内公开配置。每次读取用户设置时创建独立副本，凭据不进入默认值。
+DEFAULTS = json.loads((DATA_DIR / "config.json").read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
 
 
 def _merge(target: dict, user: dict, prefix: str = "") -> None:
@@ -117,7 +122,7 @@ def _endpoint(raw: str, name: str, *, folder: bool = False) -> str:
 
 
 def build_settings(env: dict[str, str], origins: dict[str, str]) -> dict:
-    values = json.loads((DATA_DIR / "config.json").read_text(encoding="utf-8"), object_pairs_hook=_unique_keys)
+    values = deepcopy(DEFAULTS)
     user = read_text(home_path() / "config.json")
     if user is not None:
         try:

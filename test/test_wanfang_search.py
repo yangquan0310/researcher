@@ -1,6 +1,7 @@
 """使用虚构题录和离线响应，验证万方接口、路由和命令输出。"""
 
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -62,6 +63,42 @@ class WanfangTests(unittest.TestCase):
                 code = exc.code
         self.assertNotIn("fake-key", stdout.getvalue())
         return code, json.loads(stdout.getvalue())
+
+    @unittest.skipUnless(importlib.util.find_spec("mcp"), "需要 MCP 可选依赖")
+    def test_real_dispatch_matches_mcp_search_sentences_detail_and_refusal(self):
+        from researcher.mcp_server import _invoke
+
+        cases = [
+            ("search_papers", {"keyword": "示例", "source": "wanfang", "limit": 2},
+             ["--keyword", "示例", "--limit", "2"], {"documents": [record()]}),
+            ("search_wanfang_sentences", {"keyword": "示例", "limit": 2},
+             ["--keyword", "示例", "--vector", "--limit", "2"],
+             {"documents": [sentence("p1^2^3"), sentence("p1^4^5")]}),
+            ("get_wanfang_document", {"collection": "OpenPeriodical", "doc_id": "p1"},
+             ["--collection", "OpenPeriodical", "--doc-id", "p1"], record()),
+        ]
+        for tool, params, args, data in cases:
+            with self.subTest(tool=tool), patch("researcher.main.config", return_value=self.cfg):
+                self.post.reset_mock()
+                self.post.return_value.json.return_value = data
+                code, cli = self.cli("--source", "wanfang", *args)
+                self.assertEqual(code, 0)
+                mcp = _invoke(tool, params)
+                self.assertTrue(mcp["success"])
+                self.assertEqual(len(cli["items"]), 1)
+                for key in ("items", "papers", "stats", "primary_engine", "errors"):
+                    self.assertEqual(cli[key], mcp[key])
+                self.assertEqual(self.post.call_count, 2)
+                self.assertEqual(self.post.call_args_list[0], self.post.call_args_list[1])
+        self.post.reset_mock()
+        self.post.return_value.status_code = 403
+        self.post.return_value.json.return_value = {"code": "AUTH_PAYMENT_FAILED", "app_key": "fake-key"}
+        with patch("researcher.main.config", return_value=self.cfg):
+            result = _invoke(cases[0][0], cases[0][1])
+        self.assertFalse(result["success"])
+        self.assertIn("AUTH_PAYMENT_FAILED", result["errors"][0]["message"])
+        self.assertNotIn("fake-key", json.dumps(result))
+        self.post.assert_called_once()
 
     def test_keyword_query_and_standard_result(self):
         code, out = self.cli("--keyword", "认知 OR 记忆", "--source", "wanfang", "--year-min", "2019",

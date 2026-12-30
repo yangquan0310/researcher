@@ -28,7 +28,7 @@ class EnvConfigTests(unittest.TestCase):
                 "RESEARCHER_ENV": str(env_file),
                 "ZOTERO_USER_ID": "12345",
                 "ZOTERO_API_KEY": "process-secret",
-                "DEEPSEEK_API_KEY": "process-deepseek-secret",
+                "DEEPSEEK_API_KEY": "fake-legacy-key",
                 "SUMMARIZE_MODEL": "must-not-override-config",
                 "ZOTERO_PULL_EXCLUDED_PARENT_TITLES": "Addon Item,Other",
             }
@@ -91,6 +91,22 @@ class EnvConfigTests(unittest.TestCase):
         webdav = settings["manage"]["webdav"]
         self.assertEqual(webdav["url"], "https://dav.example.test/dav/user/zotero")
         self.assertNotIn("zotero_path", webdav)
+
+    def test_local_settings_do_not_mutate_public_defaults(self):
+        from researcher._settings import DEFAULTS, build_settings
+        from researcher.search import SearchManager
+
+        original = DEFAULTS["search"]["wanfang"]["rows"]
+        config = build_settings({"WFDATA_APP_KEY": "fake-key"}, {})
+        config["search"]["wanfang"]["rows"] = original + 1
+        self.assertEqual(DEFAULTS["search"]["wanfang"]["rows"], original)
+        self.assertNotIn("app_key", DEFAULTS["search"]["wanfang"])
+        for name in DEFAULTS["search"]:
+            with self.subTest(engine=name):
+                config["search"][name]["api_url"] = "https://untrusted.example.test"
+                searcher = SearchManager(config).pick(name)
+                self.assertEqual(searcher.api_url, DEFAULTS["search"][name]["api_url"])
+                self.assertEqual(searcher.default_limit, config["search"][name]["rows"])
 
     def test_attachment_destination_uses_configured_wiki_root(self):
         from researcher.manage.attachments import AttachmentManager

@@ -93,6 +93,8 @@ class FakeManager:
 
 
 class TestInteroperabilityManager(InteroperabilityManager):
+    __test__ = False  # 仅用于替代测试数据源，实际测试在 ZoteroMergeTests 中。
+
     def binding_sources(self):
         return list(self.m.bound)
 

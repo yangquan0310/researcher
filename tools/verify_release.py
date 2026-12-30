@@ -45,7 +45,7 @@ def install(work: Path, wheel: Path, mcp: bool, offline: bool) -> None:
     env.update(HOME=str(home), USERPROFILE=str(home), TEMP=str(home), TMP=str(home),
                TMPDIR=str(home), PATH=str(bin_dir), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
                PYTHONNOUSERSITE="1", WIKI_ROOT=str(home / "wiki"))
-    subprocess.run([str(python), "-I", "-B", str(ROOT / "tools/smoke_installed.py"),
+    subprocess.run([str(python), "-I", "-B", "-X", "utf8", str(ROOT / "tools/smoke_installed.py"),
                     label, versions((ROOT / "src/VERSION.json").read_bytes())[0]],
                    cwd=home, env=env, check=True, timeout=120)
 

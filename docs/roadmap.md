@@ -8,7 +8,7 @@
 
 目标是让同一项任务既能在终端完成，也能由宿主调用工具完成。例如，用户在终端检索万方学位论文，或在对话中请助手检索同一批论文，两个入口应采用相同的资源库、年份条件和去重规则，返回可相互核对的文献标识。
 
-本轮在本机 beta 版本实施。采用同仓分包、独立用户目录和本地标准输入输出连接。工具接口以[命令手册](manule.md)为准，发布约束见[安全规范](../SECURITY.md)。
+本轮在本机 beta 版本实施。首版提供十一项只读工具，实际写入由 CLI 在用户确认后执行。采用同仓分包、独立用户目录和本地标准输入输出连接。工具接口以[命令手册](manule.md)为准，发布约束见[安全规范](../SECURITY.md)。
 
 ## 组件分工
 
@@ -31,7 +31,7 @@ Obsidian 管理笔记编辑，gbrain 负责知识库检索与嵌入，Quarto 和
 | 文献检索 | `search` | `search_papers` | 支持指定来源、多源合并和自动路由，保留主来源、补查来源、文献标识和去重计数 |
 | 万方语义检索与详情 | `search --source wanfang --vector`、`search --source wanfang --collection … --doc-id …` | `search_wanfang_sentences`、`get_wanfang_document` | 命中句单独返回。查询详情时按需提供资源库和文献 ID |
 | 单篇摘要 | `manage summarize` | `summarize_paper` | 根据 Zotero 条目和可核验证据返回结构化摘要。证据不足时说明原因，摘要工具不写来源页 |
-| 查询来源页与检查知识库 | `manage get`、`manage lint`、`manage audit` | `get_source`、`lint_wiki`、`audit_bindings` | 分别处理来源页读取、YAML 与链接检查、Zotero 绑定核查。只读工具直接返回结果，生成报告需另行授权 |
+| 查询来源页与检查知识库 | `manage stats`、`manage validate`、`manage get`、`manage lint`、`manage audit` | `wiki_stats`、`validate_wiki`、`get_source`、`lint_wiki`、`audit_bindings` | 分别处理统计、目录结构校验、来源页读取、YAML 与链接检查、Zotero 绑定核查。只读工具直接返回结果，生成报告需另行授权 |
 | 对齐属性 | `manage pull`、`manage push` | `preview_pull`、`preview_push` | `pull` 从 Zotero 更新来源页 YAML，`push` 反向更新条目。预览仅列出拟变更的字段和冲突 |
 
 ### 从万方命中句到单篇摘要

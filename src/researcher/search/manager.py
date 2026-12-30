@@ -88,7 +88,7 @@ class SearchManager:
         papers = primary.search(**kwargs)
         limit = kwargs.get("limit")
         if limit is None:
-            limit = primary.default_limit if isinstance(primary, WanfangSearcher) else 20
+            limit = primary.default_limit
         fallback_used = None
         if fallback and len(papers) < limit:
             extra = fallback.search(**{**kwargs, "limit": limit - len(papers)})

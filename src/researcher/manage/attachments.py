@@ -18,7 +18,8 @@ from pathlib import Path
 
 from researcher.paths import local_input, wiki_path
 from researcher.transport import NoRedirect, https_url, open_service, public_url, zotero_base
-from researcher.utils import WIKI_ROOT, config
+from researcher._settings import DEFAULTS
+from researcher.utils import config, wiki_root
 
 
 # 限制压缩包与展开文件各自的最大体积，避免一次读入过量的用户数据。
@@ -78,8 +79,9 @@ class AttachmentManager:
         self.cfg = cfg or config()
         manage_cfg = self.cfg.get("manage", self.cfg)
         self.webdav = manage_cfg.get("webdav", {})
-        self.zotero = manage_cfg.get("zotero", {})
-        self.wiki_root = Path(manage_cfg.get("wiki_root") or WIKI_ROOT).expanduser()
+        self.zotero = DEFAULTS["manage"]["zotero"] | manage_cfg.get("zotero", {})
+        self.wiki_root = wiki_root(manage_cfg)
+        self.transfer_timeout = DEFAULTS["manage"]["transfer_timeout"]
 
     def _auth_header(self) -> str | None:
         username = self.webdav.get("username")
@@ -155,7 +157,7 @@ class AttachmentManager:
     def _webdav_get(self, remote_path: str) -> bytes | None:
         request = urllib.request.Request(self._webdav_url(remote_path), headers=self._webdav_headers())
         try:
-            with open_service(request, timeout=180) as response:
+            with open_service(request, timeout=self.transfer_timeout) as response:
                 limit = _MAX_PROP if remote_path.endswith(".prop") else _MAX_ATTACHMENT
                 return _bounded_read(response, limit)
         except urllib.error.HTTPError as exc:
@@ -172,7 +174,7 @@ class AttachmentManager:
             headers=self._webdav_headers({"Content-Type": "application/octet-stream"}),
         )
         try:
-            with open_service(request, timeout=180) as response:
+            with open_service(request, timeout=self.transfer_timeout) as response:
                 if not 200 <= getattr(response, "status", 200) < 300:
                     raise RuntimeError(f"WebDAV PUT failed: HTTP {getattr(response, 'status', 200)}")
         except urllib.error.HTTPError as exc:
@@ -181,7 +183,7 @@ class AttachmentManager:
     def _webdav_mkcol(self, remote_path: str) -> None:
         request = urllib.request.Request(self._webdav_url(remote_path), method="MKCOL", headers=self._webdav_headers())
         try:
-            with open_service(request, timeout=180) as response:
+            with open_service(request, timeout=self.transfer_timeout) as response:
                 status = getattr(response, "status", 201)
                 if not 200 <= status < 300:
                     raise RuntimeError(f"WebDAV MKCOL failed: HTTP {status}")
@@ -206,7 +208,7 @@ class AttachmentManager:
     def _webdav_delete(self, remote_path: str) -> None:
         request = urllib.request.Request(self._webdav_url(remote_path), method="DELETE", headers=self._webdav_headers())
         try:
-            with open_service(request, timeout=180):
+            with open_service(request, timeout=self.transfer_timeout):
                 return
         except urllib.error.HTTPError as exc:
             if exc.code != 404:
@@ -215,9 +217,9 @@ class AttachmentManager:
     def _zotero_base(self) -> str:
         library_id = str(self.zotero.get("library_id") or "").strip()
         api_key = str(self.zotero.get("api_key") or "").strip()
-        if self.zotero.get("library_type", "users").strip("/") != "users":
+        if self.zotero["library_type"].strip("/") != "users":
             raise RuntimeError("Zotero WebDAV attachments support personal libraries only")
-        base = str(self.zotero.get("web_api_url") or "https://api.zotero.org").rstrip("/")
+        base = str(self.zotero["web_api_url"]).rstrip("/")
         return zotero_base(base, "users", library_id, api_key)
 
     def _zotero_headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
@@ -233,7 +235,7 @@ class AttachmentManager:
             raise ValueError("Zotero 附件 key 必须为 8 位字母或数字")
         request = urllib.request.Request(f"{self._zotero_base()}/items/{urllib.parse.quote(key)}", headers=self._zotero_headers())
         try:
-            with open_service(request, timeout=30) as response:
+            with open_service(request, timeout=self.zotero["attachment_timeout"]) as response:
                 item = json.loads(response.read().decode("utf-8", errors="replace"))
         except urllib.error.HTTPError as exc:
             raise RuntimeError(f"Zotero Web API attachment lookup failed: HTTP {exc.code}") from None
@@ -259,7 +261,7 @@ class AttachmentManager:
             headers=headers,
         )
         try:
-            with open_service(request, timeout=30):
+            with open_service(request, timeout=self.zotero["attachment_timeout"]):
                 return
         except urllib.error.HTTPError as exc:
             raise RuntimeError(f"Zotero Web API attachment update failed: HTTP {exc.code}") from None
@@ -688,7 +690,7 @@ class AttachmentManager:
                         headers["Referer"] = referer
                     request = urllib.request.Request(remote_url, headers=headers)
                     opener = self._remote_url_auth_opener(remote_url)
-                    response_context = opener.open(request, timeout=180) if opener else open_download(request, timeout=180)
+                    response_context = opener.open(request, timeout=self.transfer_timeout) if opener else open_download(request, timeout=self.transfer_timeout)
                     with response_context as response:
                         content = _bounded_read(response, _MAX_ATTACHMENT)
                         content_type = getattr(response, "headers", {}).get("Content-Type")
