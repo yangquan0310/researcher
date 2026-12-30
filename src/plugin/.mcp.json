@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "researcher": {
+      "command": "researcher-mcp",
+      "args": []
+    }
+  }
+}

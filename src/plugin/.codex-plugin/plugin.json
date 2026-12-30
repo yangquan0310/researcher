@@ -1,0 +1,28 @@
+{
+  "name": "researcher",
+  "version": "0.3.0-beta.1",
+  "description": "检索中英文论文，核查科研知识库和 Zotero 绑定，按证据整理摘要与写作材料。",
+  "keywords": [
+    "research",
+    "literature",
+    "zotero",
+    "wiki",
+    "wanfang",
+    "arxiv"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Researcher",
+    "shortDescription": "检索文献、核验来源与管理科研笔记",
+    "longDescription": "通过万方、Semantic Scholar 和 arXiv 查找文献，依据可核验的摘要和原文整理单篇来源，检查科研知识库、核对 Zotero 绑定并预览属性同步。需要本机安装配套的 Researcher CLI 与 MCP 服务。",
+    "category": "Scientific Research",
+    "defaultPrompt": [
+      "检索与工作记忆有关的论文，列出可核验的文献标识。",
+      "检查科研知识库中的断链和缺失字段。",
+      "预览 Zotero 条目与对应来源页之间的属性差异。"
+    ],
+    "logo": "./assets/researcher.svg",
+    "composerIcon": "./assets/researcher.svg"
+  }
+}

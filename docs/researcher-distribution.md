@@ -1,25 +1,68 @@
-# Researcher 通用发布说明
+# Researcher 发布与安装
 
-本文档说明如何从 `src/` 生成唯一的通用安装包 `dist/skills/researcher/`，以及本地安装副本的同步规则。它是发布维护说明，不是运行手册。
+## 发布物
 
-## 发布目标
+同一源码生成两个版本一致的包。插件采用语义版本 `0.3.0-beta.1`，对应的 Python 预发布版本为 `0.3.0b1`。此次 beta 将相同版本配套使用。`schema_version` 只描述命令结果。
 
-`src/` 是基本功能源头，`dist/skills/researcher/` 是唯一发布包。发布包不再按 Codex、OpenClaw、Hermes 或 Claude Code 拆分；不同宿主共享同一份技能内容，并自行负责发现和加载。
+| 文件 | 内容 |
+|---|---|
+| `researcher_workbench-0.3.0b1-py3-none-any.whl` | CLI、共享代码、MCP 入口、默认配置和版本 |
+| `researcher-0.3.0-beta.1.zip` | 单一 `researcher/` 根目录，包含插件清单、MCP 连接、Skill、指南、模板和图标 |
+| `SHA256SUMS` | 两个文件的 SHA-256，校对时须同时核实下载来源 |
 
-## 发布原则
+## 安装
 
-- `src/` 保持为事实源。
-- `dist/skills/researcher/` 只保留安装所需的 `SKILL.md`、`VERSION.json`、`config.json`、`references/`、`assets/` 与 `scripts/`，不包含凭据文件、缓存字节码或平台专属内容。
-- 建议本地安装副本为 `~/.agents/skills/researcher/`，与 `dist/skills/researcher/` 同步。
-- `config.json` 保存公开默认值，私有凭据由进程环境变量或本地 `.env` 提供，进程变量优先；MCP 凭据由相应 MCP 服务管理。
-- 已声明支持的环境变量可覆盖相应公开默认值；`summarize.model` 是例外，只从 `config.json` 读取，不读取 `SUMMARIZE_MODEL`。摘要模型缺失时应明确报错。
-- `summarize.max_tokens` 由 `config.json` 控制，发布默认值为 `100000`；`summarize.thinking_enabled` 是思考模式开关，默认 `false`。两项均由配置决定，不在脚本中另设默认值。
-- 发布包不包含 `.env`；安装时保留用户已有 `.env`。
-- 公开文档不写真实密钥和机器绑定绝对路径。
-- `manage.wiki_root` 是管理模块的知识库路径，进程中的 `WIKI_ROOT` 可覆盖；检索模块不读取或写入 wiki。
-- WebDAV 连接只使用 `RESEARCHER_WEBDAV_URL`、`RESEARCHER_WEBDAV_USER`、`RESEARCHER_WEBDAV_PASSWORD`。三项同时填写；URL 直接指向 Zotero 远端文件夹，必须是完整 HTTPS 地址。未配置时使用默认坚果云 Zotero 文件夹地址；不另设 `zotero_path`，也不读取服务商专用旧变量。
+使用 Python 3.11 或更新版本。以下示例从仓库根目录使用本地发布物。先将两个文件的散列与可信清单逐一核对，再安装。
 
-## Zotero 与来源页互通
+```powershell
+$release = "./dist/0.3.0-beta.1"
+Get-Content "$release/SHA256SUMS"
+Get-FileHash "$release/*.whl","$release/*.zip" -Algorithm SHA256
+uv tool install "$release/researcher_workbench-0.3.0b1-py3-none-any.whl[mcp]"
+Get-Command researcher,researcher-mcp
+researcher --version
+researcher config status
+```
+
+只用 CLI 可省略 `[mcp]`。已有独立虚拟环境也可用 `python -m pip install` 安装同一文件。运行阶段依赖该 Python 环境及所装依赖，CLI 和 MCP 均不通过 `uv run` 启动。可选的 PDF OCR 还需本机可用的 Tesseract。首次设置及旧配置迁移按[配置说明](configuration.md)先预览。只在确认后写入。更新包时保留 `~/.researcher/` 和原有 wiki。
+
+## 本地 Codex 插件
+
+确保启动宿主的环境能找到 `researcher-mcp`。在与发布物对应的干净 Git 工作树中运行以下命令，对照已提交的代码、插件和依赖锁核对发布物，将 ZIP 解到新的本机目录，并在其中生成本地市场。市场路径必须保留，日常加载不依赖开发目录。
+
+```powershell
+$market = "$HOME/.researcher/releases/0.3.0-beta.1/marketplace"
+python tools/stage_plugin.py --release $release --target $market
+codex plugin marketplace add $market
+codex plugin add researcher@researcher-local --json
+codex plugin list --marketplace researcher-local --json
+```
+
+在新会话确认 Researcher 技能与 11 个工具。先用 `wiki_stats` 核查只读调用。安装列表、协议握手和会话加载要分别检查。若找不到服务，先在启动宿主的同一环境核查 `PATH` 与 MCP 依赖。未启用 MCP 时可以直接用 CLI，已发出的外部请求不可通过第二入口自动重发。
+
+插件根目录的 `plugin.json`、`mcp.json` 供支持通用清单的宿主读取。`.codex-plugin/plugin.json` 和 `.mcp.json` 兼容本地 Codex。它们引用同一份 Skill、图标和本机命令。项目根目录的 `.agents/plugins/marketplace.json` 用于开发发现，独立安装时只使用发布 ZIP 解出的插件。没有插件机制的宿主可单独加载 `skills/researcher/` 并按需调用 CLI。不要同时启用同名的旧技能和新插件。
+
+## 更新与回退
+
+保留已核验的前一版安装文件和市场目录。升级前核查本地配置、同名入口与工作区。使用独立环境安装匹配版本的 wheel，将新 ZIP 展开至独立目录。先在隔离的宿主配置中验证，再移除旧的 Researcher 注册项，注册并安装新版本。若验证失败，恢复旧入口和旧市场注册，保留用户配置与原 wiki。旧脚本 `src/scripts/main.py` 与 CLI 共享实现，可用于兼容验证。回到早期单独技能时恢复原有的技能入口和原私有文件。
+
+## 开发与构建
+
+在独立工作树使用锁定依赖。工具使用临时目录打包已提交的文件，输出到 `dist/<版本>/`。不从现有安装目录、旧归档或开发虚拟环境复制文件。示例使用与运行环境分离的开发虚拟环境。
+
+```powershell
+uv sync --locked --extra mcp --group dev --no-install-project
+uv run --no-sync python -m pytest -q -p no:cacheprovider test
+uv run --no-sync python tools/check_public.py
+uv run --no-sync python tools/build_release.py
+uv run --no-sync python tools/verify_release.py
+```
+
+构建前先提交源代码，再将其提交号记录到 `src/VERSION.json` 的 `source_commit` 并提交版本变更。发布检查要求引用可解析且发布输入未偏移，当前工作树干净。重复构建只能复用字节相同的归档。首次发布前按[安全规范](../SECURITY.md)另查待推送历史、提交身份、授权和私有配置。持续集成不发布包。
+
+## 回归依据
+
+### Zotero 与来源页互通
 
 DOI 规范化须保留 DOI 后缀内部的合法字符，包括旧式 DOI 中的尖括号；不得在 `pull`、`audit` 或身份匹配时截断 DOI。仅剥离明确属于 URL 参数或引文包围标点的字符。
 
@@ -59,63 +102,6 @@ PDF 页面将 `Article info` 与 `Abstract` 标签并排排版、且把 `Abstrac
 - 坚果云附件通过 HTTPS WebDAV 传递；已有 Zotero 存储型附件按 `.zip/.prop` 包处理。
 - 普通 URL 下载对瞬时连接中断和不完整响应最多重试 2 次；目标文件只在内容校验成功后写入。
 - 普通 URL 下载可显式提供同源 HTTPS `Referer`；跨源重定向时会剥离该请求头，且不向外部 URL 发送 WebDAV 凭据。
-
-## 发布范围
-
-### 保留
-
-- `search` 支持 `wanfang`、`semantic_scholar` 和 `arxiv`。升级时清理旧的 `cnki.py` 和 `google_scholar.py`，并同步配置与检索器注册表。万方仅从私有环境读取 `WFDATA_APP_KEY`。
-- `manage summarize`
-- `manage stats`、`validate`、`lint`、`list`、`get`、`filter`
-- `manage add`、`pull`、`push`
-- `manage upload`、`download`
-- `manage audit`、`backfill`、`publish`、`bind`、`refresh`、`tag`、`remove`
-- `manage merge`
-- `manage reparent`
-- `manage detach`
-
-### 移除
-
-- `manage query`
-- `manage index`
-- 平台专属发布目录与运行时依赖
-
-## 目录关系
-
-- `src/`：基本功能
-- `dist/skills/researcher/`：由基本功能生成的唯一安装包
-- `~/.agents/skills/researcher/`：建议的本地安装副本
-
-## 同步要求
-
-每次调整以下内容时，必须同步检查 `src/`、`dist/skills/researcher/` 和本地安装副本：
-
-- 命令入口
-- 命令说明
-- 配置字段名
-- 默认路径
-- WebDAV 传输规则
-- Zotero 传递规则
-- `SKILL.md` 的外部服务与 MCP 依赖声明
-- gbrain 与 Office CLI 的 MCP、CLI 可用入口声明
-
-## Beta 打包检查
-
-将 `dist/skills/researcher/` 作为压缩包内唯一的 `researcher/` 目录。压缩包仅包含技能安装文件和 `config.json`，必须排除 `.env`、`__pycache__/`、`*.pyc`、测试缓存及本机凭据。打包后检查压缩包文件清单和关键文件哈希，并从压缩包解压验证 `scripts/main.py manage --help` 可运行。压缩包是发布产物，不提交到源码分支。
-
-安装到 `~/.agents/skills/researcher/` 时，仅同步发布文件，保留目标目录已有的 `.env`。安装后比较发布包与本地安装文件的哈希，并运行只读命令验证配置与 wiki 路径。
-
-## 维护顺序
-
-1. 先更新 `docs/` 中的发布说明。
-2. 再修改 `src/` 的基本实现或技能声明。
-3. 再生成或同步 `dist/skills/researcher/`。
-4. 最后按需要同步本地安装副本，并保留本地配置。
-
-## 相关文档
-
-- [`docs/manule.md`](manule.md)：命令手册
-- [`src/references/distribution.md`](../src/references/distribution.md)：源头发布说明
 
 ### 摘要文本损坏防护
 

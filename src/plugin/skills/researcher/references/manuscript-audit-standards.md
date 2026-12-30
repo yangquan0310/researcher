@@ -125,7 +125,7 @@
 
 ### Quarto 编译前引用核验（v5.21.2 已删除 hooks/，按本文 60 项手动核验）
 
-`scripts/hooks/quarto_cite_audit.py` 已随 hooks/ 整目录删除（v5.21.2 老板 14:29 明确不需要）。APA 7 引用核验直接走本清单 + `apa7-standards.md` 50 项交叉核验，Quarto 编译前手工跑 `quarto render manuscript.qmd` 看 warning/error。
+APA 7 引用核验直接走本清单 + `apa7-standards.md` 50 项交叉核验，Quarto 编译前手工跑 `quarto render manuscript.qmd` 看 warning/error。
 
 ### 最终审计报告输出
 

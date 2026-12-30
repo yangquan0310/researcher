@@ -124,18 +124,6 @@ reference list.
 
 ---
 
-## 🛠️ 命令式集成（如果未来实现）
-
-```bash
-# 未来加个命令（不在 v5.21.0 范围）：
-research-assistant das --input manuscript.md \
-                       --output manuscript-with-das.md \
-                       --template B \
-                       --contact "yangquan@xxx.edu"
-```
-
----
-
 ## ⚠️ 边界条件
 
 | 不要做 | 原因 |

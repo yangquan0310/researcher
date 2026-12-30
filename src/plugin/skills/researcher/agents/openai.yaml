@@ -1,0 +1,7 @@
+interface:
+  display_name: "Researcher"
+  short_description: "检索文献、核验来源与管理科研笔记"
+  default_prompt: "使用 $researcher 检索相关论文，核查来源并列出仍需确认的问题。"
+
+policy:
+  allow_implicit_invocation: true

@@ -1,0 +1,42 @@
+name: Researcher
+
+on:
+  push:
+    branches: [alpha, beta, main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+      UV_NO_ENV_FILE: "1"
+      PYTHONUTF8: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.6"
+          enable-cache: false
+      - run: uv sync --locked --extra mcp --group dev --no-install-project
+      - run: uv run --no-sync python tools/check_public.py
+      - run: uv run --no-sync python -m pytest -q -p no:cacheprovider test
+      - if: github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/main'
+        run: uv run --no-sync python tools/build_release.py
+      - if: github.ref == 'refs/heads/beta' || github.ref == 'refs/heads/main'
+        run: uv run --no-sync python tools/verify_release.py

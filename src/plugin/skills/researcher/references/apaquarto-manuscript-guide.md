@@ -255,7 +255,7 @@ quarto render Manuscript.md --to apaquarto-pdf --output-dir ../docs --resource-p
 
 | 版本 | 日期 | 更新 |
 |------|------|------|
-| v2.1 | 2026-06-12 | **老板纠错**：① 3.3 安装命令改为 `cd manuscripts`（不是项目根），不复制；② 5 引用语法参考 Quarto Citations 文档 + apaquarto 扩展功能（所有格引用 `@key ['s]`）；③ 7 图表可直接放正文，apaquarto 自动处理 `floatsintext`，支持 R 代码块生成图表。 |
+| v2.1 | 2026-06-12 | **安装位置修订**：① 3.3 安装命令改为 `cd manuscripts`（不是项目根），不复制；② 5 引用语法参考 Quarto Citations 文档 + apaquarto 扩展功能（所有格引用 `@key ['s]`）；③ 7 图表可直接放正文，apaquarto 自动处理 `floatsintext`，支持 R 代码块生成图表。 |
 | v2.0 | 2026-06-12 | **重大重写**：修正 _quarto.yml/_extensions/references.bib 位置（全在 manuscripts/）；移除 header.tex；新增引用语法 + References div + 图表章节 + 渲染命令 `--resource-path .` + 踩坑记录。基于跨期选择年龄差异论文实战。 |
 | v2.2 | 2026-10-09 | 删除技能包自定义简化 `apa.csl`；明确 APA 手稿统一使用 apaquarto 自带完整 CSL，基础 Quarto 只使用 CSL Styles 官方完整样式。 |
 | v1.0 | 2026-06-04 | 初版：5 步关键修复 + YAML 头完整模板。源自记忆机制认知推断论文实战。 |
