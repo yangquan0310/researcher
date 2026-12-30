@@ -115,6 +115,36 @@ def test_conflicts_block_both_preview_and_confirmation(home):
     assert not (home / ".researcher").exists()
 
 
+def test_legacy_empty_value_does_not_restore_another_sources_key(home):
+    legacy(home, PRIVATE)
+    legacy(home, {"WFDATA_APP_KEY": ""}, skill=True)
+    assert utils.config()["search"]["wanfang"]["app_key"] == ""
+    assert run("migrate", "--yes", expected=1)["conflicts"] == [
+        {"name": "WFDATA_APP_KEY", "code": "source-conflict"},
+    ]
+    assert not (home / ".researcher").exists()
+
+
+@pytest.mark.parametrize("env_key,value,settings,field", [
+    ("ZOTERO_LIBRARY_TYPE", "groups", {"zotero": {"library_type": "groups"}}, "manage.zotero.library_type"),
+    ("WIKI_ROOT", "~/custom-wiki", {"wiki_root": "~/custom-wiki"}, "manage.wiki_root"),
+])
+def test_migration_requires_the_same_destinations(home, env_key, value, settings, field):
+    original = legacy(home, {**PRIVATE, env_key: value})
+    before = original.read_bytes()
+    for args in (["migrate"], ["migrate", "--yes"]):
+        result = run(*args, expected=1)
+        assert field in result["error"]
+        assert value not in json.dumps(result)
+    assert not (home / ".researcher").exists()
+    create_private_file("config.json", json.dumps({"manage": settings}))
+    expected = utils.config()["manage"]
+    assert run("migrate", "--yes")["stats"]["written"] == 8
+    assert utils.config()["manage"] == expected
+    assert original.read_bytes() == before
+    assert env_key not in (home / ".researcher" / ".env").read_text()
+
+
 def test_existing_target_is_preserved_and_does_not_mix_old_secrets(home):
     legacy(home, PRIVATE)
     create_private_file(".env", "WFDATA_APP_KEY=\n")
@@ -176,6 +206,9 @@ def test_process_over_user_preference_and_defaults(home, monkeypatch):
     '{"summarize": {"api_base": "https://example.test"}}',
     '{"manage": {"webdav": {"url": "https://example.test/dav"}}}',
     '{"manage": {"zotero": {"library_type": "invalid"}}}',
+    '{"manage": {"validation": {"forbidden_root_items": ["../outside"]}}}',
+    '{"manage": {"validation": {"forbidden_root_items": ["/outside"]}}}',
+    '{"manage": {"validation": {"forbidden_root_items": ["C:drive"]}}}',
     '{"manage": {"wiki_root": "relative"}}', '{"manage": {"wiki_root": "~/../sibling"}}',
     '{"summarize": {"model": ""}}', '{"summarize": {"max_tokens": true}}',
     '{"search": {"arxiv": {"request_interval": NaN}}}', '{"search": {"wanfang": {"rows": 51}}}',

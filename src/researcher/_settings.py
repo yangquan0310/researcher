@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from pathlib import PureWindowsPath
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 from . import DATA_DIR
@@ -69,6 +70,12 @@ def _checked(path: str, value, default):
         valid = valid and all(isinstance(item, str) and item.strip() for item in value)
         if path.startswith("search."):
             valid = valid and bool(value)
+        if path.endswith(".forbidden_root_items"):
+            valid = valid and all(
+                item not in {".", ".."} and not item.endswith((" ", "."))
+                and not re.search(r"[/\\:\x00-\x1f]", item) and not PureWindowsPath(item).is_reserved()
+                for item in value
+            )
     if not valid:
         raise ValueError(f"config.json 的 {path} 设置无效")
     return value

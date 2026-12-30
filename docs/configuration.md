@@ -38,7 +38,7 @@ researcher config init --yes
 | 设置 | 允许的环境变量 |
 |---|---|
 | `manage.wiki_root`，绝对路径或以 `~/` 开头的路径，默认 `~/.agents/wiki` | `WIKI_ROOT` |
-| `manage.validation.forbidden_root_items` | `VALIDATION_FORBIDDEN_ROOT_ITEMS` |
+| `manage.validation.forbidden_root_items`，仅可填写根目录下的单个文件名或目录名 | `VALIDATION_FORBIDDEN_ROOT_ITEMS` |
 | `manage.zotero.library_type`、`pull_excluded_parent_titles` | `ZOTERO_LIBRARY_TYPE`、`ZOTERO_PULL_EXCLUDED_PARENT_TITLES` |
 | `search.arxiv.request_interval` | `ARXIV_REQUEST_INTERVAL` |
 | `search.semantic_scholar.fields`、`request_interval` | `SEMANTIC_SCHOLAR_FIELDS`、`SEMANTIC_SCHOLAR_REQUEST_INTERVAL` |
@@ -66,4 +66,12 @@ researcher config status
 | Zotero | `ZOTERO_USER_ID`、`ZOTERO_API_KEY` |
 | WebDAV | `RESEARCHER_WEBDAV_URL`、`RESEARCHER_WEBDAV_USER`、`RESEARCHER_WEBDAV_PASSWORD` |
 
-同名同值只迁移一次。出现不同值或已有目标文件缺少待迁移项时停止，不覆盖目标。确认后仅在存在可迁移字段且目标不存在时创建 `~/.researcher/.env`。使用自定义摘要地址时请继续显式指定原私有文件，避免只复制密钥后更换服务。其他非敏感偏好按上表单独设置。迁移后可通过 `RESEARCHER_ENV` 显式指定保留的旧文件回退，重新运行 `config status` 检查实际来源。
+同名同值只迁移一次。若来源之间的值不同（包括空值与非空值并存），或已有目标文件缺少待迁移项，命令会停止并保留原有内容。确认后仅在存在可迁移字段且目标不存在时创建 `~/.researcher/.env`。
+
+迁移会检查移除旧配置后使用的服务和写入位置。遇到以下情况，预览和写入都会停止。
+
+- 如果旧文件的 `ZOTERO_LIBRARY_TYPE` 与新配置不同，请先在用户 `config.json` 中将 `manage.zotero.library_type` 设为对应的 `users` 或 `groups`。
+- 如果旧文件的 `WIKI_ROOT` 指向自定义资料库，请先在用户 `config.json` 中设置相同的 `manage.wiki_root`。
+- 如果旧文件指定自定义摘要地址和密钥，请继续通过 `RESEARCHER_ENV` 显式指定原私有文件，避免只复制密钥后更换服务。
+
+调整后重新预览。其他非敏感偏好按上表单独设置。迁移后可通过 `RESEARCHER_ENV` 显式指定保留的旧文件回退，重新运行 `config status` 检查实际来源。

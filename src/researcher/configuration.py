@@ -92,8 +92,8 @@ def _migrate(write: bool) -> dict:
     existing = _parse_env(target) if target is not None else {}
     conflicts, items, selected = [], [], {}
     for key in PRIVATE_NAMES:
-        present = {label: data[key] for label, data in sources.items() if data.get(key)}
-        if not present:
+        present = {label: data[key] for label, data in sources.items() if key in data}
+        if not any(present.values()):
             continue
         value = next(iter(present.values()))
         if len(set(present.values())) > 1:
@@ -117,6 +117,10 @@ def _migrate(write: bool) -> dict:
         if ("SUMMARIZE_API_KEY" in selected
                 and original["summarize"]["api_base"] != candidate["summarize"]["api_base"]):
             raise ValueError("迁移将改变摘要服务地址，请保留显式 RESEARCHER_ENV")
+        if selected and original["manage"]["zotero"]["library_type"] != candidate["manage"]["zotero"]["library_type"]:
+            raise ValueError("迁移将改变 Zotero 库类型，请先在 config.json 中保留 manage.zotero.library_type")
+        if selected and Path(original["manage"]["wiki_root"]) != Path(candidate["manage"]["wiki_root"]):
+            raise ValueError("迁移将改变 wiki 目录，请先在 config.json 中保留 manage.wiki_root")
         if write and selected and target is None:
             content = "".join(f'{key}="{value}"\n' for key, value in selected.items())
             if _parse_env(content) != selected:
