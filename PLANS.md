@@ -64,7 +64,7 @@
 | 工作区与输入 | 允许修改范围 | 状态与验收 |
 |---|---|---|
 | `alpha` 的 `3a702d3`，`fix/cli-only` 在 `.worktree/cli-only` | 入口、构建清单校验、对应测试及文档 | 已验收。基线 763 项，`2eb20f5` 经独立核查，合入 `c05b7a2` 后通过 764 项测试与 36 个子测试。保留完整的基线检查。 |
-| wiki 的 `main` 提交 `aad860e5`，`docs/wiki-cli` 在 `.worktree/wiki-cli` | 仅操作指南中的 Researcher 调用与扩展规则 | 待核查。`00d8a51d`、`3869f5e8` 和 `fe4c0462` 经独立复核，安装后复验示例并撤下本机转发脚本。 |
+| wiki 的 `main` 提交 `aad860e5`，`docs/wiki-cli` 在 `.worktree/wiki-cli` | 仅操作指南中的 Researcher 调用与扩展规则 | 已验收。`00d8a51d`、`3869f5e8` 和 `fe4c0462` 经独立复核并快进合入，仅更新 `AGENTS.md`。用已安装的 CLI 核对 15 条命令后撤下转发脚本。 |
 
 ## Wiki 初始化
 
@@ -78,7 +78,7 @@
 | `feature/wiki-core`，`.worktree/wiki-core` | 协调人，接收 `f5df19c`，限手册、指南和安全边界 | 已验收。`a51a7ae` 复核后合入 `b46ee45`，通过 764 项与 36 个子测试。 |
 | `feature/wiki-notes`，`.worktree/wiki-notes` | 协调人，从初始化、配置和指南合入后的 `alpha` 接收，限 CLI、笔记读写及测试 | 已验收。`feb9cf7` 复核后合入 `da7ecda`，通过 866 项与 36 个子测试。原回归禁止 `manage query`，按新决定改为验证本地查询可用，仍不开放旧查询的报告写入与正则参数。 |
 | `feature/wiki-install`，`.worktree/wiki-install` | MCP 执行者，接收初始化及基础功能合入后的 `alpha`，限安装回归与技能操作指南 | 已验收。接收 `62df1d4`，`da8eeff` 复核后合入 `64be371`。补充安装后独立读写、重复执行、查询脱敏和只读 MCP 检查。 |
-| `feature/wiki-beta`，`.worktree/wiki-beta` | 协调人，接收全部验收通过的 `alpha`，限版本、集成问题和交付登记 | 进行中。接收 `64be371`。统一为 `0.3.0-beta.2`，将手册更名为 `docs/cli.md`，核验文档、源码基线和两种安装。保留用户原配置和 wiki。 |
+| `feature/wiki-beta`，`.worktree/wiki-beta` | 协调人，接收全部验收通过的 `alpha`，限版本、集成问题和交付登记 | 已验收。接收 `64be371`。发布基线 `5cd34df`、版本登记 `2a015d9` 经独立核查后合入 `4ea3c9b`。手册更名为 `docs/cli.md`。完成两种安装和本机升级。 |
 
 ## GitHub 发布前文档检查
 
@@ -89,3 +89,24 @@
 | `docs/plugin-guides`，`.worktree/plugin-guides` | CLI 执行者接收 `1359aa3`，仅查改 Skill 内写作指南、模板及摘要和来源页说明 | 已验收。核查 17 份材料，`986522c` 合入 `62df1d4`。核对包内链接、特定机器路径、可选扩展和实际能力。 |
 | `docs/cli-manual`，`.worktree/cli-manual` | CLI 执行者接收 `62df1d4`，限 CLI 手册 | 已验收。`2866eb3` 合入 `0bb6411`，53 条命令通过参数检查，已说明批量范围、写入和预览条件。 |
 | `docs/release-review`，`.worktree/release-review` | 协调人接收 `62df1d4`，核对根文档、工程手册和构建说明 | 已验收。`d646b02` 合入 `aefcb6f`。独立复核配置、使用说明和公开检查步骤，修正首次安装时的用户目录创建顺序。 |
+
+## 0.3.0-beta.2 验收与签收
+
+协调人从已验证的 `4ea3c9b` 创建 `docs/final-acceptance`，使用 `.worktree/final-acceptance` 记录验收，并按实测更新发布手册。独立核查人复核记录，协调人负责交接，用户接收本机 beta。此次补记只涉及 `PLANS.md` 和 `docs/researcher-distribution.md`。
+
+| 核查项 | 验收结果 |
+|---|---|
+| 版本与隔离 | `alpha` 完成集成和清理，重新验证通过后将 `beta` 快进至 `4ea3c9b`。两分支重复构建一致，开发目录、测试环境、发布物和用户数据分开。稳定分支保留原版本。 |
+| 自动化回归 | Windows Python 3.11、3.12 及 Ubuntu 24.04 Python 3.12 分别通过 866 项测试和 36 个子测试。外部服务使用本地测试数据。 |
+| 命令与文档 | 核对 32 份 Markdown、86 处内部链接和锚点、4 个外部链接。104 条 CLI 示例通过参数检查，覆盖检索、3 个配置命令和 25 个管理命令。逐项核对 55 个长选项和 11 个 MCP 工具的 19 个参数。未执行真实计费或外部写入操作。 |
+| 从源码安装 | 按 README 用 pip 完成基础安装，在无 uv 和无扩展的临时环境执行 9 条离线命令。加装 MCP 前后依赖检查均通过。 |
+| 发行包 | Windows、Ubuntu 分别验证基础 CLI 和带 MCP 的独立安装，覆盖初始化补缺、指南不覆盖、读写、查询脱敏与只读调用。两平台生成的插件逐字节相同。wheel 各文件内容相同，归档中仅 33 处创建系统标记不同。 |
+| 本机升级 | 已启用同版本插件。26 个插件文件和 29 个运行文件与归档一致，新会话发现一份技能和 11 个只读工具。`wiki_stats`、`get_source` 调用成功。现有 wiki 仅预览初始化，CLI 和 MCP 统计与升级前一致，配置与三份环境文件均未改变。 |
+| 公开准备 | Git 完整性、索引和可达历史检查已执行。历史命中为测试字段和空值模板。上传前须确认提交邮箱的公开范围、项目及附带材料授权与目标仓库。没有推送或改写历史。 |
+
+本机发行目录 `dist/0.3.0-beta.2/` 的 Windows 构建校验值如下。
+
+| 交付物 | SHA-256 |
+|---|---|
+| `researcher_workbench-0.3.0b2-py3-none-any.whl` | `f04ad6f6c607ad2380e7e15fcf0433efb849bf9ea47f0f6577e4bb5b66506faa` |
+| `researcher-0.3.0-beta.2.zip` | `c2baf93ce0b8227ddfcd8d843731e0126e47336b6f18d082727b2dc09241d3df` |
