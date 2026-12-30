@@ -6,7 +6,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `researcher_workbench-0.3.0b1-py3-none-any.whl` | CLI、共享代码、MCP 入口、wiki 指南模板、默认配置和版本 |
+| `researcher_workbench-0.3.0b1-py3-none-any.whl` | CLI、共享代码、MCP 入口、默认配置和版本 |
 | `researcher-0.3.0-beta.1.zip` | 单一 `researcher/` 根目录，包含插件清单、MCP 连接、Skill、指南、模板和图标 |
 | `SHA256SUMS` | 两个文件的 SHA-256，校对时须同时核实下载来源 |
 
