@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import os
 import stat
+import tempfile
 from pathlib import Path, PureWindowsPath
+
+from researcher._private_files import home_path
 
 
 def _inspect(path: Path) -> os.stat_result | None:
@@ -52,6 +55,52 @@ def wiki_path(root: Path, value: str | Path, area: str | None = None, *, suffixe
         current = current / part
         _inspect(current)
     return current
+
+
+def wiki_init_root(value: str | Path, *, create: bool = False) -> Path:
+    """从本地卷根逐层检查，避免通过已有父目录的链接初始化其他位置。"""
+    raw = str(value).replace("\\", "/")
+    if (not raw.strip() or raw.startswith("//") or raw.startswith("~//")
+            or (raw.startswith("~") and raw != "~" and not raw.startswith("~/"))):
+        raise ValueError("请指定本地 wiki 目录")
+    path = Path(raw).expanduser()
+    if path.anchor and not path.is_absolute():
+        raise ValueError("请勿使用不完整的盘符路径")
+    root = path.absolute()
+    if root == root.parent or root.as_posix().startswith("//"):
+        raise ValueError("请在本地卷根下选择一个子目录")
+    for part in root.parts[1:]:
+        _component(part)
+        if any(c in part for c in '<>"|?*'):
+            raise ValueError("wiki 目录名不合法")
+    missing = []
+    for parent in (*reversed(root.parents), root):
+        info = _inspect(parent)
+        if info and not stat.S_ISDIR(info.st_mode):
+            raise ValueError("wiki 根目录或父目录被文件占用")
+        if info is None:
+            missing.append(parent)
+    # Windows 的短文件名也可能指向同一个私有目录。
+    if os.path.ismount(root) or root.resolve().is_relative_to(home_path()):
+        raise ValueError("wiki 不能位于卷根或 Researcher 私有配置目录")
+    if create:
+        for parent in missing:
+            parent.mkdir()
+    return root
+
+
+def create_new_file(target: Path, content: bytes) -> None:
+    """向已校验的目录发布完整文件，保留其他进程并发创建的目标。"""
+    temp = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)
+    try:
+        with temp:
+            temp.write(content)
+        if os.name == "nt":
+            os.rename(temp.name, target)  # Windows 目标已存在时拒绝替换
+        else:
+            os.link(temp.name, target)
+    finally:
+        Path(temp.name).unlink(missing_ok=True)
 
 
 def local_input(value: str | Path) -> Path:

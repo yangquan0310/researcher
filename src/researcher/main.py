@@ -98,6 +98,8 @@ def cmd_manage(args, cfg):
     from researcher.manage import WikiSourceManager
     from researcher.manage.interoperability import InteroperabilityManager
     m = WikiSourceManager(cfg)
+    if args.manage_cmd == "init":
+        return m.init(args.path, yes=args.yes)
     interoperability = InteroperabilityManager(m)
     if args.manage_cmd == "validate":
         return m.validate(source_wiki=args.source_wiki)
@@ -241,6 +243,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("manage", help="wiki 工作台")
     sp = p.add_subparsers(dest="manage_cmd", required=True, parser_class=JsonArgumentParser)
+    sp_init = sp.add_parser("init", help="预览或补齐 wiki 目录和操作指南")
+    sp_init.add_argument("--path", help="仅为此次初始化指定本地目录")
+    mode = sp_init.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="仅预览（默认）")
+    mode.add_argument("--yes", action="store_true", help="确认创建缺失项，保留已有文件")
     sp_validate = sp.add_parser("validate")
     sp_validate.add_argument("--source-wiki")
     sp_lint = sp.add_parser("lint")
@@ -433,7 +440,7 @@ def standard_manage_result(result: dict, args) -> dict:
         "schema_version": "1.0",
         "success": bool(raw.get("success", True)),
         "action": args.manage_cmd,
-        "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False) or (args.manage_cmd in {"pull", "push", "backfill", "bind", "refresh", "publish", "tag", "reparent", "detach"} and not getattr(args, "yes", False)))),
+        "dry_run": bool(raw.get("dry_run", getattr(args, "dry_run", False) or (args.manage_cmd in {"init", "pull", "push", "backfill", "bind", "refresh", "publish", "tag", "reparent", "detach"} and not getattr(args, "yes", False)))),
         "snapshot_at": raw.get("snapshot_at"),
         "scope": raw.get("scope", getattr(args, "scope", "wiki")),
         "consistent": consistency,
