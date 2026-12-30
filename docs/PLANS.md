@@ -6,9 +6,10 @@
 
 | 工作树及分支 | 执行者与核查人 | 允许修改 | 验收依据 | 状态 |
 |---|---|---|---|---|
-| `.worktree/windows-private-home` · `fix/windows-private-home` | CLI 执行者、独立核查人 | Windows 用户配置权限实现、针对性测试和配置说明 | 修复管理员运行器的首次配置，拒绝不安全的访问控制 | 进行中 |
-| `.worktree/codex-layout` · `fix/codex-layout` | MCP 执行者、独立核查人 | 将插件移至 `plugins/researcher`，更新市场清单、发布工具、插件内安装指引和发布测试 | GitHub 市场直接定位唯一插件目录，本地验收市场保持独立 | 进行中 |
+| `.worktree/windows-private-home` · `fix/windows-private-home` | CLI 执行者、独立核查人 | Windows 用户配置权限实现、针对性测试和配置说明 | 修复管理员运行器的首次配置，拒绝不安全的访问控制 | 分支核查通过 `e5e789d` |
+| `.worktree/codex-layout` · `fix/codex-layout` | MCP 执行者、独立核查人 | 将插件移至 `plugins/researcher`，更新市场清单、发布工具、插件内安装指引和发布测试 | GitHub 市场直接定位唯一插件目录，本地验收市场保持独立 | 分支核查通过 `1ce72f1` |
 | `.worktree/github-install` · `fix/github-install` | 协调人、独立核查人 | 首页、工程规则、文档索引、安装入口与校验、发布流程 | GitHub 原生安装、运行环境与升级说明清楚，干净环境可完成只读调用 | 进行中 |
+| `.worktree/github-release` · `fix/github-release` | 协调人、独立核查人 | 已集成的 `alpha`，插件配置引导、发布清单、版本与交付验证 | 配套发布物，空白宿主发现 Skill 与 11 个工具，验证首次安装与更新 | 待集成 |
 
 完成各分支核查后在 `alpha` 集成。版本与源码基线在合并后由协调人在专用工作树登记，按工程规则做回归、构建、安装、检查和交付。
 

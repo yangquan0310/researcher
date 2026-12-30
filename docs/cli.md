@@ -181,7 +181,7 @@ researcher manage summarize --item-key ABCD1234
 1. 可用 `--abstract` 显式传入已核验的完整摘要，仍须读取 Zotero 条目。未指定时优先读取 Zotero 的 `abstractNote`。
 2. 摘要缺失、疑似截断、识别损坏、内容不足或明显过短时，尝试从唯一绑定来源页的 `raw_path` 提取更完整的摘要。支持 PDF 前 12 页、TXT 和明确标出摘要的 BioC/JATS XML。扫描件 OCR 还需 Tesseract 和对应语言数据。无可用证据时返回失败，不据题录猜写。
 3. `abstract`、`abstract_source` 和 `abstract_evidence_path` 说明实际证据及路径。`yaml`、`bibliography`、`one_sentence_summary`、`key_points` 对应来源页的 YAML、题录、一句话总结和关键内容。`zotero_attachment` 与 `deepseek` 提供附件和模型状态。
-4. 一句话总结至多 80 字。关键内容以 3–7 条为目标，最多保留 7 条。核对术语、数量、研究设计和结论强度，避免把相关性写成因果关系。若条目已唯一绑定来源页，候选 YAML 沿用已有标识符、创建时间、别名、合法的 `raw_path` 和兼容的细分类别。新推断的 `zotero_type` 仍需查证。摘要提取和生成校验规则见[摘要工具参考](../src/plugin/skills/researcher/references/summarize-tool-reference.md)。
+4. 一句话总结至多 80 字。关键内容以 3–7 条为目标，最多保留 7 条。核对术语、数量、研究设计和结论强度，避免把相关性写成因果关系。若条目已唯一绑定来源页，候选 YAML 沿用已有标识符、创建时间、别名、合法的 `raw_path` 和兼容的细分类别。新推断的 `zotero_type` 仍需查证。摘要提取和生成校验规则见[摘要工具参考](../plugins/researcher/skills/researcher/references/summarize-tool-reference.md)。
 
 ### `manage audit`
 

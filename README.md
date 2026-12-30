@@ -1,115 +1,53 @@
-# Researcher
+# <img src="plugins/researcher/assets/researcher.svg" width="38" alt=""> Researcher
 
-Researcher 用来检索论文、建立本地科研知识库和查询 Markdown 笔记。基础 CLI 可以独立使用。Zotero、Obsidian、gbrain 和 WebDAV 按需接入。
+**面向研究者的 Codex 插件。** 以论文笔记为中心，串起文献检索、原文阅读、笔记整理和论文写作。笔记是本机的 Markdown 文件，可用任意编辑器打开。
 
-| 我想做什么 | 使用方式 | 需要什么 |
-|---|---|---|
-| 建立 wiki、写入或查找笔记 | `researcher manage init`、`write`、`query` | 基础 CLI 和本地目录，可离线运行 |
-| 检索文献 | `researcher search` | 网络。arXiv 无需密钥，万方和 Semantic Scholar 使用各自的密钥 |
-| 在对话中检索或校验资料 | Researcher Skill 与本地 MCP | 支持插件的宿主和带 `[mcp]` 的 Python 包 |
-| 导入条目、预览属性同步 | `manage add`、`pull`、`push` | Zotero Web API。只在用到相应功能时配置 |
-| 生成单篇摘要、传输附件 | `manage summarize`、`upload`、`download` | 摘要需要 Zotero 与摘要服务，附件按模式使用 HTTPS、WebDAV 或 Zotero |
+[安装与更新](docs/installation.md) · [配置检索源](docs/configuration.md) · [命令手册](docs/cli.md) · [MCP 工具](docs/mcp.md) · [下载发布包](https://github.com/yangquan0310/researcher/releases)
 
-## 安装
+## 从 GitHub 安装到 Codex
 
-使用 Python 3.11 或更高版本。在仓库根目录打开终端，创建独立环境。以下命令适用于从源码安装。
-
-**Windows PowerShell**
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install .
-researcher --version
-```
-
-**Linux 或 macOS**
+在能运行 `codex plugin --help` 的终端中执行下面三行。需要 Git，第一行用 [uv](https://docs.astral.sh/uv/getting-started/installation/) 安装独立的 Python 3.11 环境、CLI 和本地 MCP 服务。后两行由 Codex 直接从 GitHub 添加市场并安装插件。无需手动克隆仓库或解压 ZIP。
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install .
-researcher --version
+uv tool install --python 3.11 "researcher-workbench[mcp] @ git+https://github.com/yangquan0310/researcher.git@beta"
+codex plugin marketplace add yangquan0310/researcher
+codex plugin add researcher@researcher-plugins
 ```
 
-以后使用时激活这个环境，或将它的命令目录加入 `PATH`。运行 CLI 需要安装它的 Python 环境及依赖，无需 `uv`。安装已构建的 wheel、接入 MCP 或安装本地插件见[发布与安装](docs/researcher-distribution.md)。
+已安装本版 `researcher` 和带 MCP 依赖的 `researcher-mcp`，只需执行后两行。也可以[用 Python 和 pip 安装](docs/installation.md#使用-python-和-pip)。运行时无需 uv。旧版 `researcher-local` 用户请先看[迁移步骤](docs/installation.md#从本地市场迁移)。
 
-## 用本地文件开始
+**检查安装**　运行 `researcher --version` 和 `codex plugin list --marketplace researcher-plugins`。如果第一条命令找不到，按终端提示运行 `uv tool update-shell`，重新打开终端。完全退出并重启 Codex，在新对话中试试下面这句话。
 
-### 1. 选择位置并初始化
+> 使用 Researcher 检查本机 CLI 和 MCP 是否可用，调用 wiki_stats 统计来源页。若还没有知识库，先给我看初始化预览，不要写文件。
 
-用户配置默认保存在 `~/.researcher/`，wiki 默认位于 `~/.agents/wiki/`。首次试用可在当前 PowerShell 会话指定另一个根目录。
+[找不到插件或工具？](docs/installation.md#排查安装问题) 第一次使用无需配置 Zotero、Obsidian、gbrain 或 WebDAV。
 
-```powershell
-$env:WIKI_ROOT = Join-Path $HOME "research-wiki"
-researcher manage init
-```
+## 用一篇论文走完科研流程
 
-查看返回的 `wiki_root` 和 `items`。位置无误后再执行下列命令。
+| 阶段 | 可以直接发给 Codex 的请求 | 得到什么 |
+| --- | --- | --- |
+| 检索 | 用 Researcher 只查 arXiv，找 5 篇关于检索增强生成的论文，附题名、年份和原文链接。 | 可回查的候选文献 |
+| 阅读 | 阅读我提供的论文，找出数据集、基线、主要结果和局限，标注页码。 | 对应原文位置的阅读记录 |
+| 整理 | 把核对过的结论整理成单篇来源页，先预览保存位置和内容。 | 本地 Markdown 笔记 |
+| 写作 | 根据选定的三篇来源笔记起草相关工作，区分共识、分歧和证据空白。 | 可追溯到单篇来源的草稿 |
 
-```powershell
+arXiv 无需密钥。万方和 Semantic Scholar 需要[各自的凭据](docs/configuration.md)。摘要服务和 Zotero 同步按需配置。检索会把关键词发送给所选服务，部分服务可能计费。
+
+## 建立本地笔记库
+
+默认目录为 `~/.agents/wiki/`，配置保存在 `~/.researcher/`。已有笔记库可先[指定位置](docs/configuration.md)。先运行 `researcher manage init` 预览，确认目标后执行以下命令。
+
+```sh
 researcher manage init --yes
-researcher manage validate --strict
+researcher manage write --path "raw/notes/阅读记录.md" --content "核对论文中的基线模型与评价指标。" --yes
+researcher manage query --keyword "评价指标"
 ```
 
-初始化会创建[操作指南](src/researcher/manage/wiki-guide.md)和以下目录。重复运行只补齐缺失项，保留已有 `AGENTS.md` 和笔记。
+初始化只补齐缺失的 `AGENTS.md` 和目录。原始材料进入 `raw/`，单篇笔记进入 `sources/`，综合论证进入 `syntheses/`。概念、实体与检查报告分别保存在 `concepts/`、`entities/` 和 `reports/`。新建笔记不会覆盖已有文件。
 
-```text
-AGENTS.md
-raw/
-  articles/  papers/  books/  notes/  assets/
-sources/
-syntheses/
-concepts/
-entities/
-reports/
-```
+## 组件与文档
 
-`manage init --path` 只指定本次初始化的位置。若需长期使用自定义目录，请将 `manage.wiki_root` 写入用户配置。`researcher config init` 单独预览用户配置的创建，详见[配置与迁移](docs/configuration.md)。
-
-### 2. 写入和查询笔记
-
-```powershell
-researcher manage write --path "raw/notes/阅读记录.md" --content "核对文中使用的记忆测量方法。"
-```
-
-检查预览中的相对路径与页面标识符，确认后再创建。查询可按关键词或相对路径进行，无需数据库和索引。
-
-```powershell
-researcher manage write --path "raw/notes/阅读记录.md" --content "核对文中使用的记忆测量方法。" --yes
-researcher manage query --keyword "记忆测量" --limit 10
-researcher manage query --path "raw/notes/阅读记录.md"
-researcher manage stats
-researcher manage lint --strict
-```
-
-`write` 只新建文件。`raw/notes/` 中的普通文本会自动补齐 YAML。其他目录使用具备相应字段的完整 Markdown。修改已有内容时可以使用任意文本编辑器或 Obsidian。
-
-## 检索论文
-
-下面的命令只向 arXiv 发送查询。
-
-```sh
-researcher search --source arxiv --keyword "quantum optics" --limit 5
-```
-
-万方使用 `WFDATA_APP_KEY`，Semantic Scholar 使用 `SEMANTIC_SCHOLAR_API_KEY`。通过进程环境或受限的 `~/.researcher/.env` 提供凭据。配置后可按需运行以下示例。
-
-```sh
-researcher search --source wanfang --keyword "工作记忆" --limit 5
-researcher search --source semantic_scholar --keyword "working memory" --limit 5
-```
-
-省略 `--source` 时，中文先查万方，包含数理或预印本特征的英文先查 arXiv，结果不足时可能补查 Semantic Scholar。其他英文使用 Semantic Scholar。外部请求可能计费。检索命中仅提供线索，关键结论须回到原文。
-
-## 插件和扩展
-
-- [Skill](src/plugin/skills/researcher/SKILL.md) 提供检索、核验和科研写作流程。[本地 MCP](docs/mcp.md) 提供 11 个只读工具，包括检索、统计、来源页读取和同步预览。初始化、写入和完整笔记查询由 CLI 处理。
-- 只有启用 Zotero 同步时才需要条目绑定。已绑定的来源页按一页一个条目管理。gbrain 可提供向量检索和 RAG，Obsidian 可提供图谱浏览。缺少这些扩展时，基础功能仍可用。
-- 写入规则因命令而异。`manage add` 和普通上传可用 `--dry-run` 预览。下载和 `audit --report` 指定目标后会写入文件。运行前核对[命令手册](docs/cli.md)与[服务和文件边界](docs/service-safety.md)。
-
-## 开发与安全
-
-`src/researcher/` 存放 CLI、MCP 和业务代码，`src/plugin/` 存放插件资源。`test/` 和 `tools/` 用于隔离回归与构建。`dist/` 仅存放本地生成的 wheel、插件 ZIP 和校验清单。不要将个人凭据、wiki、论文或报告提交到仓库。
-
-开发前阅读[工程规则](AGENTS.md)、[架构与展望](docs/roadmap.md)、[开发与验收记录](PLANS.md)和[安全与发布边界](SECURITY.md)。构建、离线验证与安装步骤见[发布说明](docs/researcher-distribution.md)。
+- [插件与 Skill](plugins/researcher/skills/researcher/SKILL.md) 负责研究流程、证据核验和写作指南。[GitHub 市场清单](.agents/plugins/marketplace.json) 指向 `plugins/researcher/`。
+- [本地 MCP](docs/mcp.md) 提供 11 个只读工具。[独立 CLI](docs/cli.md) 支持检索、初始化、笔记读写和同步，可[单独安装](docs/installation.md#只安装-cli)。两者共用 [Python 实现](src/researcher/)。
+- [配置与迁移](docs/configuration.md) · [服务与文件安全](docs/service-safety.md) · [安全政策](SECURITY.md)
+- [架构与展望](docs/roadmap.md) · [工程规则](AGENTS.md) · [构建与验收](docs/researcher-distribution.md)

@@ -55,7 +55,7 @@ Researcher 采用方案 C，组合通用 Skill、独立 CLI 和本地 MCP 服务
 | 发布物 | 交付内容 | 验证重点 |
 |---|---|---|
 | Python 包 | 用 `pyproject.toml` 声明依赖与控制台入口，用 `uv` 构建和安装。基础安装提供 CLI，可选依赖提供 MCP 服务 | 在没有技能目录的环境中运行 CLI。安装 MCP 依赖后，宿主能启动服务并发现工具 |
-| 本地插件 | 根目录 `plugin.json` 声明插件身份和版本，`skills/researcher/` 保存工作流材料，`mcp.json` 声明本地服务的启动方式 | 从本地插件市场安装后，在新会话中验证技能加载、工具发现和一次只读调用 |
+| 本地插件 | GitHub 市场指向 `plugins/researcher/`，其中 `plugin.json` 声明插件身份和版本，`skills/researcher/` 保存工作流材料，`mcp.json` 声明本地服务的启动方式 | 按[安装指南](installation.md)从 GitHub 安装后，在新会话中验证技能加载、工具发现和一次只读调用 |
 
 服务采用本地 `stdio` 连接。宿主启动 MCP 进程，标准输出只传协议消息，诊断信息经脱敏后写入标准错误。宿主应能定位已安装的服务入口，缺少依赖或版本不兼容时提示所需组件和版本。
 
@@ -70,7 +70,7 @@ Researcher 采用方案 C，组合通用 Skill、独立 CLI 和本地 MCP 服务
 
 ## 发布验收
 
-每次变更按[工程规则](../AGENTS.md)从任务分支合入 `alpha`，完成核查和清理后再推进到 `beta`。版本、回归与签收记录见[开发计划](../PLANS.md)。发布前按[安装说明](researcher-distribution.md)检查独立环境中的 CLI、本地 MCP、插件加载以及已知的拒绝路径。
+每次变更按[工程规则](../AGENTS.md)从任务分支合入 `alpha`，完成核查和清理后再推进到 `beta`。版本、回归与签收记录见[开发计划](PLANS.md)。发布前按[发布说明](researcher-distribution.md)检查独立环境中的 CLI、本地 MCP、插件加载以及已知的拒绝路径。
 
 ## 后续决策
 
