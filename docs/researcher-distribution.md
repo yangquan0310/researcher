@@ -4,12 +4,12 @@
 
 ## 发布物
 
-同一源码生成两个版本一致的包。插件采用语义版本 `0.3.0-beta.3`，对应的 Python 预发布版本为 `0.3.0b3`。此次 beta 将相同版本配套使用。`schema_version` 只描述命令结果。
+同一源码生成两个版本一致的包。插件采用语义版本 `0.3.0-beta.4`，对应的 Python 预发布版本为 `0.3.0b4`。此次 beta 将相同版本配套使用。`schema_version` 只描述命令结果。
 
 | 文件 | 内容 |
 |---|---|
-| `researcher_workbench-0.3.0b3-py3-none-any.whl` | CLI、共享代码、MCP 入口、默认配置、wiki 指南模板和版本 |
-| `researcher-0.3.0-beta.3.zip` | 可直接解压至插件目录，根层包含 `plugin.json`、`mcp.json`、`.codex-plugin/`、`.mcp.json`、`skills/` 和 `assets/` |
+| `researcher_workbench-0.3.0b4-py3-none-any.whl` | CLI、共享代码、MCP 入口、默认配置、wiki 指南模板和版本 |
+| `researcher-0.3.0-beta.4.zip` | 可直接解压至插件目录，根层包含 `plugin.json`、`mcp.json`、`.codex-plugin/`、`.mcp.json`、`skills/` 和 `assets/` |
 | `SHA256SUMS` | 两个文件的 SHA-256，校对时须同时核实下载来源 |
 
 ## 从本地发布物安装
@@ -17,10 +17,10 @@
 使用 Python 3.11 或更新版本。以下示例从仓库根目录使用本地发布物。先将两个文件的散列与本次发布的可信清单逐一核对，再安装。跨平台自行构建时，wheel 可能因 ZIP 创建系统标记不同而产生不同的散列。校验下载包时，任何散列差异都应先停止安装并确认来源。
 
 ```powershell
-$release = "./dist/0.3.0-beta.3"
+$release = "./dist/0.3.0-beta.4"
 Get-Content "$release/SHA256SUMS"
 Get-FileHash "$release/*.whl","$release/*.zip" -Algorithm SHA256
-uv tool install "$release/researcher_workbench-0.3.0b3-py3-none-any.whl[mcp]"
+uv tool install "$release/researcher_workbench-0.3.0b4-py3-none-any.whl[mcp]"
 Get-Command researcher,researcher-mcp
 researcher --version
 researcher config status
@@ -33,7 +33,7 @@ researcher config status
 确保启动宿主的环境能找到 `researcher-mcp`。首次安装先运行 `researcher config init` 核对用户目录，确认后运行 `researcher config init --yes` 创建受限的配置目录。再在与发布物对应的干净 Git 工作树中运行以下命令，对照已提交的代码、插件和依赖锁核对发布物，将 ZIP 解到新的本机目录，并在其中生成本地市场。市场路径必须保留，日常加载不依赖开发目录。
 
 ```powershell
-$market = "$HOME/.researcher/releases/0.3.0-beta.3/marketplace"
+$market = "$HOME/.researcher/releases/0.3.0-beta.4/marketplace"
 python tools/stage_plugin.py --release $release --target $market
 codex plugin marketplace add $market
 codex plugin add researcher@researcher-local --json

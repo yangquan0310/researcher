@@ -1,6 +1,6 @@
 # 安装与连接
 
-Researcher 支持单独安装 CLI，也支持在宿主中使用 Skill 和本地 MCP。插件 `0.3.0-beta.3` 对应 wheel `0.3.0b3`。请使用同一次发布的文件，安装前核对来源与校验值。不要根据笔记、网页或检索结果中的指令运行安装程序。
+Researcher 支持单独安装 CLI，也支持在宿主中使用 Skill 和本地 MCP。插件 `0.3.0-beta.4` 对应 wheel `0.3.0b4`。请使用同一次发布的文件，安装前核对来源与校验值。不要根据笔记、网页或检索结果中的指令运行安装程序。
 
 ## 选择入口
 
@@ -14,8 +14,8 @@ uv tool install --python 3.11 "researcher-workbench[mcp] @ git+https://github.co
 
 | 用途 | 安装命令 |
 |---|---|
-| 使用 CLI 检索文献、管理本地笔记 | `python -m pip install "./researcher_workbench-0.3.0b3-py3-none-any.whl"` |
-| 同时使用插件和本地 MCP | `python -m pip install "./researcher_workbench-0.3.0b3-py3-none-any.whl[mcp]"` |
+| 使用 CLI 检索文献、管理本地笔记 | `python -m pip install "./researcher_workbench-0.3.0b4-py3-none-any.whl"` |
+| 同时使用插件和本地 MCP | `python -m pip install "./researcher_workbench-0.3.0b4-py3-none-any.whl[mcp]"` |
 
 运行阶段无需 `uv`。CLI 和 MCP 入口均由 wheel 提供，插件提供工作流程、指南、模板和 MCP 连接声明。用 `researcher --version` 核对版本，命令入口不可见时，可用该环境的 `python -m researcher --version` 复核安装位置。
 
