@@ -44,6 +44,42 @@ def test_plugin_pair_and_workflow(files):
     assert release.plugin_zip(data, version) == files
 
 
+def test_setup_is_explicit_and_packaged(files):
+    setup = "skills/researcher-setup"
+    config = yaml.safe_load(files[f"{setup}/agents/openai.yaml"])
+    assert config["policy"]["allow_implicit_invocation"] is False
+    expected = f"./{setup}/SKILL.md"
+    manifest = json.loads(files["plugin.json"])
+    assert manifest["extensions"]["com.openai"]["onboardingSkill"] == expected
+    assert json.loads(files[".codex-plugin/plugin.json"])["onboardingSkill"] == expected
+    manifest["extensions"]["com.openai"]["onboardingSkill"] = "../setup/SKILL.md"
+    files["plugin.json"] = json.dumps(manifest).encode()
+    with pytest.raises(ValueError):
+        release.check_plugin(files, manifest["version"])
+
+
+def test_github_instructions_match_market_and_wheel(files):
+    root = release.ROOT
+    market = release.check_market((root / release.MARKET).read_bytes())
+    name = market["plugins"][0]["name"]
+    guide = files["skills/researcher/references/distribution.md"].decode()
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    install = (root / "docs/installation.md").read_text(encoding="utf-8")
+    wheel, _ = release.filenames((root / "src/VERSION.json").read_bytes())
+    for doc in (readme, install, guide):
+        assert "codex plugin marketplace add yangquan0310/researcher" in doc
+        assert f"codex plugin add {name}@{market['name']}" in doc
+        assert "researcher-workbench[mcp] @ git+https://github.com/yangquan0310/researcher.git@beta" in doc
+    assert wheel in install and wheel in guide
+
+
+def test_public_market_rejects_extra_files(files, tmp_path):
+    files["../../untracked"] = b"unexpected"
+    with pytest.raises(ValueError):
+        stage_plugin.write_market(tmp_path / "market", (release.ROOT / release.MARKET).read_bytes(), files)
+    assert not (tmp_path / "market").exists()
+
+
 def test_reject_wrapped_plugin(files):
     wrapped = {"researcher/" + name: content for name, content in files.items()}
     with pytest.raises(ValueError, match="非法或重复路径"):

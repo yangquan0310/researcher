@@ -1,0 +1,7 @@
+interface:
+  display_name: "Researcher 首次设置"
+  short_description: "检查 CLI、MCP 和本地笔记库位置"
+  default_prompt: "使用 $researcher-setup 检查本机安装，帮我完成 Researcher 首次设置。"
+
+policy:
+  allow_implicit_invocation: false

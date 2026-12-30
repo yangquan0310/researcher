@@ -135,7 +135,8 @@ def check_plugin(files: dict[str, bytes], version: str) -> None:
             and manifest["$schema"] == prefix + "plugin.schema.json"
             and manifest["name"] == "researcher" and manifest["version"] == version, "插件身份或版本无效")
     interface = manifest["extensions"]["com.openai"]["interface"]
-    require(manifest["extensions"] == {"com.openai": {"interface": interface}}
+    onboarding = "./skills/researcher-setup/SKILL.md"
+    require(manifest["extensions"] == {"com.openai": {"interface": interface, "onboardingSkill": onboarding}}
             and interface["displayName"] == "Researcher"
             and interface["category"] == "Scientific Research"
             and interface["logo"] == interface["composerIcon"] == "./" + ICON
@@ -143,14 +144,15 @@ def check_plugin(files: dict[str, bytes], version: str) -> None:
             and isinstance(interface["defaultPrompt"], list)
             and 1 <= len(interface["defaultPrompt"]) <= 3, "插件展示信息无效")
     legacy = {k: v for k, v in manifest.items() if k not in {"$schema", "extensions"}}
-    legacy.update(skills="./skills/", mcpServers="./.mcp.json", interface=interface)
+    legacy.update(skills="./skills/", mcpServers="./.mcp.json", interface=interface, onboardingSkill=onboarding)
     require(json.loads(files[".codex-plugin/plugin.json"]) == legacy, "兼容清单与插件不一致")
     server = {"command": "researcher-mcp", "args": []}
     require(json.loads(files["mcp.json"]) == {
         "$schema": prefix + "mcp.schema.json", "mcpServers": {"researcher": {"type": "stdio", **server}}
     } and json.loads(files[".mcp.json"]) == {"mcpServers": {"researcher": server}}, "MCP 启动命令不符")
-    skill = files["skills/researcher/SKILL.md"].decode("utf-8")
-    require(re.match(r"^---\nname: researcher\ndescription: [^\n]+\n---\n", skill), "Skill 元数据无效")
+    for name in ("researcher", "researcher-setup"):
+        skill = files[f"skills/{name}/SKILL.md"].decode("utf-8")
+        require(re.match(rf"^---\nname: {name}\ndescription: [^\n]+\n---\n", skill), "Skill 元数据无效")
     raw = files[ICON]
     require(b"<!" not in raw and b"<?" not in raw, "图标不能含文档声明或外部引用")
     icon = ET.fromstring(raw)

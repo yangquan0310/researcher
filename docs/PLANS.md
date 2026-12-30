@@ -8,10 +8,10 @@
 |---|---|---|---|---|
 | `.worktree/windows-private-home` · `fix/windows-private-home` | CLI 执行者、独立核查人 | Windows 用户配置权限实现、针对性测试和配置说明 | 修复管理员运行器的首次配置，拒绝不安全的访问控制 | 分支核查通过 `e5e789d` |
 | `.worktree/codex-layout` · `fix/codex-layout` | MCP 执行者、独立核查人 | 将插件移至 `plugins/researcher`，更新市场清单、发布工具、插件内安装指引和发布测试 | GitHub 市场直接定位唯一插件目录，本地验收市场保持独立 | 分支核查通过 `1ce72f1` |
-| `.worktree/github-install` · `fix/github-install` | 协调人、独立核查人 | 首页、工程规则、文档索引、安装入口与校验、发布流程 | GitHub 原生安装、运行环境与升级说明清楚，干净环境可完成只读调用 | 进行中 |
-| `.worktree/github-release` · `fix/github-release` | 协调人、独立核查人 | 已集成的 `alpha`，插件配置引导、发布清单、版本与交付验证 | 配套发布物，空白宿主发现 Skill 与 11 个工具，验证首次安装与更新 | 待集成 |
+| `.worktree/github-install` · `fix/github-install` | 协调人、独立核查人 | 首页、工程规则、文档索引、安装入口与校验、发布流程 | GitHub 原生安装、运行环境与升级说明清楚，干净环境可完成只读调用 | 已集成 `78b66b0`，复核意见由交付分支处理 |
+| `.worktree/github-release` · `fix/github-release` | 协调人、独立核查人 | 已集成的 `alpha`，插件配置引导、发布清单、版本与交付验证 | 配套发布物，空白宿主发现 Skill 与 11 个工具，验证首次安装与更新 | `955bca3` 起，进行中 |
 
-完成各分支核查后在 `alpha` 集成。版本与源码基线在合并后由协调人在专用工作树登记，按工程规则做回归、构建、安装、检查和交付。
+首轮 `alpha` 在 `955bca3` 合并三个任务，保留新版插件来源校验和 Windows 临时目录释放检查。889 项测试、36 个子测试、公开文件检查通过。独立核查要求只用核对过的插件归档和市场清单创建临时安装源，隔离工作树中未跟踪的文件。由交付分支补齐，发布后再从 GitHub 核对真实来源、重装与新会话调用。
 
 ## 首次本机交付
 

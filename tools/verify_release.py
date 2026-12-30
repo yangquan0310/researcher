@@ -13,7 +13,8 @@ import time
 from tempfile import TemporaryDirectory
 
 from build_release import source_files
-from release_common import (ROOT, check_wheel, filenames, plugin_source, require,
+from stage_plugin import write_market
+from release_common import (MARKET, ROOT, check_wheel, filenames, plugin_source, require,
                             verified_release, versions)
 
 
@@ -79,6 +80,8 @@ def main() -> None:
     tmp = TemporaryDirectory(prefix="researcher-install-")
     try:
         work = Path(tmp.name)
+        if args.codex:
+            write_market(work / "market", files[MARKET], plugin)
         package = work / filenames(version_file)[0]
         package.write_bytes(wheel)
         for mcp in (False, True):

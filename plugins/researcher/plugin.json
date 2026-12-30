@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "researcher",
-  "version": "0.3.0-beta.2",
+  "version": "0.3.0-beta.3",
   "description": "检索中英文论文，核验来源，建立科研 wiki 并整理本地笔记。可选接入 Zotero。",
   "keywords": [
     "research",
@@ -13,13 +13,14 @@
   ],
   "extensions": {
     "com.openai": {
+      "onboardingSkill": "./skills/researcher-setup/SKILL.md",
       "interface": {
         "displayName": "Researcher",
         "shortDescription": "检索文献、核验来源与管理科研笔记",
-        "longDescription": "通过万方、Semantic Scholar 和 arXiv 检索论文，核验原文并整理科研笔记。本地 CLI 可初始化 wiki、新建和查询 Markdown 笔记。MCP 提供只读检索和检查工具，可选用 Zotero 预览同步。请在本机安装配套的 CLI 与 MCP 服务。",
+        "longDescription": "从万方、Semantic Scholar 和 arXiv 检索论文，核验原文，整理 Markdown 笔记并起草综述。首次使用请运行 Researcher 首次设置，检查本机 CLI 和 MCP 服务。Zotero、Obsidian 和 gbrain 按需接入。",
         "category": "Scientific Research",
         "defaultPrompt": [
-          "检索与工作记忆有关的论文，列出可核验的文献标识。",
+          "只用 arXiv 检索 5 篇检索增强生成的论文，列出可核验的文献标识。",
           "检查科研知识库中的断链和缺失字段。",
           "预览 Zotero 条目与对应来源页之间的属性差异。"
         ],

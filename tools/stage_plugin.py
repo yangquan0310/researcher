@@ -10,12 +10,26 @@ from tempfile import TemporaryDirectory
 
 if __package__:
     from .build_release import source_files
-    from .release_common import (MARKET, PLUGIN_DIR, ROOT, check_market, check_wheel,
+    from .release_common import (MARKET, PLUGIN_DIR, PLUGIN_FILES, ROOT, check_market, check_wheel,
                                  local_path, plugin_source, require, verified_release)
 else:
     from build_release import source_files
-    from release_common import (MARKET, PLUGIN_DIR, ROOT, check_market, check_wheel,
+    from release_common import (MARKET, PLUGIN_DIR, PLUGIN_FILES, ROOT, check_market, check_wheel,
                                 local_path, plugin_source, require, verified_release)
+
+
+def write_market(root: Path, manifest: bytes, plugin: dict[str, bytes]) -> None:
+    """只展开已核验的市场清单和归档成员，不从工作区复制文件。"""
+    require(plugin.keys() == PLUGIN_FILES, "插件文件与允许清单不一致")
+    root.mkdir(mode=0o700)
+    config = root / MARKET
+    config.parent.mkdir(parents=True)
+    config.write_bytes(manifest)
+    for path, data in plugin.items():
+        out = root / PLUGIN_DIR / path
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with out.open("xb") as stream:
+            stream.write(data)
 
 
 def stage(release: Path, target: Path) -> None:
@@ -31,14 +45,7 @@ def stage(release: Path, target: Path) -> None:
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".researcher-", dir=destination.parent) as temp:
         pending = Path(temp) / "marketplace"
-        config = pending / MARKET
-        config.parent.mkdir(parents=True)
-        config.write_bytes((json.dumps(market, ensure_ascii=False, indent=2) + "\n").encode())
-        for path, content in files.items():
-            out = pending / PLUGIN_DIR / path
-            out.parent.mkdir(parents=True, exist_ok=True)
-            with out.open("xb") as stream:
-                stream.write(content)
+        write_market(pending, (json.dumps(market, ensure_ascii=False, indent=2) + "\n").encode(), files)
         require(not os.path.lexists(destination), "目标已存在")
         pending.rename(destination)
     print(f"已核验并展开 {len(files)} 个插件文件，市场标识为 researcher-local")
