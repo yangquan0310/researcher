@@ -2,6 +2,10 @@
 
 `researcher` 是一个面向科研知识库管理的多平台技能仓库。它将文献检索、本地 wiki 知识库管理、Zotero 同步、WebDAV 附件传递、gbrain RAG 检索与 Quarto 论文排版组织为一套可追溯的科研工作流，用于处理研究过程中常见的资料发现、证据归档、笔记关联、知识查询与写作交付问题。
 
+## 方案 C 开发与安全约定
+
+本轮以独立 CLI 和本地 MCP 共享业务逻辑，Skill 随插件分发。实施前先阅读[安全规范](SECURITY.md)、[架构展望](docs/roadmap.md)和[开发计划](PLANS.md)。开发使用隔离工作树，发布包按文件清单从已提交版本生成。用户设置和凭据存放在 `~/.researcher/`，wiki 保持原位。
+
 ## 能力边界
 
 - 外部检索：通过 Jina、Exa、Tavily MCP 发现网页与研究线索，通过万方、Semantic Scholar 和 arXiv 检索学术文献。

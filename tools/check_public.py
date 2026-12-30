@@ -1,0 +1,91 @@
+"""核对可提交文件的路径和高风险文本。只报告规则、相对路径和行号。"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from pathlib import Path, PurePosixPath
+
+ROOT = Path(__file__).resolve().parents[1]
+PRIVATE_DIRS = {
+    ".git", ".researcher", ".worktree", "__pycache__", ".pytest_cache", ".mypy_cache",
+    ".ruff_cache", ".venv", "venv", "node_modules", "raw", "wiki", "reports",
+}
+PRIVATE_SUFFIXES = {
+    ".pyc", ".pyo", ".env", ".pem", ".key", ".p12", ".pfx", ".log", ".kdbx", ".db",
+    ".sqlite", ".sqlite3", ".pdf", ".zip", ".whl", ".exe", ".dll",
+}
+RULES = {
+    "本机用户路径": re.compile(r"(?i)(?:\b[A-Z]:[\\/]+Users[\\/]+|/(?:Users|home)/)[\w.-]+[\\/]"),
+    "私钥": re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
+    "密钥格式": re.compile(r"(?:gh[pours]_[A-Za-z0-9_]{28,}|github_pat_[A-Za-z0-9_]{25,}|sk-[A-Za-z0-9_-]{24,}|AKIA[A-Z0-9]{16})"),
+    "认证链接": re.compile(r"(?i)https?://[^\s/@:]+:[^\s/@]+@(?!(?:[\w.-]+\.)?example\.(?:test|org|com|net)(?=[:/?#]|$))"),
+    "硬编码凭据": re.compile(
+        r"""(?i)(?:api[_-]?key|app[_-]?key|password|authorization|access[_-]?token|client[_-]?secret)["']?\s*[:=]\s*["'](?:Bearer )?[A-Za-z0-9+_/.=-]{20,}["']"""
+    ),
+}
+
+
+def check_bytes(name: str, data: bytes) -> list[str]:
+    path = PurePosixPath(name)
+    if (not name or "\\" in name or ":" in name or path.is_absolute() or ".." in path.parts
+            or path.as_posix() != name or any(p.lower() in PRIVATE_DIRS for p in path.parts)
+            or path.name.lower().startswith(".env") or path.suffix.lower() in PRIVATE_SUFFIXES):
+        return [f"{name}：受限或异常路径"]
+    if path.suffix.lower() in {".png", ".jpg", ".webp"}:
+        if len(data) > 5 * 1024 * 1024:
+            return [f"{name}：资源过大"]
+        return []
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return [f"{name}：未登记的二进制文件"]
+    if "\x00" in text:
+        return [f"{name}：文件含空字节"]
+    if path.parts[:1] == ("test",):
+        for fixture in ("TEST-PASSWORD-NOT-REAL", "process-deepseek-secret"):
+            text = text.replace(f'"{fixture}"', '"fixture"')
+    return [
+        f"{name} 第 {index} 行：{label}"
+        for index, line in enumerate(text.splitlines(), 1)
+        for label, pattern in RULES.items() if pattern.search(line)
+    ]
+
+
+def check_index() -> list[str]:
+    # 从索引取内容，未暂存的本机文件及忽略项不参与检查。
+    entries = subprocess.check_output(["git", "ls-files", "--stage", "-z"], cwd=ROOT).split(b"\0")
+    files = []
+    errors = []
+    for entry in filter(None, entries):
+        head, raw = entry.split(b"\t", 1)
+        mode, oid, stage = head.split()
+        name = raw.decode("utf-8")
+        if mode not in (b"100644", b"100755") or stage != b"0" or name.startswith(("dist/", "build/")):
+            errors.append(f"{name}：禁止提交链接、冲突或生成物")
+            continue
+        files.append((oid, name))
+    data = subprocess.check_output(["git", "cat-file", "--batch"], cwd=ROOT, input=b"".join(
+        oid + b"\n" for oid, _ in files
+    ))
+    for oid, name in files:
+        head, _, data = data.partition(b"\n")
+        fields = head.split()
+        if len(fields) != 3 or fields[:2] != [oid, b"blob"]:
+            raise RuntimeError("读取 Git 文件失败")
+        size = int(fields[2])
+        errors.extend(check_bytes(name, data[:size]))
+        data = data[size + 1:]
+    return errors
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.parse_args()
+    problems = check_index()
+    if problems:
+        print("\n".join(problems), file=sys.stderr)
+        sys.exit(1)
+    print("Git 索引的公开文件检查通过")
