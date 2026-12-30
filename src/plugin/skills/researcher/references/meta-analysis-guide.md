@@ -210,7 +210,7 @@ nocite: | @Study1, @Study2
 | 括号引用 | `[@Author2020]` | (Author et al., 2020) |
 | 多引用 | `[@Author2020; @Author2021]` | (Author et al., 2020; Author et al., 2021) |
 | 叙事引用 | `@Author2020` | Author et al. (2020) |
-| 同作者多文献 | `[@Author2020, @Author2020b]` | (Author et al., 2020, 2020b) |
+| 同作者多文献 | `[@Author2020a; @Author2020b]` | (Author et al., 2020a, 2020b) |
 
 ---
 

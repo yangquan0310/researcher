@@ -1,10 +1,9 @@
-# PRISMA Systematic Review SOP（v5.21.0 新增）
+# 系统综述与 PRISMA 记录流程
 
 > 来源：吸收 Academic Research Skills（ARS）Deep Research 的 13-agent + Socratic + PRISMA 思路  
-> 用途：当用户需要系统综述（区别于快速综述/narrative review）时调用  
-> 落地：将检索留痕写入 `reports/`，将多来源证据综合写入 `syntheses/`；单篇研究仍保留在 `sources/`。
-
-> ⚠️ **本 SOP 是 agent 流程级，无对应 Python 实现**——9 阶段由 Codex 结合检索、Zotero、PDF、wiki 与人工判断完成。`researcher` 仅公开 search / manage 辅助能力，PRISMA 流程质量靠证据链和人工判断。
+> 本页是系统综述的工作指南。Researcher 可检索候选文献、查询与管理本地笔记。筛选、证据评级和综合判断由研究者完成。Zotero、PDF 提取工具与可视化工具按需使用。
+>
+> 使用 wiki 时，把检索记录放入 `reports/`，单篇研究放入 `sources/`，多来源证据综合放入 `syntheses/`。
 
 ---
 
@@ -37,16 +36,17 @@
 
 | 数据源 | 工具 | 输出 |
 |---|---|---|
-| Semantic Scholar | `researcher search --keyword "<query>" --source semantic_scholar` | 候选文献 |
-| Google Scholar / CNKI | 候选发现渠道 | 需要人工核验元数据 |
+| 万方 | `researcher search --keyword "<检索词>" --source wanfang`，需配置 `WFDATA_APP_KEY` | 中文候选文献 |
+| Semantic Scholar | `researcher search --keyword "<query>" --source semantic_scholar`，需配置 `SEMANTIC_SCHOLAR_API_KEY` | 候选文献 |
 | arXiv | `researcher search --keyword "<query>" --source arxiv` | 预印本候选 |
-| Zotero 库 | Zotero Web API | 已收录文献核对 |
+| 其他数据库 | 按研究方案通过各自的检索入口查询 | 另行核验题录 |
+| Zotero 库（可选） | 已配置 Zotero Web API 时可核对已有文献 | 在库条目 |
 
-**输出**：自行保存 `search` 返回的 JSON 与检索日期、查询式和数据源；筛选表由人工在项目工作区维护。`search` 不写入 wiki。
+将示例中的检索词替换为实际查询。逐源记录检索式、日期、限制条件、返回数量与去重过程。`search` 将结果输出为 JSON，不自动写入 wiki。保存脱敏的检索记录，并区分实际返回条数和数据库总命中数。
 
 ### Stage 3：去重 + 标题/摘要筛选
 
-- **去重**：DOI + title fuzzy match
+- **去重**：Researcher 按 DOI、来源内文献标识或规范化题名依次选用去重依据。跨批次记录和相似题名仍需人工比对。
 - **筛选标准**：标题/摘要是否符合 PICO
 - **记录**：每个排除的 paper 必须有**排除理由**
 
@@ -54,7 +54,7 @@
 
 ### Stage 4：全文筛选
 
-- 读全文（PDF → markdown via markitdown）
+- 核读取得的全文，必要时借助外部工具提取文本，并回到原件核对
 - 二次筛选：研究设计/样本量/方法学质量
 - 排除理由：非原始研究/无对照组/数据不全/语言不符
 
@@ -62,7 +62,7 @@
 
 ### Stage 5：数据抽取
 
-按 PRISMA-Data 模板抽：
+为每项研究记录以下信息。
 - 作者/年份/国家
 - 研究设计（RCT/队列/横断面…）
 - 样本量
@@ -117,14 +117,14 @@ Records from   Records after  Full-text   Studies in
 
 | 阶段 | 用什么模块 |
 |---|---|
-| 1 PICO | `wiki/concepts/` 手写 + 模板 |
-| 2 检索 | `researcher search --keyword "<query>"`，每次记录查询式与数据源 |
-| 3 筛选 | 人工筛选；使用 Zotero Web API 和 `manage list` 交叉核对 |
-| 4 全文 | 使用 Zotero 插件定位 PDF，使用 PDF/文档技能提取全文 |
-| 5-6 抽取 | 人工 + `wiki/sources/<id>.md` YAML 字段 |
-| 7 流程图 | mermaid + 模板 |
-| 8 综合 | Codex 撰写证据综合；APA 核验走 `apa7-standards.md` |
-| 9 GRADE | 模板 + 人工评级 |
+| 1 PICO | 在 `concepts/` 记录研究问题及各要素 |
+| 2 检索 | 按第 2 阶段的单源命令检索，逐次保存查询与结果 |
+| 3 筛选 | 人工核对纳排标准。可用 `researcher manage list` 查看本地来源页 |
+| 4 全文 | 核对 `raw/` 中的原件。启用 Zotero 时也可从已绑定的条目定位附件 |
+| 5–6 提取与评价 | 按[来源页结构](note-structure-guide.md)记录单篇证据，汇总提取表和偏倚判断 |
+| 7 流程图 | 对照各阶段记录填写流程图中的实际计数 |
+| 8 综合 | 整理证据，适用时按 [APA 7 清单](apa7-standards.md)核验引用 |
+| 9 GRADE | 按结局人工评级并记录依据 |
 
 ---
 
@@ -161,5 +161,4 @@ wiki/
 
 ---
 
-*最后更新：2026-06-22 v5.21.0*  
 *来源借鉴：ARS Deep Research（Imbad0202/academic-research-skills）*

@@ -1,13 +1,13 @@
 # Source 笔记结构指南
 
-本页是写作提示；实际目录、YAML 必填字段、题录行序与交叉引用位置以 wiki 根目录 `AGENTS.md` 为准。
+一页整理一个来源。本地 Markdown 来源页可以独立使用，无需安装 Zotero、Obsidian 或 gbrain。实际目录、题录行序与交叉引用位置以当前 wiki 根目录的 `AGENTS.md` 为准。
 
 ## 固定结构
 
 单篇 source 依次使用 `## 题录`、`## 一句话总结`、`## 关键内容`、`## 待确认`、`## 相关链接`。不另建“基本信息”“科学问题”“研究方法”“主要发现”或“结果解释”等同级章节；这些问题在 `关键内容` 中按证据选择性回答。
 
-- YAML 公共字段为 `title`、`pageType`、`id`、`createdAt`、`updatedAt`；学术来源另有唯一有效的 `zotero_item_key` 和 `zotero_type`。实际核读原文后才填写 `raw_path`。
-- `题录` 按出版方/Zotero 核验标题、作者、年份、出处和适用的卷期页码、标识符。Zotero item key 只放 YAML，不写进题录标识码。
+- YAML 公共字段为 `title`、`pageType`、`id`、`createdAt`、`updatedAt`。来源页使用 `pageType: source`。下载或核读原文后，在 `raw/` 保留实际版本，并将其相对路径写入 `raw_path`。
+- `题录` 依据原文或出版方记录核验标题、作者、年份、出处、卷期页码和标识符。未启用 Zotero 时，保留可核查的证据链接和文献标识符，省略 Zotero 绑定字段。
 - `一句话总结` 用 1–2 句概括该来源最重要的判断，不复述完整摘要。
 - `关键内容` 只保留 3–7 条可追溯的发现、方法或论点；摘要层证据不能写成已核读全文。
 - `待确认` 写具体事实疑点或证据不足；没有待确认项可以留空。
@@ -20,4 +20,10 @@
 - 理论或方法论文：记录核心概念、论证或方法贡献和适用边界；不套用不适用的样本/统计模板。
 - 图书、软件、数据集或非学术技术来源：按自身证据记录责任者、版本、功能/观点与限制，并明确来源性质；不伪造论文式实验字段。
 
-跨来源比较、共识和研究空白写入 `syntheses/`，不写进单篇 source。`manage pull/push` 仅对齐已唯一绑定的 Zotero item 与 source YAML 的映射属性，不传输正文或 Zotero 子笔记。
+跨来源比较、共识和研究空白写入 `syntheses/`。
+
+## 可选的 Zotero 同步
+
+启用同步后，学术来源页与 Zotero 顶层条目一一绑定。在 YAML 中填写 `zotero_item_key` 和内容类型 `zotero_type`。条目键只用于绑定，不列入题录的文献标识符。
+
+`researcher manage pull` 从 Zotero 对齐来源页的映射属性。`researcher manage push` 将已核实且获准修改的映射属性写回 Zotero。两者都需要 Zotero Web API 配置，默认预览，确认写入时再加 `--yes`。正文、子笔记和附件不参与属性同步。具体参数见[管理命令参考](manage-tool-reference.md)。

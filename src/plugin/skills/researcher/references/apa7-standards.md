@@ -1,8 +1,7 @@
-# APA 7 Citation Checklist（v5.21.0 新增）
+# APA 7 引用检查清单
 
 > 来源：吸收通用 APA 7 规范 + Nature-skills citation 严格核验思路  
-> 用途：综述、论文或报告输出 / quarto 编译前 / 投稿前运行这个 checklist  
-> 配合 quarto 编译前人工核验（v5.21.2 已删除 hooks/quarto-cite-audit.md）
+> 综述、论文或报告完成后逐项核对。使用 Quarto 的项目在渲染后还需检查引文和参考文献的实际显示效果。
 
 ---
 
@@ -17,7 +16,7 @@
 | 3+ 位作者 | Smith et al. (2020) | Smith et al. (2020) |
 | 团体作者 | American Psychological Association (2020) | APA (2020) |
 | 无作者 | Title (Year) | Title (Year) |
-| 多文献 | (Smith, 2020; Jones, 2019) | - |
+| 多文献 | (Jones, 2019; Smith, 2020) | - |
 | 直接引用 | (Smith, 2020, p. 23) | - |
 
 ### 特殊位置
@@ -93,7 +92,7 @@ https://URL
 | 11 | 同作者同年用 a/b 区分（2020a, 2020b）| |
 | 12 | 经典著作用 (Aristotle, trans. 1932) 格式 | |
 | 13 | 通讯/私信用（personal communication, Month Day, Year）| |
-| 14 | 引用无 "et al." 在 reference list（必须列全名）| |
+| 14 | 文末作者按第 18 项等规则列出，勿沿用正文的 et al. 简写 | |
 | 15 | 没有 "in press" / "submitted" 漏标 | |
 
 ### B. Reference List（25 项）
@@ -140,7 +139,7 @@ https://URL
 | 41 | 标题层一致（一律 Title Case 或 Sentence case）| |
 | 42 | 缩写首次给全称（LTP, long-term potentiation）| |
 | 43 | 数字格式（< 100 用 word，> 100 用数字）| |
-| 44 | 统计量格式：t(28) = 2.34, p = .013（小 p 加 0）| |
+| 44 | 核对统计量和 p 值的小数格式，例如 `p = .013` | |
 | 45 | 希腊字母用符号不用字母名（α 不是 alpha）| |
 | 46 | et al. 后有逗号（Smith et al., 2020）| |
 | 47 | 引号格式（美式双引号，英式单引号）| |
@@ -150,10 +149,11 @@ https://URL
 
 ---
 
-## 🔧 自动化辅助脚本
+## 可选的 Python 检查示例
+
+下面的独立示例只提示可疑的括号引用。需逐项核对原文和文献表，Researcher CLI 不会运行此示例。
 
 ```python
-# 简单 grep 辅助
 import re
 
 def check_apa7_intext(text: str) -> list:
@@ -162,8 +162,8 @@ def check_apa7_intext(text: str) -> list:
     # 找 (Author, Year) 模式
     cites = re.findall(r'\(([^)]+,\s*\d{4}[a-z]?)\)', text)
     for c in cites:
-        # 检查 Author 和 Year 间有空格
-        if ',' not in c.split(';')[0]:
+        # 检查分号分隔的各条引文中，作者与年份之间是否缺少空格
+        if any(not re.search(r',\s+\d{4}[a-z]?$', part.strip()) for part in c.split(';')):
             issues.append(f'格式可疑: ({c})')
         # 检查多文献是否按字母排
         if ';' in c:
@@ -180,7 +180,7 @@ def check_apa7_intext(text: str) -> list:
 | 不要做 | 原因 |
 |--------|------|
 | ❌ 不要把 APA 7 套到非 APA 期刊 | 期刊有自家格式（如 Vancouver / AMA）|
-| ❌ 不要把"et al." 用于 reference list | reference list 必须列全部作者 |
+| ❌ 不要把正文的 et al. 简写直接带入参考文献表 | 按作者人数核对署名，见第 18 项 |
 | ❌ 不要直接引用超过 40 字 | 改 paraphrasing |
 | ❌ 不要混用 APA 6 和 7 规则 | 必须全用 7 |
 
@@ -195,5 +195,4 @@ def check_apa7_intext(text: str) -> list:
 
 ---
 
-*最后更新：2026-06-22 v5.21.0*  
 *来源借鉴：通用 APA 7 + Nature-skills citation*

@@ -3,8 +3,7 @@
 > **2026-06-12 实战沉淀**。心理学叙述性综述（Narrative Review / Narrative Synthesis in Psychology）是用**叙述性**方法（文字+表格）综合某一研究主题的原始文献，**不**做定量合并（不做 meta-analysis）。
 > **报告规范**：APA 7 Publication Manual（Chapter 3: Journal Article Reporting Standards）+ APA 7 文献综述原则。
 > 心理学叙述性综述遵循心理学领域的文献综述传统，以 APA 7th 为报告标准。
-> **质量评估**（可选）：SANRA scale（Baethge 2019, *PLOS Medicine*）。
-> **记住**：心理学叙述性综述是心理学的文献综合传统，与元分析、元分析**不**同。APA 7 文献综述结构是心理学领域的标准。
+> **质量评估**（可选）：SANRA scale（Baethge 等，2019，*Research Integrity and Peer Review*）。
 
 ---
 
@@ -155,7 +154,7 @@ format:
 
 ## SANRA Scale（质量评估工具，可选）
 
-> **SANRA**（Baethge 2019, *PLOS Medicine*）是**叙述性综述质量评估**的 6 项工具，可用于自检或审稿。
+> **SANRA**（Baethge 等，2019，*Research Integrity and Peer Review*）是**叙述性综述质量评估**的 6 项工具，可用于自检或审稿。
 
 | # | 项目 |
 |---|------|
@@ -177,7 +176,7 @@ format:
 | 括号引用 | `[@Author2020]` | (Author et al., 2020) |
 | 多引用 | `[@Author2020; @Author2021]` | (Author et al., 2020; Author et al., 2021) |
 | 叙事引用 | `@Author2020` | Author et al. (2020) |
-| 同一作者多文献 | `[@Author2020, @Author2020b]` | (Author et al., 2020, 2020b) |
+| 同一作者多文献 | `[@Author2020a; @Author2020b]` | (Author et al., 2020a, 2020b) |
 
 **错误**：❌ `(Author, 2020)` — citeproc 不处理。
 

@@ -1,19 +1,9 @@
-# Data Availability Statement 模板（v5.21.0 新增）
+# 数据可用性声明模板
 
 > 来源：吸收 Nature-skills（Yuan1z0825/nature-skills）nature-data + FAIR 原则  
-> 用途：投稿前自动生成符合 Nature / Cell / Science 标准的 Data Availability Statement  
-> 触发：论文或综述进入终稿检查 → 走"生成 DAS"步骤
+> 投稿前按目标期刊要求和实际共享条件，选择适用的英文范例。本文供起草和核验，Researcher 不会自动生成声明或发布数据。
 
----
-
-## 🎯 为什么需要？
-
-Nature 系列期刊强制要求 **Data Availability Statement (DAS)**：
-- 数据是否公开
-- 公开在哪（DOI / accession ID）
-- 是否有访问限制
-
-研究助手 v5.20.0 之前**没有自动生成 DAS**，用户投稿前要手写。
+先核对数据是否公开、存放位置、访问限制和代码共享情况。将下列占位符替换为已核实的信息，只有获得授权后才能承诺共享方式和办理时限。
 
 ---
 
@@ -45,7 +35,7 @@ with researchers who provide a methodologically sound proposal.
 
 **Restrictions**：Participant privacy / GDPR / IRB restrictions  
 **Access procedure**：Apply via [email/link] + data access agreement  
-**Time frame**：Response within 30 days; data shared within 90 days
+**Time frame**: [Approved response and sharing timelines]
 ```
 
 ### 模板 C：第三方数据
@@ -76,11 +66,11 @@ reference list.
 
 ---
 
-## 🔧 集成到 research-assistant
+## 起草与核验
 
-### 自动生成 DAS 的 4 步
+以下命令使用外部工具 `grep`，文件名替换为实际稿件名。
 
-1. **扫描 manuscript**
+1. **检查稿件和补充文件**
    ```bash
    grep -E "^(figure|fig\.|table|tab\.)" manuscript.md | head
    grep -E "\.csv|\.tsv|\.json|\.xlsx" manuscript.md
@@ -93,9 +83,7 @@ reference list.
 
 3. **匹配模板（A/B/C/D）**
 
-4. **写入 manuscript 末尾**
-   - 位置：`## Data Availability` 在 Acknowledgments 之前
-   - Word count：50-200 字（Nature 偏好 100-150）
+4. **按目标期刊的栏目位置和篇幅要求写入稿件**
 
 ---
 
@@ -108,7 +96,7 @@ reference list.
 | 提供了 contact email 或申请链接？ | |
 | 提到了伦理 / GDPR / IRB（如适用）？ | |
 | 引用格式符合目标期刊？ | |
-| 长度 50-200 字？ | |
+| 篇幅符合目标期刊要求？ | |
 | 与 supplementary files 一致？ | |
 | Code availability 单独列？ | |
 
@@ -118,7 +106,7 @@ reference list.
 
 | 反例 ❌ | 正例 ✅ | 改了什么 |
 |--------|--------|---------|
-| 数据可向作者索取。 | 数据可向通讯作者索取（email@example.com）。30 天内回复合理申请，签署数据访问协议后 90 天内共享。 | 加 contact + 时间承诺 |
+| 数据可向作者索取。 | 请向通讯作者（[联系邮箱]）提出申请。我们将在[获批的回复时限]内答复，获准访问并签署协议后，在[获批的共享时限]内提供数据。 | 补充联系方式和获批时限 |
 | 数据都公开了。 | 所有数据可在 Zenodo 公开访问（DOI: 10.5281/zenodo.XXXXXXX）。 | 加具体 DOI |
 | 用了 public dataset。 | 本研究使用了 [DATASET NAME] 数据（[PROVIDER] 提供）。因许可协议，无法公开共享。研究人员可通过 [申请链接] 申请访问。 | 加限制说明 + 申请路径 |
 
@@ -144,5 +132,4 @@ reference list.
 
 ---
 
-*最后更新：2026-06-22 v5.21.0*  
 *来源借鉴：Nature-skills nature-data*
