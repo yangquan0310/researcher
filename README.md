@@ -9,7 +9,7 @@
 ## 基础功能与可选扩展
 
 - 文献检索直接访问所选来源。显式选择 arXiv 只需联网，万方和 Semantic Scholar 分别使用各自的密钥。需要补充网页线索时可选用 Jina、Exa 或 Tavily。
-- 本地知识库管理：通过 Zotero Web API 读取条目、笔记与全文索引，并对齐已绑定 source 的条目属性；维护 `wiki/` 下的来源、综合笔记、概念、实体、报告和原始附件。
+- 本地知识库管理覆盖来源页、综合笔记、概念、实体、报告和原始材料。启用 Zotero 后可读取条目和全文索引，并对齐已绑定来源页的属性。
 - 附件传递：坚果云通过 HTTPS WebDAV 传递普通文件，并保存 Zotero 存储型附件的 `.zip/.prop` 包；下载统一保存至 `wiki/raw/`。
 - `manage write` 创建本地 Markdown，`manage query` 直接查找或读取文件。可选用 Obsidian 编辑笔记和维护属性、标签与链接。
 - RAG：通过 gbrain 的 MCP 或 CLI 入口生成 embedding，执行关键词检索、混合 RAG 查询与结构信息提取。
