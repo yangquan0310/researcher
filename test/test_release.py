@@ -136,6 +136,15 @@ def test_release_versions():
             release.versions(json.dumps({**metadata, key: value}).encode())
 
 
+def test_source_tree_contains_only_package_and_plugin_inputs():
+    actual = {p.relative_to(release.ROOT).as_posix() for p in (release.ROOT / "src").rglob("*")
+              if p.is_file() and "__pycache__" not in p.parts}
+    expected = release.PY_FILES | set(release.PACKAGE_DATA) | {
+        "src/plugin/" + name for name in release.PLUGIN_FILES
+    }
+    assert actual == expected
+
+
 def test_drift_in_locks_blocks_release(monkeypatch):
     baseline = "a" * 40
     data = json.dumps({**json.loads((release.ROOT / "src/VERSION.json").read_bytes()), "source_commit": baseline}).encode()

@@ -1,6 +1,6 @@
 # Researcher 用户配置
 
-独立 CLI 和本地 MCP 共用一套配置。安装 Python 包后直接运行 `researcher` 或 `python -m researcher`。两种运行方式都不调用 uv，也不要求安装 Skill。开发时可通过 `python src/scripts/main.py` 调用同一个入口。
+独立 CLI 和本地 MCP 共用一套配置。安装 Python 包后直接运行 `researcher` 或 `python -m researcher`。两种运行方式都不调用 uv，也不要求安装 Skill。
 
 ## 初始化
 
