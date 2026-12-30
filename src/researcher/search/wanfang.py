@@ -132,11 +132,9 @@ class WanfangSearcher(BaseSearcher):
     """用万方应用密钥访问指定接口，禁止自动重定向及隐式的详情请求。"""
 
     name = "wanfang"
-    API_URL = "https://api.wfdata.com"
 
     def __init__(self, cfg: dict):
         super().__init__(cfg)
-        self.settings = cfg.get("search", cfg).get(self.name, {})
         self.session = requests.Session()
 
     @property
@@ -159,7 +157,7 @@ class WanfangSearcher(BaseSearcher):
             raise ValueError("search.wanfang.timeout 须为正数")
         try:
             response = self.session.post(
-                self.API_URL + path, json=payload, headers={"X-App-Key": key},
+                self.api_url + path, json=payload, headers={"X-App-Key": key},
                 timeout=timeout, allow_redirects=False,
             )
         except requests.RequestException:

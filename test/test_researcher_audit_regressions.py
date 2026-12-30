@@ -1000,7 +1000,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 "webdav": {
                     "url": "https://dav.example/dav",
                     "username": "TEST-USER-NOT-REAL",
-                    "password": "TEST-PASSWORD-NOT-REAL",
+                    "password": "TEST-PASS-NOT-REAL",
                 },
             })
             requests = []
@@ -1103,7 +1103,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             "webdav": {
                 "url": "https://dav.example/dav",
                 "username": "TEST-USER-NOT-REAL",
-                "password": "TEST-PASSWORD-NOT-REAL",
+                "password": "TEST-PASS-NOT-REAL",
             },
         })
 
@@ -1112,7 +1112,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         handler = next(h for h in opener.handlers if isinstance(h, urllib.request.HTTPBasicAuthHandler))
         self.assertEqual(
             handler.passwd.find_user_password(None, "https://dav.example/dav/raw/paper.pdf"),
-            ("TEST-USER-NOT-REAL", "TEST-PASSWORD-NOT-REAL"),
+            ("TEST-USER-NOT-REAL", "TEST-PASS-NOT-REAL"),
         )
         self.assertEqual(handler.passwd.find_user_password(None, "https://attacker.example/paper.pdf"), (None, None))
         self.assertIsNone(manager._remote_url_auth_opener("https://dav.example/dav-elsewhere/paper.pdf"))
@@ -1198,11 +1198,10 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "raw").mkdir()
-            manager = AttachmentManager({"webdav": {"url": "https://dav.example/"}})
+            manager = AttachmentManager({"wiki_root": str(root), "webdav": {"url": "https://dav.example/"}})
             attachment = {"key": "ATTACH01", "data": {"filename": "paper.pdf"}}
 
             with (
-                patch("researcher.manage.attachments.WIKI_ROOT", root),
                 patch.object(manager, "_zotero_attachment", return_value=attachment),
                 patch.object(manager, "_webdav_get", return_value=None),
             ):

@@ -3,8 +3,6 @@
 - config()               加载模块配置和私有环境变量
 - frontmatter(content)   拆 (metadata, body)
 - field(content, key)    提取单字段
-
-WIKI_* 路径常量：所有模块共享 wiki 后端路径。
 """
 
 from __future__ import annotations
@@ -13,30 +11,16 @@ import os
 import re
 from pathlib import Path
 
-from . import DATA_DIR
+from ._settings import DEFAULTS
 from .configuration import config, load_local_env
 
 
-# ─── 路径常量 ────────────────────────────────────────
-
-WIKI_ROOT = Path(os.environ.get("WIKI_ROOT", str(Path.home() / ".agents" / "wiki"))).expanduser()
-WIKI_SOURCES = WIKI_ROOT / "sources"
-WIKI_SYNTHESES = WIKI_ROOT / "syntheses"
-WIKI_CONCEPTS = WIKI_ROOT / "concepts"
-WIKI_REPORTS = WIKI_ROOT / "reports"
-WIKI_RAW_PAPERS = WIKI_ROOT / "raw" / "papers"
-_SKILL_ROOT = DATA_DIR
-
-
-def ensure_wiki_dirs():
-    """确保 wiki 所有目录存在"""
-    raw_root = WIKI_ROOT / "raw"
-    for d in [
-        WIKI_SOURCES, WIKI_SYNTHESES, WIKI_CONCEPTS, WIKI_REPORTS,
-        WIKI_RAW_PAPERS, raw_root / "articles", raw_root / "books",
-        raw_root / "notes", raw_root / "assets",
-    ]:
-        d.mkdir(parents=True, exist_ok=True)
+def wiki_root(cfg: dict) -> Path:
+    """完整配置已合并私有设置，直接调用模块时仍支持传入管理子配置。"""
+    value = cfg.get("manage", cfg).get("wiki_root")
+    if not value or str(value).startswith("${"):
+        value = os.environ.get("WIKI_ROOT", DEFAULTS["manage"]["wiki_root"])
+    return Path(value).expanduser().absolute()
 
 
 # ─── frontmatter ─────────────────────────────────────

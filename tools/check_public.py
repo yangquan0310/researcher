@@ -56,9 +56,6 @@ def check_bytes(name: str, data: bytes) -> list[str]:
         return [f"{name}：未登记的二进制文件"]
     if "\x00" in text:
         return [f"{name}：文件含空字节"]
-    if path.parts[:1] == ("test",):
-        for fixture in ("TEST-PASSWORD-NOT-REAL", "process-deepseek-secret"):
-            text = text.replace(f'"{fixture}"', '"fixture"')
     return [
         f"{name} 第 {index} 行：{label}"
         for index, line in enumerate(text.splitlines(), 1)

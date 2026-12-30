@@ -18,19 +18,11 @@ class SemanticScholarSearcher(BaseSearcher):
 
     name = "semantic_scholar"
 
-    SEARCH_URL = "https://api.semanticscholar.org/graph/v1/paper/search"
-    BATCH_URL = "https://api.semanticscholar.org/graph/v1/paper/batch"
-    FIELDS = (
-        "paperId,authors,year,title,venue,citationCount,"
-        "journal,externalIds,url,abstract"
-    )
-
     def __init__(self, cfg: dict):
         super().__init__(cfg)
-        sem_cfg = cfg.get("search", cfg).get("semantic_scholar", {})
-        self.request_interval = sem_cfg.get("request_interval", 0.5)
-        self.api_key = str(sem_cfg.get("api_key") or "").strip()
-        self.fields = sem_cfg.get("fields", self.FIELDS)
+        self.request_interval = self.settings["request_interval"]
+        self.api_key = str(self.settings.get("api_key") or "").strip()
+        self.fields = self.settings["fields"]
 
         self.session = requests.Session()
         self.session.headers.update({"Accept": "application/json"})
@@ -50,7 +42,7 @@ class SemanticScholarSearcher(BaseSearcher):
             title / author / venue / doi: 暂未直接用（SemSch API 主要支持 keyword + year）
         """
         keyword = kwargs.get("keyword", "")
-        limit = kwargs.get("limit", 20)
+        limit = kwargs.get("limit", self.default_limit)
         year_min = kwargs.get("year_min")
         year_max = kwargs.get("year_max")
         if not keyword:
@@ -71,8 +63,8 @@ class SemanticScholarSearcher(BaseSearcher):
 
         try:
             resp = self.session.get(
-                self.SEARCH_URL, params=params, headers={"x-api-key": self.api_key},
-                timeout=30, allow_redirects=False,
+                self.api_url, params=params, headers={"x-api-key": self.api_key},
+                timeout=self.settings["timeout"], allow_redirects=False,
             )
             if not 200 <= resp.status_code < 300:
                 try:

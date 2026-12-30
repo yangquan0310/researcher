@@ -337,7 +337,7 @@ def test_auth_headers_signatures_paths_and_keys_are_not_exposed(home):
 
 
 def test_redaction_preserves_paper_titles_and_removes_auth_fields():
-    title = "Basic research on social cognition"
+    title = "Basic research on social cognition and bearer tokens"
     item = {"title": title, "Authorization": "Bearer hidden-fixture", "url": "https://example.test/?sig=hidden-fixture"}
     with patch("researcher.main.cmd_search", return_value={"papers": [item]}):
         code, result = execute(["search", "--keyword", "sample"], cfg={})
@@ -352,6 +352,12 @@ def test_redaction_preserves_paper_titles_and_removes_auth_fields():
     "https://example.org/data?X-Amz-Signature=dummy-secret",
     "https://example.org/data?%74oken=dummy-secret",
     "external Bearer dummy-secret",
+    "Bearer token-dummy-secret",
+    "https://example.org/p?X-Amz-Credential=dummy-secret",
+    "https://example.org/p?session_id=dummy-secret",
+    "https://example.org/p?AWSAccessKeyId=dummy-secret",
+    "https://example.org/p?securityToken=dummy-secret",
+    "https://example.org/p?X-Goog-Credential=dummy-secret",
 ])
 def test_success_payload_hides_incidental_authentication(text):
     with patch("researcher.main.cmd_search", return_value={"papers": [{"title": "Basic research", "abstract": text}]}):

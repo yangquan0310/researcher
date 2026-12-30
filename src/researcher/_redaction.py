@@ -8,7 +8,8 @@ from urllib.parse import quote, quote_plus, unquote
 _HIDDEN = "[已隐藏]"
 _PRIVATE = (
     r"(?:authorization|proxy-authorization|cookie|set-cookie|(?:x[-_])?(?:api|app)[-_]?key|"
-    r"(?:access|refresh|auth)[-_]?token|token|password|secret|client[-_]?secret|"
+    r"(?:access|refresh|auth|id|security)[-_]?token|token|password|secret|client[-_]?secret|"
+    r"credential|session[-_]?id|(?:aws|oss)?access[-_]?key(?:[-_]?id)?|googleaccessid|key-pair-id|"
     r"(?:x-amz-)?signature|sig|zotero-api-key|username|library_id)"
 )
 _FIELD = re.compile(rf"(?:[\w-]+[_-])?{_PRIVATE}", re.I)
@@ -22,7 +23,7 @@ _LOCAL = re.compile(r"""(?:[A-Za-z]:[\\/]|\\\\|(?<![\w:/])/(?!/))[^'"\r\n,;]+"""
 _MAIL = re.compile(r"\b[^\s@]+@[^\s@]+\.[^\s@]+\b")
 
 
-_BEARER = re.compile(r"(?i)\bbearer\s+(?!tokens?\b)\S+")
+_BEARER = re.compile(r"(?i)\bbearer\s+(?!tokens?(?:\s|$))\S+")
 _USER_INFO = re.compile(r"(?i)^https?://[^/\s?#]*@")
 
 

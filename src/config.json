@@ -1,15 +1,24 @@
 {
   "search": {
-    "arxiv": {"request_interval": 3.0},
+    "arxiv": {
+      "api_url": "https://export.arxiv.org/api/query",
+      "request_interval": 3.0,
+      "timeout": 30,
+      "rows": 20
+    },
     "wanfang": {
+      "api_url": "https://api.wfdata.com",
       "collections": ["OpenPeriodical"],
       "vector_collections": ["OpenPeriodicalFulltext"],
       "timeout": 30,
       "rows": 20
     },
     "semantic_scholar": {
+      "api_url": "https://api.semanticscholar.org/graph/v1/paper/search",
       "fields": "paperId,authors,year,title,venue,citationCount,journal,externalIds,url,abstract",
-      "request_interval": 0.5
+      "request_interval": 0.5,
+      "timeout": 30,
+      "rows": 20
     }
   },
   "summarize": {
@@ -21,6 +30,7 @@
   },
   "manage": {
     "wiki_root": "~/.agents/wiki",
+    "transfer_timeout": 180,
     "validation": {"forbidden_root_items": []},
     "webdav": {
       "provider": "jianguoyun",
@@ -28,6 +38,8 @@
     },
     "zotero": {
       "web_api_url": "https://api.zotero.org",
+      "timeout": 20,
+      "attachment_timeout": 30,
       "library_type": "users",
       "pull_excluded_parent_titles": ["Addon Item"]
     }

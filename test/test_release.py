@@ -42,6 +42,7 @@ def test_plugin_pair_and_workflow(files):
 
 @pytest.mark.parametrize("path", ("mcp.json", ".mcp.json", "plugin.json", ".codex-plugin/plugin.json"))
 def test_reject_alternate_server_or_version(files, path):
+    version = json.loads(files["plugin.json"])["version"]
     data = json.loads(files[path])
     if "mcpServers" in data and isinstance(data["mcpServers"], dict):
         data["mcpServers"]["researcher"]["args"].append("--yes")
@@ -49,7 +50,7 @@ def test_reject_alternate_server_or_version(files, path):
         data["version"] = "9.9.9"
     files[path] = json.dumps(data).encode()
     with pytest.raises(ValueError):
-        release.check_plugin(files, "0.3.0-beta.1")
+        release.check_plugin(files, version)
 
 
 @pytest.mark.parametrize("tag", (b"<script/>", b'<image href="https://example.org"/>', b'<rect onclick="x"/>'))
@@ -97,7 +98,7 @@ def test_symlink_and_duplicate_attachments():
 def test_new_release_never_includes_extras(files):
     files["skills/researcher/.env"] = b"placeholder"
     with pytest.raises(ValueError):
-        release.plugin_zip(build.archive(files), "0.3.0-beta.1")
+        release.plugin_zip(build.archive(files), json.loads(files["plugin.json"])["version"])
 
 
 @pytest.mark.parametrize("path", ("../outside", r"\\machine\share\market", r"\\?\UNC\other\test"))
@@ -137,7 +138,7 @@ def test_release_versions():
 
 def test_drift_in_locks_blocks_release(monkeypatch):
     baseline = "a" * 40
-    data = json.dumps({"version": "0.3.0-beta.1", "channel": "beta", "source_commit": baseline}).encode()
+    data = json.dumps({**json.loads((release.ROOT / "src/VERSION.json").read_bytes()), "source_commit": baseline}).encode()
     monkeypatch.setattr(build, "index_files", lambda: ({"src/VERSION.json": data}, []))
 
     def git(*args):

@@ -11,6 +11,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import ClassVar, List, Dict, Optional, Any
 
+from researcher._settings import DEFAULTS
+
 
 @dataclass
 class Paper:
@@ -64,6 +66,14 @@ class BaseSearcher(ABC):
 
     def __init__(self, cfg: dict):
         self.cfg = cfg
+        defaults = DEFAULTS["search"][self.name]
+        self.settings = defaults | cfg.get("search", cfg).get(self.name, {})
+        # 服务地址始终来自包内配置，私有凭据不能跟随自定义参数改投其他地址。
+        self.api_url = defaults["api_url"]
+
+    @property
+    def default_limit(self) -> int:
+        return self.settings["rows"]
 
     @abstractmethod
     def search(self, **kwargs) -> List[Paper]:

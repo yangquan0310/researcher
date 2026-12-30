@@ -125,8 +125,9 @@ def check_plugin(files: dict[str, bytes], version: str) -> None:
     require(b"<!" not in raw and b"<?" not in raw, "图标不能含文档声明或外部引用")
     icon = ET.fromstring(raw)
     ns = "{http://www.w3.org/2000/svg}"
-    require(icon.tag == ns + "svg" and icon.get("width") == icon.get("height") == "128"
-            and icon.get("viewBox") == "0 0 128 128", "图标规格错误")
+    side = icon.get("width", "")
+    require(icon.tag == ns + "svg" and side.isdecimal() and 48 <= int(side) <= 4096
+            and side == icon.get("height") and icon.get("viewBox") == f"0 0 {side} {side}", "图标规格错误")
     attrs = {"width", "height", "viewBox", "x", "y", "rx", "cx", "cy", "r", "fill",
              "d", "stroke", "stroke-width", "stroke-linecap"}
     for node in icon.iter():

@@ -20,13 +20,11 @@ class ArxivSearcher(BaseSearcher):
 
     name = "arxiv"
 
-    API_URL = "https://export.arxiv.org/api/query"
     NS = {"atom": "http://www.w3.org/2005/Atom"}
 
     def __init__(self, cfg: dict):
         super().__init__(cfg)
-        arxiv_cfg = cfg.get("search", cfg).get("arxiv", {})
-        self.request_interval = arxiv_cfg.get("request_interval", 3.0)
+        self.request_interval = self.settings["request_interval"]
 
     def search(self, **kwargs) -> List[Paper]:
         """检索 arXiv
@@ -38,7 +36,7 @@ class ArxivSearcher(BaseSearcher):
             year_min / year_max: 年份范围
         """
         keyword = kwargs.get("keyword", "")
-        limit = kwargs.get("limit", 20)
+        limit = kwargs.get("limit", self.default_limit)
         category = kwargs.get("category")
         year_min = kwargs.get("year_min")
         year_max = kwargs.get("year_max")
@@ -56,9 +54,9 @@ class ArxivSearcher(BaseSearcher):
             "sortBy": "relevance",
             "sortOrder": "descending",
         }
-        url = f"{self.API_URL}?{urllib.parse.urlencode(params)}"
+        url = f"{self.api_url}?{urllib.parse.urlencode(params)}"
         try:
-            with open_service(urllib.request.Request(url), timeout=30) as response:
+            with open_service(urllib.request.Request(url), timeout=self.settings["timeout"]) as response:
                 xml = response.read()
         except urllib.error.HTTPError as exc:
             raise RuntimeError(f"arXiv 请求失败（HTTP {exc.code}）") from None
