@@ -1,14 +1,13 @@
 from __future__ import annotations
 
 import os
-import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
 from researcher import utils
 
@@ -25,7 +24,7 @@ class EnvConfigTests(unittest.TestCase):
                 encoding="utf-8",
             )
             environ = {
-                "USERPROFILE": temp,
+                "USERPROFILE": temp, "HOME": temp,
                 "RESEARCHER_ENV": str(env_file),
                 "ZOTERO_USER_ID": "12345",
                 "ZOTERO_API_KEY": "process-secret",
@@ -53,9 +52,11 @@ class EnvConfigTests(unittest.TestCase):
                 "ZOTERO_API_KEY=private-file-secret\nSUMMARIZE_API_KEY=summary-file-secret\n",
                 encoding="utf-8",
             )
-            (home / "config.json").write_text((utils._SKILL_ROOT / "config.json").read_text(encoding="utf-8"), encoding="utf-8")
-            with patch.dict(os.environ, {"USERPROFILE": temp}, clear=True), patch.object(utils.Path, "home", return_value=home), patch.object(utils, "_SKILL_ROOT", home):
+            with patch.dict(os.environ, {"USERPROFILE": temp, "HOME": temp}, clear=True):
                 settings = utils.config()
+
+                self.assertNotIn("ZOTERO_API_KEY", os.environ)
+                self.assertNotIn("SUMMARIZE_API_KEY", os.environ)
 
         self.assertEqual(settings["manage"]["zotero"]["api_key"], "private-file-secret")
         self.assertEqual(settings["summarize"]["api_key"], "summary-file-secret")
@@ -78,7 +79,7 @@ class EnvConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.dict(
             os.environ,
             {
-                "USERPROFILE": temp,
+                "USERPROFILE": temp, "HOME": temp,
                 "RESEARCHER_WEBDAV_URL": "https://dav.example.test/dav/user/zotero",
                 "RESEARCHER_WEBDAV_USER": "user",
                 "RESEARCHER_WEBDAV_PASSWORD": "secret",
