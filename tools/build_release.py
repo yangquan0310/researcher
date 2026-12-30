@@ -13,12 +13,14 @@ import zipfile
 
 if __package__:
     from .check_public import ROOT, index_files
-    from .release_common import (PACKAGE_DATA, PLUGIN_FILES, PY_FILES, check_plugin, check_wheel,
-                                 checksums, filenames, local_path, plugin_zip, require, versions)
+    from .release_common import (MARKET, PACKAGE_DATA, PLUGIN_DIR, PLUGIN_FILES, PY_FILES,
+                                 check_market, check_plugin, check_wheel, checksums, filenames,
+                                 local_path, plugin_source, plugin_zip, require, versions)
 else:
     from check_public import ROOT, index_files
-    from release_common import (PACKAGE_DATA, PLUGIN_FILES, PY_FILES, check_plugin, check_wheel,
-                                checksums, filenames, local_path, plugin_zip, require, versions)
+    from release_common import (MARKET, PACKAGE_DATA, PLUGIN_DIR, PLUGIN_FILES, PY_FILES,
+                                check_market, check_plugin, check_wheel, checksums, filenames,
+                                local_path, plugin_source, plugin_zip, require, versions)
 
 
 def git(*args: str) -> str:
@@ -32,13 +34,15 @@ def source_files() -> dict[str, bytes]:
     baseline = json.loads(files["src/VERSION.json"])["source_commit"]
     versions(files["src/VERSION.json"])
     require(git("merge-base", baseline, "HEAD") == baseline, "版本基线不属于当前提交历史")
-    changed = set(git("diff", "--name-only", baseline, "HEAD", "--", "src", "pyproject.toml",
+    changed = set(git("diff", "--name-only", baseline, "HEAD", "--", "src", "plugins", "pyproject.toml",
                       "tools", ".agents", "uv.lock").splitlines())
     require(changed <= {"src/VERSION.json"}, "版本基线之后的源码或构建输入发生变化")
-    expected = PY_FILES | set(PACKAGE_DATA) | {
-        "src/plugin/" + name for name in PLUGIN_FILES
+    expected = PY_FILES | set(PACKAGE_DATA) | {MARKET} | {
+        f"{PLUGIN_DIR}/{name}" for name in PLUGIN_FILES
     }
-    require(expected == {name for name in files if name.startswith("src/")}, "源码文件与发布清单不同")
+    inputs = {name for name in files if name.startswith(("src/", "plugins/", ".agents/plugins/"))}
+    require(expected == inputs, "源码文件与发布清单不同")
+    check_market(files[MARKET])
     return files
 
 
@@ -46,7 +50,7 @@ def archive(files: dict[str, bytes]) -> bytes:
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as z:
         for name, content in sorted(files.items()):
-            info = zipfile.ZipInfo("researcher/" + name, date_time=(2020, 1, 1, 0, 0, 0))
+            info = zipfile.ZipInfo(name, date_time=(2020, 1, 1, 0, 0, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             z.writestr(info, content, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
@@ -86,7 +90,7 @@ def main() -> None:
     version_file = files["src/VERSION.json"]
     version, _ = versions(version_file)
     wheel, plugin = filenames(version_file)
-    source = {k: files["src/plugin/" + k] for k in PLUGIN_FILES}
+    source = plugin_source(files)
     check_plugin(source, version)
     artifact = archive(source)
     require(plugin_zip(artifact, version) == source, "插件包与提交内容不一致")

@@ -14,7 +14,7 @@ import yaml
 from tools import build_release as build, release_common as release, stage_plugin
 from tools.check_public import check_bytes
 
-PLUGIN = release.ROOT / "src/plugin"
+PLUGIN = release.ROOT / "plugins/researcher"
 
 
 @pytest.fixture
@@ -30,14 +30,62 @@ def test_plugin_pair_and_workflow(files):
     require = yaml.safe_load(files["skills/researcher/agents/openai.yaml"])
     assert skill["name"] == "researcher" and skill["description"]
     assert "$researcher" in require["interface"]["default_prompt"]
-    market = json.loads((release.ROOT / release.MARKET).read_bytes())
-    assert market["name"] == "researcher-local"
-    assert market["plugins"][0]["source"] == {"path": "./src/plugin", "source": "local"}
+    market = release.check_market((release.ROOT / release.MARKET).read_bytes())
+    assert market["name"] == "researcher-plugins" and market["interface"]["displayName"] == "Researcher"
+    assert market["plugins"][0]["source"] == {"path": "./plugins/researcher", "source": "local"}
     assert not any(name.endswith((".py", ".env", ".exe", ".ps1", ".whl")) for name in files)
     assert set(p.relative_to(PLUGIN).as_posix() for p in PLUGIN.rglob("*") if p.is_file()) == files.keys()
     data = build.archive(files)
     assert build.archive(dict(reversed(list(files.items())))) == data
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        assert archive.namelist() == sorted(files)
+        assert {"plugin.json", "mcp.json", ".codex-plugin/plugin.json", ".mcp.json",
+                "skills/researcher/SKILL.md", release.ICON} <= set(archive.namelist())
     assert release.plugin_zip(data, version) == files
+
+
+def test_reject_wrapped_plugin(files):
+    wrapped = {"researcher/" + name: content for name, content in files.items()}
+    with pytest.raises(ValueError, match="非法或重复路径"):
+        release.plugin_zip(build.archive(wrapped), json.loads(files["plugin.json"])["version"])
+
+
+@pytest.mark.parametrize("change", ("identity", "source", "policy", "extra", "duplicate"))
+def test_reject_altered_market(change):
+    market = json.loads((release.ROOT / release.MARKET).read_bytes())
+    plugin = market["plugins"][0]
+    if change == "identity":
+        market["name"] = "researcher-local"
+    elif change == "source":
+        plugin["source"]["path"] = "../other"
+    elif change == "policy":
+        plugin["policy"]["installation"] = "INSTALLED_BY_DEFAULT"
+    elif change == "extra":
+        market["plugins"].append(plugin)
+    data = json.dumps(market).encode()
+    if change == "duplicate":
+        data = b'{"name":"other",' + data[1:]
+    with pytest.raises(ValueError, match="市场"):
+        release.check_market(data)
+
+
+def test_offline_market_is_separate(monkeypatch, files, tmp_path):
+    source = {f"plugins/researcher/{name}": data for name, data in files.items()}
+    for name in (release.MARKET, "src/VERSION.json"):
+        source[name] = (release.ROOT / name).read_bytes()
+    monkeypatch.setattr(stage_plugin, "source_files", lambda: source)
+    monkeypatch.setattr(stage_plugin, "verified_release", lambda _: (b"", files))
+    monkeypatch.setattr(stage_plugin, "check_wheel", lambda *_: None)
+    dest = tmp_path / "market"
+    stage_plugin.stage(tmp_path, dest)
+    public = json.loads(source[release.MARKET])
+    market = json.loads((dest / release.MARKET).read_bytes())
+    assert market == {**public, "name": "researcher-local", "interface": {"displayName": "Researcher Local"}}
+    assert {p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()} == {
+        release.MARKET, *(f"plugins/researcher/{name}" for name in files)
+    }
+    for name, content in files.items():
+        assert (dest / "plugins/researcher" / name).read_bytes() == content
 
 
 @pytest.mark.parametrize("path", ("mcp.json", ".mcp.json", "plugin.json", ".codex-plugin/plugin.json"))
@@ -95,8 +143,9 @@ def test_symlink_and_duplicate_attachments():
         release.read_files(stream.getvalue(), {"one", "two"})
 
 
-def test_new_release_never_includes_extras(files):
-    files["skills/researcher/.env"] = b"placeholder"
+@pytest.mark.parametrize("extra", ("skills/researcher/.env", "scripts/run.py", release.MARKET))
+def test_new_release_never_includes_extras(files, extra):
+    files[extra] = b"placeholder"
     with pytest.raises(ValueError):
         release.plugin_zip(build.archive(files), json.loads(files["plugin.json"])["version"])
 
@@ -137,15 +186,34 @@ def test_release_versions():
 
 
 def test_source_tree_contains_only_package_and_plugin_inputs():
-    actual = {p.relative_to(release.ROOT).as_posix() for p in (release.ROOT / "src").rglob("*")
-              if p.is_file() and "__pycache__" not in p.parts}
-    expected = release.PY_FILES | set(release.PACKAGE_DATA) | {
-        "src/plugin/" + name for name in release.PLUGIN_FILES
+    actual = {p.relative_to(release.ROOT).as_posix() for folder in ("src", "plugins", ".agents/plugins")
+              for p in (release.ROOT / folder).rglob("*") if p.is_file() and "__pycache__" not in p.parts}
+    expected = release.PY_FILES | set(release.PACKAGE_DATA) | {release.MARKET} | {
+        "plugins/researcher/" + name for name in release.PLUGIN_FILES
     }
     assert actual == expected
 
 
-def test_drift_in_locks_blocks_release(monkeypatch):
+def test_build_checks_plugin_directory_and_market(monkeypatch, files):
+    source = {f"plugins/researcher/{name}": data for name, data in files.items()}
+    for name in release.PY_FILES | set(release.PACKAGE_DATA) | {release.MARKET}:
+        source[name] = (release.ROOT / name).read_bytes()
+    baseline = json.loads(source["src/VERSION.json"])["source_commit"]
+    monkeypatch.setattr(build, "git", lambda *args: baseline if args[0] == "merge-base" else "")
+    monkeypatch.setattr(build, "index_files", lambda: (source, []))
+    assert release.plugin_source(build.source_files()) == files
+    extra = "plugins/other/plugin.json"
+    source[extra] = b"{}"
+    with pytest.raises(ValueError, match="发布清单"):
+        build.source_files()
+    del source[extra]
+    source[release.MARKET] = b"{}"
+    with pytest.raises(ValueError, match="市场"):
+        build.source_files()
+
+
+@pytest.mark.parametrize("path", ("uv.lock", "plugins/researcher/plugin.json", release.MARKET))
+def test_input_drift_blocks_release(monkeypatch, path):
     baseline = "a" * 40
     data = json.dumps({**json.loads((release.ROOT / "src/VERSION.json").read_bytes()), "source_commit": baseline}).encode()
     monkeypatch.setattr(build, "index_files", lambda: ({"src/VERSION.json": data}, []))
@@ -154,8 +222,8 @@ def test_drift_in_locks_blocks_release(monkeypatch):
         if args[0] == "merge-base":
             return baseline
         if args[0] == "diff":
-            assert "uv.lock" in args
-            return "uv.lock"
+            assert path.split("/")[0] in args
+            return path
         return ""
 
     monkeypatch.setattr(build, "git", git)
@@ -165,7 +233,7 @@ def test_drift_in_locks_blocks_release(monkeypatch):
 
 def test_replacement_skill_rejected_after_rehash(monkeypatch, files, tmp_path):
     version = json.loads(files["plugin.json"])["version"]
-    trusted = {"src/plugin/" + k: v for k, v in files.items()}
+    trusted = {"plugins/researcher/" + k: v for k, v in files.items()}
     files["skills/researcher/SKILL.md"] += b"\nextra\n"
     archive = build.archive(files)
     checks = release.checksums({"plugin.zip": archive})

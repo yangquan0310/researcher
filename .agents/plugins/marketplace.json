@@ -1,14 +1,14 @@
 {
-  "name": "researcher-local",
+  "name": "researcher-plugins",
   "interface": {
-    "displayName": "Researcher Local"
+    "displayName": "Researcher"
   },
   "plugins": [
     {
       "name": "researcher",
       "source": {
         "source": "local",
-        "path": "./src/plugin"
+        "path": "./plugins/researcher"
       },
       "policy": {
         "installation": "AVAILABLE",

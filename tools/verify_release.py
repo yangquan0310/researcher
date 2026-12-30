@@ -11,7 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from build_release import source_files
-from release_common import (ROOT, PLUGIN_FILES, check_wheel, filenames, require,
+from release_common import (ROOT, check_wheel, filenames, plugin_source, require,
                             verified_release, versions)
 
 
@@ -60,7 +60,7 @@ def main() -> None:
     folder = ROOT / "dist" / version
     wheel, plugin = verified_release(folder)
     check_wheel(wheel, version_file, files)
-    require(plugin == {k: files["src/plugin/" + k] for k in PLUGIN_FILES}, "插件内容与提交不符")
+    require(plugin == plugin_source(files), "插件内容与提交不符")
     with TemporaryDirectory(prefix="researcher-install-") as tmp:
         work = Path(tmp)
         package = work / filenames(version_file)[0]
