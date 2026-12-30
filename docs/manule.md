@@ -1,504 +1,345 @@
 # Researcher 命令手册
 
-本文档说明 `researcher` CLI 对外可用的命令、参数和行为约定。
+安装 [Researcher 独立 CLI](../README.md) 后，直接运行 `researcher`。运行时无需 uv、Skill 或 MCP。用 `researcher --version` 查看版本，用 `researcher manage write --help` 查看某个命令的用法。
 
-迁移与发布说明见 [`researcher-distribution.md`](researcher-distribution.md)。
-
-## 总览
-
-`researcher` 提供三组命令。
-
-- `config` 管理本机配置
-- `search` 检索论文
-- `manage` 管理 wiki 与 Zotero
-
-其中 `manage summarize` 负责读取单个 Zotero 条目并生成结构化摘要；`manage` 还负责 wiki、Zotero 和 WebDAV 相关操作。
-
-顶层 `search` 与所有 `manage` 命令均返回标准 JSON，包含 `schema_version`、`success`、`action`、`dry_run`、`snapshot_at`、`scope`、`consistent`、`stats`、`items`、`conflicts`、`errors` 与 `report_path`。参数错误也返回 JSON；`--help` 保持人类可读。`success` 仅表示命令是否执行完成；只有 `--strict` 会因 `consistent: false` 返回非零退出码。
-
-## 配置
-
-`researcher --version` 显示版本。`researcher config status` 检查配置，`researcher config init` 预览初始化，`researcher config migrate` 预览旧凭据迁移。核对范围后才加 `--yes`。用户配置存放在 `~/.researcher/`。详见[配置与迁移](configuration.md)与[MCP 手册](mcp.md)。
-
-## `search`
-
-### 选取来源
-
-不指定来源时，含汉字的关键词先查万方，含数学、物理或预印本特征词的英文检索先查 arXiv。这两类检索成功但结果不足时，由 Semantic Scholar 补足。其他英文关键词只查 Semantic Scholar。指定单一来源可避免自动补查。
-
-| 参数 | 用法 |
-|---|---|
-| `--keyword` | 检索词或问题。查单条详情时改用 `--doc-id`。 |
-| `--source` | 单一来源，可选 `wanfang`、`semantic_scholar`、`arxiv`。 |
-| `--sources` | 多来源按逗号分隔，各自检索后合并去重。与 `--source` 互斥。 |
-| `--limit` | 正整数，默认每源 20 条。万方默认条数由 `config.json` 的 `search.wanfang.rows` 设置，每次最多取 50 条。 |
-| `--year-min`、`--year-max` | 关键词检索的起止年份，含边界，可只给一端。 |
-
-### 万方
-
-使用万方须在私有环境配置 `WFDATA_APP_KEY`。以下参数需指定 `--source wanfang`。三个接口均经 HTTPS 请求，命令只返回 JSON，不写入 wiki。密钥缺失、接口拒绝或数据格式异常时，查看 `errors`。
-
-| 查询方式 | 参数与结果 |
-|---|---|
-| 关键词 | `--keyword` 接受普通关键词或 PQ 表达式。`--collections` 接受逗号分隔的资源库名，默认 `OpenPeriodical`，也可选 `OpenThesis`、`OpenConference` 等。`--start` 为从 0 开始的偏移量。 |
-| 语义 | `--vector` 配合 `--keyword` 提交自然语言问题。`--collections` 使用全文库名，默认 `OpenPeriodicalFulltext`。同一文献保留首个命中，`matchedSentence` 存放命中句，`sentenceId` 保留句子编号。结果数可能少于请求数。 |
-| 详情 | 将上一步的 `externalIds.WanfangCollection` 和 `paperId` 分别传给 `--collection` 和 `--doc-id`。语义检索不会自动请求详情。 |
-
-### 示例
-
-```powershell
-researcher search --keyword "working memory" --source semantic_scholar
-researcher search --keyword "quantum optics" --source arxiv
-researcher search --keyword "认知负荷" --sources wanfang,semantic_scholar
-researcher search --keyword "工作记忆" --source wanfang --collections OpenPeriodical,OpenThesis --year-min 2020 --limit 10
-researcher search --keyword "工作记忆与学习成绩有什么关系" --source wanfang --vector --limit 5
-researcher search --source wanfang --collection OpenPeriodical --doc-id dbch202004054
-```
-
-## `manage summarize`
-
-摘要中文化须核对领域术语。精神分析结构模型中的 `id`、`ego`、`superego` 分别译为“本我”“自我”“超我”；原文明确并列 `ego and superego` 时应译为“自我与超我”，不得将 `superego` 混译为“本我”。
-
-当 Zotero 摘要不可用时，命令先解析唯一绑定 source 的 `raw_path`：PDF 提取失败后检查配套全文 TXT，最后才尝试 PDF OCR；若路径指向 TXT，则直接解析。BioC/JATS XML 仅从明确标记的摘要节点提取，不以正文段落代替摘要；受大小上限约束，仅剥离简单外部 DOCTYPE 引用，并拒绝实体声明和无法安全处理的 DTD。TXT/XML 候选须通过摘要边界、长度和句数校验，返回中记录实际证据路径。JSTOR 等全文导出若将摘要排在分页符后的作者行之后、重复题名之前，TXT 提取器仅在确认分页边界、作者行、摘要内容线索及题名后的正文时接受该摘要，其他无标签段落继续失败关闭。
-
-PDF 首页面的编辑、审稿与通讯作者信息会在识别摘要前剔除。无标签段落若仅表达未来写作计划（如 “In this paper we shall present/develop”），且无关键词边界或研究结果线索，不作为摘要输入模型，避免把引言首段误当摘要。
-
-Zotero 中仅含“书名 published on by 出版社”式自动书目说明的文本不视为实质摘要；若唯一绑定的本地原文也没有可核验摘要，命令必须结构化失败，不能根据题录生成泛化内容。
-
-从 source 绑定 PDF 提取摘要时，会比较 `pypdf` 与 `pdfplumber` 的文本候选；若英文词界粘连，优先采用词界更完整的候选。
-
-两种候选质量评分接近时优先采用 `pdfplumber` 版面提取结果，避免把 PDF 字距造成的词内误插空格误判为更多有效 token；只有 `pypdf` 候选明显更优时才优先采用。该启发式仍须对照原文核验。
-
-Annual Reviews 等期刊的 PDF 可能在摘要后附有 “Review in Advance first posted on” 页脚和独立文章页码。解析器将该页脚作为摘要终止边界，并清除其前的独立页码，避免把出版信息、页眉或目录标题交给摘要模型。
-
-只读单篇来源摘要入口。输入 Zotero 顶层条目的 item key，读取题录、`abstractNote` 和 PDF 附件元数据；摘要缺失时从唯一绑定 source 的 `raw_path` PDF 前 12 页、全文 TXT 或明确摘要节点的 BioC/JATS XML 提取。PDF 解析兼容标题大小写的 `Abstract`、连字符/破折号连接首词的 `Abstract—First`，以及大写句首同一行且无冒号的期刊摘要版式；双栏版面可按同一栏的行距和段落间隔识别摘要结束位置，避免相邻栏正文混入。候选仍须通过摘要长度、句数和结束边界校验；小写正文词 `abstract` 不会单独被当作标签。XML 不使用正文开头作为摘要回退，限制大小，仅剥离简单外部 DOCTYPE 引用，并拒绝实体声明和无法安全处理的 DTD。PDF/TXT/XML 摘要候选按各自边界规则通过长度与句数校验后，才交给 DeepSeek 生成结构化 JSON；返回 `abstract_evidence_path` 标明实际使用的文件。此命令不会创建或改写 source 页面。若 item key 唯一绑定既有 source，返回的 YAML 候选保留该页稳定 `id`、`createdAt`、别名、有效 `raw_path` 和其他扩展字段（弃用的 `sourceIds` 除外）；未唯一绑定时不得从重复页面中任意选择。
-
-### 用法
-
-```powershell
-researcher manage summarize --item-key RM4V9XK8 [--abstract "已核验摘要"]
-```
-
-### 参数
-
-| 参数 | 类型 | 必填 | 默认值 | 说明 |
-|---|---|---:|---|---|
-| `--item-key` | 字符串 | 是 | 无 | Zotero 顶层文献条目的 item key。 |
-| `--abstract` | 字符串 | 否 | 无 | 显式提供并覆盖 Zotero `abstractNote` 的已核验摘要。 |
-
-### 返回格式
-
-返回 JSON 中的下列字段与 source 页面格式一一对应：
-
-| JSON 字段 | source 页面位置 | 说明 |
+| 要完成的工作 | 入口 | 使用条件 |
 |---|---|---|
-| `yaml` | YAML 头 | 包含 `pageType`、`id`、`title`、时间戳、Zotero 绑定和类型；不生成已废弃的 `sourceIds`。 |
-| `bibliography` | `## 题录` | 标题、作者、年份、出处、卷期页、强标识符、URL 与 Zotero 信息；URL 输出会移除认证凭据，签名链接会移除查询串。 |
-| `one_sentence_summary` | `## 一句话总结` | DeepSeek 根据摘要生成的 1–2 句核心结论；摘要含有发现时优先写主要结果及其含义，不应只复述研究主题或设计。控制在 30–80 字，生成目标不超过 60 字；超长时先进行 3 次压缩，仍超长再进行最多 3 次更严格的最终压缩，仍超过 80 字则返回结构化失败，不截断文本。 |
-| `key_points` | `## 关键内容` | DeepSeek 根据摘要生成的 3-7 条关键发现、方法或结论。 |
+| 初始化 wiki、新建和查询笔记 | [manage init](#manage-init)、[manage write 和 manage query](#manage-write-和-manage-query) | 本地目录，无需账号、网络或数据库 |
+| 校验目录、检查笔记、列出来源 | [本地检查与统计](#本地检查与统计) | 本地 wiki |
+| 设置默认目录、管理凭据 | [config](#config) | 本机用户配置 |
+| 在线检索文献 | [search](#search) | 网络及所选来源要求的凭据 |
+| 导入、摘要、核对绑定、同步与去重 | [Zotero 扩展](#zotero-扩展) | Zotero Web API，生成摘要还需要摘要服务 |
+| 下载原文、上传文件或替换附件包 | [文件传输](#文件传输) | 公开 HTTPS 地址、WebDAV 或 Zotero 个人库加 WebDAV，依操作而定 |
+| 自动化判断成功、冲突和失败 | [返回格式与退出码](#返回格式与退出码) | 读取 JSON 和进程退出码 |
 
-摘要和关键内容必须保留原文的类别边界及数量所修饰的对象；例如原文说“20种研究工具”时，不得改写成“20种量表”，除非原文明确限定为量表。
+Zotero、WebDAV、Obsidian 和 gbrain 均为可选扩展。本地笔记命令直接读写 Markdown，不启动这些服务，也不触发同步。外部检索、题录读取和摘要请求会向相应服务发送数据，可能计费。实际写入使用 CLI，[MCP](mcp.md) 只开放选定的只读与预览工具。
 
-时间量值校验区分日历日期与持续时长；英文 `April 2022` 与中文“2022年4月”表示同一日历年月，不视为“4个月”。明确的持续时长仍须与原摘要一致。
+**执行前先核对写入方式。** 以下示例逐条使用。`ABCD1234` 等条目键、文献编号、文件名和网址均为演示值，请按实际对象替换。请勿把密钥、密码或含认证参数的链接写入命令行。传入正文前，留意终端历史记录和进程参数可能暴露内容。
 
-涉及中介分析时，摘要须保留原文实际检验的独立或链式路径；链式路径中的变量不能被扩写为独立中介，明确不显著的路径不得写成显著。对观察性、相关性、问卷调查或横断面证据，默认只表述关联或预测；统计中介不自动代表因果机制。研究设计必须明确指向本文自身；综述仅提到既有研究以横断面设计为主，不视为本文采用该设计。即使摘要作者使用因果词，若研究设计不足以支持因果解释，也必须保守表述；校验修正后仍不合规时返回结构化错误。
+| 命令 | 怎样预览 | 怎样写入 |
+|---|---|---|
+| `config init`、`config migrate`、`manage init`、`manage write` | 默认预览，也可加 `--dry-run` | 加 `--yes`，与 `--dry-run` 互斥 |
+| `manage pull`、`push`、`bind`、`refresh`、`backfill`、`publish`、`tag`、`merge`、`remove`、`reparent`、`detach` | 默认预览，显式 `--dry-run` 优先 | 核对对象、范围与差异并获准后，加 `--yes`，去掉 `--dry-run` |
+| `manage add`、普通 `manage upload` | 必须加 `--dry-run` | 去掉 `--dry-run` 即写入，无需 `--yes` |
+| `manage upload --attachment-key` | 必须同时加 `--dry-run --yes` | 保留 `--yes`，去掉 `--dry-run` 即替换远端附件包 |
+| `manage audit` | 不带 `--report` 时只读 | 指定 `--report` 即写本地报告 |
+| `manage download` | 无预览选项 | 下载并校验通过后直接写入目标 |
 
-另外返回 `abstract`（原始可核验摘要）、`zotero_attachment`、`abstract_source` 与 `deepseek`。作者简介、生平资料、目录式章节说明和仅含 URL/Markdown/HTML 链接的 `abstractNote` 不作为论文摘要；如果 Zotero 的 `abstractNote` 不符合来源摘要特征，命令应拒绝将其交给模型，改从已绑定原文提取，提取不到时返回结构化失败。若 Zotero 不可用、条目不存在、摘要缺失或 DeepSeek 调用失败，仍返回已取得的字段，并通过 `success: false`、`error` 与 `errors` 说明原因。
-
-摘要末尾的省略号、未闭合括号、连字符后的单字母残片、较长且无句末标点并以孤立小写单字母结束（如 `various d`），以及“共同”“以及”“包括”等明显未完的中文词组会被标记为疑似截断；若绑定原文中也找不到合格摘要，命令返回结构化失败，不把可疑片段当作完整摘要交给模型。
-
-新建 source 的 `zotero_type` 是候选分类：唯一绑定的既有 source 若含兼容的已核实类别则优先保留；对 `journalArticle`，题名或摘要明确标为元分析时推断为 `meta-analysis`，题名明确标为综述或摘要明确标为系统、范围或叙述性综述时推断为 `review`，其余仍为 `paper`。该规则不替代出版方文类或原文核验。
-
-扫描版 PDF 的 OCR 需要 `pypdfium2`、Tesseract 与对应语言训练数据（支持 `chi_sim`、`eng`）；OCR 仅作为补充提取，不能保证识别正确。找不到 Tesseract 时，错误会明确提示缺少可执行文件，并建议安装依赖或显式传入已核验的 `--abstract`。其他依赖缺失、语言数据缺失或摘要边界无法识别时，命令也返回结构化失败，不会根据题录猜写摘要。
-
-### 示例
-
-```powershell
-researcher manage summarize --item-key RM4V9XK8
-researcher manage summarize --item-key RM4V9XK8 --abstract "已核验摘要文本"
-```
-
-## `manage`
-
-wiki 工作台入口。用于检查、查询、整理、同步和维护 wiki 数据。
-
-### 用法
-
-```powershell
-researcher manage <subcommand> [options]
-```
+预览可能读取在线数据。`--yes` 仅用于向 CLI 确认操作，涉及外部变更、删除或覆盖时，须先取得相应授权。
 
 ## `manage init`
 
-创建 wiki，或补齐一个已有 wiki 的目录和操作指南。此命令只操作本地文件，无需 Zotero、检索服务或 MCP。
+先查看目标根目录 `wiki_root`、逐项计划 `items` 和冲突 `conflicts`。
 
 ```powershell
 researcher manage init
+```
+
+确认位置和计划后，补齐缺失项并检查基础结构。
+
+```powershell
 researcher manage init --yes
 researcher manage validate --strict
 ```
 
-默认使用配置中的 wiki 根目录，依次查看 `WIKI_ROOT`、`manage.wiki_root` 和包内默认值 `~/.agents/wiki/`。先核对预览中的 `wiki_root` 和 `items`，确认后执行第二条命令。`--dry-run` 显式预览，与 `--yes` 互斥。
+默认目录按 `WIKI_ROOT`、用户配置 `manage.wiki_root`、包内默认值 `~/.agents/wiki` 的顺序确定。用 `--path` 为本次初始化指定本地绝对路径、`~/` 下的路径或相对当前工作目录的路径。
 
-可以用 `--path` 为这一次初始化指定本地目录，例如 `researcher manage init --path "./research-wiki"`。确认时保留相同的 `--path` 并加 `--yes`。该参数不修改配置。后续命令要使用这个位置，请将 `WIKI_ROOT` 或 `manage.wiki_root` 设为对应绝对路径。
+```powershell
+researcher manage init --path "./research-wiki" --dry-run
+```
 
-初始化生成 `AGENTS.md`，创建 `raw/`、`sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/`，并在 `raw/` 下建立 `articles/`、`papers/`、`books/`、`notes/`、`assets/`。只补缺失项，保留自定义指南、笔记和其他目录。遇到文件和目录类型冲突、符号链接或目录联接时，停止并报告问题。`config init` 单独负责用户配置。
+确认时保留相同的 `--path` 并改用 `--yes`。**`--path` 不会更改默认目录。** 后续命令要使用新位置，请先在[用户配置](configuration.md)中设置对应的绝对路径或以 `~/` 开头的路径，再用 `researcher manage stats` 核对 `stats.wiki_root`。
+
+- 新库包含 [`AGENTS.md` 指南](../src/researcher/manage/wiki-guide.md)、`raw/`、`sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/`。`raw/` 下另建 `articles/`、`papers/`、`books/`、`notes/` 和 `assets/`。
+- `stats` 中的 `existing`、`pending`、`created`、`conflicts` 分别统计已有、待建、已建和冲突项。再次执行会保留已有指南、笔记和其他目录。
+- 请选择本地卷下的子目录。卷根、网络盘、`~/.researcher/` 及其子目录均不可用。预检发现文件与目录类型冲突、符号链接或目录联接时停止。若实际创建途中失败，先核对已创建的项目，再重新预览。
 
 ## `manage write` 和 `manage query`
 
-在本地新建 Markdown 笔记和查询已有页面。只需要可访问的 wiki，命令不启动 Obsidian、gbrain 或 Zotero，也不把笔记交给外部服务。
+在已初始化的 wiki 中预览一条原始笔记。`--path` 使用相对 wiki 根目录的路径，目标应为六个内容目录内的普通 `.md` 文件。目标父目录须已存在。隐藏路径及 `AGENTS.md`、`AGENTS.override.md` 不作为笔记读写。
 
 ```powershell
 researcher manage write --path "raw/notes/阅读记录.md" --content "核对文中使用的记忆测量方法。"
+```
+
+检查 `items` 返回的 `path`、`id` 和 `title` 后，加 `--yes` 新建笔记。目标已存在或页面 `id` 重复时停止，保留原文件。
+
+```powershell
 researcher manage write --path "raw/notes/阅读记录.md" --content "核对文中使用的记忆测量方法。" --yes
-researcher manage query --keyword "记忆测量"
+researcher manage query --keyword "记忆测量" --limit 5
 researcher manage query --path "raw/notes/阅读记录.md"
 ```
 
-- `write` 只新建笔记。先预览写入位置，确认后加 `--yes`。`--dry-run` 与 `--yes` 互斥。已有文件会保留。普通文本放在 `raw/notes/`，工具根据文件名补齐标题、标识符、时间与原始笔记字段。其他目录传入带完整 YAML 的 Markdown，按页面类型校验字段。对于以 `---` 开头的内容，使用 `--content=` 形式传值。例如在 PowerShell 中先执行 `$page = Get-Content -Raw -Encoding utf8 ./draft.md`，再执行 `researcher manage write --path sources/paper.md "--content=$page"` 预览。
-- `query --keyword` 在六个目录的 Markdown 文件中按字面匹配标题和正文，忽略大小写，返回相对路径和命中片段。每页返回一条，使用 `--limit` 可指定最多返回的页数。`query --path` 读取一页的完整 Markdown。结果位于 `items` 中。两种查询方式互斥。
-- 路径以配置的 wiki 为根。使用已经存在的目录，文件扩展名为 `.md`。同一标识符只能对应一页。执行上述命令不会写入 Zotero、触发同步或建立索引。`manage add` 仍用于从 Zotero 条目导入来源页。
+- `write` 在 `raw/notes/` 可直接接收普通正文，自动生成标题、标识符、时间、`rawType: note` 和相对路径。其他目录须用 `--content` 提供含 YAML 头和正文的完整 Markdown。
+- 完整笔记依次填写 `title`、`pageType`、`id`、`createdAt`、`updatedAt` 和[对应目录的必填字段](../src/researcher/manage/wiki-guide.md)。例如来源页的 `pageType` 为 `source`，`id` 可用 `source.example`。时间使用 `YYYY-MM-DDTHH:MM:SS+08:00`。本地来源页可省略 Zotero 字段，启用同步时同时填写 `zotero_item_key` 和 `zotero_type`。
+- 若内容以 `---` 开头，用 `--content=` 传值。在 PowerShell 中可先用 `$page = Get-Content -Raw -Encoding utf8 ./draft.md` 读取已核对的草稿，再用 `researcher manage write --path sources/example.md "--content=$page"` 预览。
+- `query` 必须在 `--keyword` 和 `--path` 中选择一种。关键词查询递归扫描六个目录，按字面查找标题和正文，忽略大小写。每页只返回第一条命中，含 `path`、`title`、`snippet`。默认返回全部命中页，`--limit` 可限定为正整数。
+- 路径查询将该页的 Markdown 放在 `items[0].content`，不接受 `--limit`。两种查询都在 `stats.count` 返回页数。输出经过脱敏，保存原件时请使用本地文件。
 
-## `manage validate`
-
-检查 wiki 结构与数据完整性。
-
-### 参数
-
-| 参数 | 类型 | 必填 | 默认值 | 说明 |
-|---|---|---:|---|---|
-| `--source-wiki` | 路径 | 否 | 无 | 可选的源 wiki 路径。 |
-
-### 行为
-
-- 适合在发布前或批量同步后执行。
-- 主要用于确认目录结构、frontmatter、索引和来源关系是否符合约定。
-
-### 示例
+## 本地检查与统计
 
 ```powershell
-researcher manage validate
-researcher manage validate --source-wiki <wiki-path>
-```
-
-## `manage lint`
-
-检查必要 YAML 字段及其格式、重复 YAML 键、wikilink 和本地 Markdown 链接的语法与断链。重复 frontmatter 键作为不合规 YAML 报告，避免解析器静默采用其中一个值。不判断目标目录、正文事实、字段顺序或综合论断是否正确。
-
-### 参数
-
-可重复指定 `--path <wiki 相对目录或 Markdown 文件>` 检查子集；不指定时检查全部核心目录。
-
-### 示例
-
-```powershell
-researcher manage lint
-researcher manage lint --path sources/example.md
-```
-
-## `manage list`
-
-列出所有 wiki `source` 页面。
-
-### 参数
-
-无额外参数。
-
-### 示例
-
-```powershell
+researcher manage validate --strict
+researcher manage validate --source-wiki "./archive-wiki"
+researcher manage lint --strict
+researcher manage lint --path sources/example.md --path "raw/notes/阅读记录.md"
 researcher manage list
-```
-
-## `manage get`
-
-获取指定 `source` 页面详情。
-
-### 参数
-
-| 参数 | 类型 | 必填 | 默认值 | 说明 |
-|---|---|---:|---|---|
-| `--source-id` | 字符串 | 是 | 无 | 要获取的 `source` 页面 ID。 |
-
-### 示例
-
-```powershell
-researcher manage get --source-id source.smith-2024-memory
-```
-
-## `manage filter`
-
-按条件筛选 `source` 页面。
-
-### 参数
-
-| 参数 | 类型 | 必填 | 默认值 | 说明 |
-|---|---|---:|---|---|
-| `--has-zotero-key` | 布尔值字符串 | 否 | 无 | 仅保留含 Zotero item key 的页面。 |
-| `--has-doi` | 布尔值字符串 | 否 | 无 | 仅保留含 DOI 的页面。 |
-| `--page-type` | 字符串 | 否 | 无 | 按 `pageType` 过滤，例如 `source`、`synthesis`、`report`。 |
-
-### 示例
-
-```powershell
-researcher manage filter --has-zotero-key true
-researcher manage filter --has-doi false --page-type source
-```
-
-## `manage stats`
-
-输出 wiki 统计信息。
-
-### 参数
-
-无额外参数。
-
-### 示例
-
-```powershell
+researcher manage get --source-id source.example
+researcher manage filter --has-zotero-key true --has-doi false --page-type source
 researcher manage stats
 ```
 
-## `manage add`
+| 命令 | 核查范围与结果 |
+|---|---|
+| `validate` | 核对六个核心目录、根目录的 `AGENTS.md` 及配置禁用的根目录项。`--source-wiki` 另按相对路径检查源库文件是否存在于当前库，列出 `source_file_missing`。跳过源库根目录的 `WIKI.md`、`inbox.md` 与 `.openclaw-wiki/`，不比较文件内容。 |
+| `lint` | 默认检查六个目录中 Markdown 的必要 YAML 字段、格式、重复键、wikilink 和本地 Markdown 链接的语法与断链。可重复传 `--path` 选择相对目录或文件。结果含 `pages_scanned`、`issue_count` 和 `issues`。 |
+| `list` | 列出 `sources/` 直属且有 `id` 的 Markdown 页面，跳过 `index.md` 和文件名以 `_` 开头的页面。`count` 为数量，`sources` 与 `items` 为页面摘要。 |
+| `get` | 在上述清单中按 `--source-id` 查找，返回 `source.frontmatter`、最多 500 个字符的 `source.body_preview` 及文件信息。需要整页时用 `query --path`。 |
+| `filter` | 在同一清单中按条件取交集。`--has-zotero-key` 和 `--has-doi` 分别检查 `zotero_item_key` 和 `zotero_doi` 是否有值，参数写 `true` 或 `false`。`--page-type` 匹配 `pageType`，不扩展扫描目录。 |
+| `stats` | 统计来源页及其绑定和 DOI 数量、综合页等目录的直属 Markdown 数量、`raw/papers/` 直属 PDF 数量。 |
 
-将 Zotero 项目导入为 wiki `source` 页面。
+`validate` 和 `lint` 检查通过只说明上述项目符合要求。题录、原文与结论需逐项核实。自动化检查可使用 [`--strict`](#返回格式与退出码)。
 
-新建页面的 YAML 按 `title`、`pageType`、`id`、`createdAt`、`updatedAt` 排列；正文区块按 `题录`、`一句话总结`、`关键内容`、`待确认`、`相关链接` 排列。Zotero item key、citekey 和附件 key 属于 YAML 元数据，不重复写入题录。`manage add` 只创建初始页面，不代表来源内容已核验；摘要或原文不足时应在 `待确认` 中保留明确任务，不能将初始文本视为完整 source summary。
-
-### 参数
-
-| 参数 | 类型 | 必填 | 默认值 | 说明 |
-|---|---|---:|---|---|
-| `--item-key` | 字符串 | 是 | 无 | Zotero item key。 |
-| `--slug` | 字符串 | 否 | 自动生成 | 自定义页面 slug。 |
-| `--title` | 字符串 | 否 | 自动生成 | 自定义论文标题。 |
-| `--note-title` | 字符串 | 否 | 自动生成 | 自定义页面标题。 |
-| `--no-fulltext` | 布尔开关 | 否 | 关闭 | 禁止抓取全文。 |
-| `--overwrite` | 布尔开关 | 否 | 关闭 | 覆盖已存在页面。 |
-| `--dry-run` | 布尔开关 | 否 | 关闭 | 仅模拟，不写文件。 |
-
-### 示例
+## `config`
 
 ```powershell
-researcher manage add --item-key TSGZHJMK
-researcher manage add --item-key TSGZHJMK --dry-run
-researcher manage add --item-key TSGZHJMK --overwrite --no-fulltext
+researcher config status
+researcher config init
+researcher config migrate
 ```
 
-## `manage pull`
+- `status` 只检查配置来源和字段状态，不连接服务验证账号。
+- `init` 预览创建 `~/.researcher/` 和缺少的 `config.json`。核对后加 `--yes` 执行，保留已有文件。创建 wiki 另用 `manage init`。
+- `migrate` 预览把旧文件中允许迁移的应用凭据复制到 `~/.researcher/.env`。核对来源、字段、目标和冲突后才加 `--yes`。原文件保留。
 
-从 Zotero 顶层书目条目拉取已映射属性，更新唯一绑定的 `sources/` 页 YAML。默认只预览；指定 `--yes` 才写入。不会覆盖 source 正文、Zotero 子笔记或附件。
+进程变量优先。显式指定 `RESEARCHER_ENV` 时只读取该环境文件，缺失或无效会报错。未指定时优先读取 `~/.researcher/.env`，仅在它不存在时兼容旧凭据。用户 `config.json` 只存非敏感设置。配置项、权限和八项迁移清单见[配置与迁移](configuration.md)。
 
-Zotero 对应字段为空而 source 已有值时，pull 保留 source 原值并报告该字段冲突；`--yes` 仍可写入其他无冲突字段。该次结果保留冲突并返回 `consistent: false`，供后续逐字段核对。
+## `search`
 
-### 参数
-
-| 参数 | 类型 | 必填 | 默认值 | 说明 |
-|---|---|---:|---|---|
-| `--source-file` | 路径 | 条件必填 | 无 | `sources/` 下已有的页面；与 `--item-key` 至少提供一个。 |
-| `--item-key` | 字符串 | 条件必填 | 无 | 已唯一绑定的 Zotero 顶层 item key。 |
-| `--dry-run` | 布尔开关 | 否 | 默认预览 | 强制只预览，不写文件。 |
-| `--yes` | 布尔开关 | 否 | 关闭 | 确认将预览字段写入 source YAML。 |
-
-### 示例
+文献检索将 `--keyword` 指定的检索词发给所选服务，返回题录或命中句，不读写 wiki。只想查本地笔记时使用 `manage query`。
 
 ```powershell
-researcher manage pull --source-file sources/example.md
-researcher manage pull --item-key ABCD1234 --yes
+researcher search --source arxiv --keyword "quantum optics" --limit 10
+researcher search --source semantic_scholar --keyword "working memory" --year-min 2020 --year-max 2025
+researcher search --sources "wanfang,semantic_scholar" --keyword "认知负荷"
+researcher search --keyword "working memory"
 ```
 
-## `manage push`
+| `--source` | 凭据 | 单次请求上限 |
+|---|---|---|
+| `arxiv` | 无需 API key | 50 条 |
+| `semantic_scholar` | `SEMANTIC_SCHOLAR_API_KEY` | 100 条 |
+| `wanfang` | `WFDATA_APP_KEY` | 50 条 |
 
-从唯一绑定的 `sources/` 页 YAML 更新 Zotero 顶层 item 的对应字段。默认只预览；指定 `--yes` 才以带版本条件的局部更新写入并回读。不会推送正文、子笔记、标签或附件。
+- `--source` 指定单一来源，`--sources` 指定逗号分隔的多来源，两者互斥。多来源按列出的顺序检索，重复来源只查一次。
+- 不指定来源时，含汉字的检索词先查万方，含 `quantum`、`theorem`、`preprint` 等特征词的英文检索先查 arXiv。主来源成功但条数不足时，会向 Semantic Scholar 请求差额，需具备该来源的密钥。其余情况只查 Semantic Scholar。请求出错时返回失败。
+- `--limit` 以正整数指定每个来源的请求条数，包内默认 20，万方可用 `search.wanfang.rows` 调整。多来源合计可能超过此值。`--year-min` 和 `--year-max` 设定含边界的起止年份，可只传一端。arXiv 在取回结果后按已知年份筛选。
+- `items` 与 `papers` 返回相同的文献列表，`primary_engine` 和 `fallback_used` 标明来源与补查情况。程序优先用 DOI 去重，缺失时依次使用来源内的文献标识和规范化题名，保留首次结果。`stats.papers_count` 是返回条数，`stats.deduplicated_count` 是去除的重复条数。
 
-如需对齐日期，可在 source YAML 声明 `zotero_date`；它双向映射 Zotero `date`，按原字符串同步，不推断年份。先依据题名页或正式出版记录核验，再预览写入。
+### 万方关键词、语义和详情
 
-### 参数
-
-| 参数 | 类型 | 必填 | 默认值 | 说明 |
-|---|---|---:|---|---|
-| `--source-file` | 路径 | 条件必填 | 无 | `sources/` 下已有的页面；与 `--item-key` 至少提供一个。 |
-| `--item-key` | 字符串 | 条件必填 | 无 | 已唯一绑定的 Zotero 顶层 item key。 |
-| `--clear-field` | 字段名，可重复 | 否 | 无 | 显式清除 source YAML 对应字段为空的映射属性；先预览，再与 `--yes` 一起写入。 |
-| `--replace-issn` | 布尔开关 | 否 | 关闭 | 明确授权以 source 中完整 ISSN 列表替换 Zotero 多值 ISSN；须先核验列表并预览。 |
-| `--yes` | 布尔开关 | 否 | 关闭 | 确认写入操作。 |
-| `--dry-run` | 布尔开关 | 否 | 默认预览 | 强制只预览，不写入 Zotero。 |
-
-映射字段为 `title`、`zotero_publication_title`、`zotero_doi`、`zotero_pmid`、`zotero_issn`、`zotero_isbn`、`zotero_url`、`zotero_volume`、`zotero_issue`、`zotero_pages`、`zotero_publisher`、`zotero_place`、`zotero_edition`、`zotero_series`、`zotero_num_pages`。其中 `zotero_publication_title` 按 Zotero 原生条目类型映射到容器题名：期刊文章为 `publicationTitle`、书籍章节为 `bookTitle`、会议论文为 `proceedingsTitle`；它与文章题名 `title` 分开同步。对确需原生类型与会议论文同步的 source，可显式添加 `zotero_item_type`、`zotero_proceedings_title`、`zotero_conference_name`、`zotero_event_place`；`zotero_type` 仍指 source 内容分类，二者不可混用。新增可选字段只对 source 已声明的字段执行 pull；类型变更先校验目标类型支持字段。`pull` 另对齐 `zotero_item_key`、`zotero_type` 与可用的 `zotero_citekey`；`push` 不改变 Zotero item key、citekey、作者和年份。空值默认不清除另一端已有内容；如需清除某个映射属性，可用 `--clear-field <source YAML 字段>` 显式提出请求，source 中对应字段必须为空，且默认预览、只有 `--yes` 才写入。`push` 使用带版本条件的局部 `PATCH`，只发送变更字段，显式清除时发送空字符串，不会覆盖其他未修改属性。重复绑定、无效 DOI、不支持的字段或 source 对应字段非空会阻止写入。Zotero 的 `ISSN` 可能含纸本和在线两个编号：source 的 `zotero_issn` 若已是其中之一，默认视为已对齐，不覆盖另一编号；多值冲突默认阻止写入。只有核实 source 含完整权威 ISSN 列表时，才可用 `--replace-issn` 明确替换整组值。
-
-### 示例
+以下专用参数均须指定 `--source wanfang`。
 
 ```powershell
-researcher manage push --source-file sources/example.md
-researcher manage push --item-key ABCD1234 --yes
-researcher manage push --source-file sources/example.md --clear-field zotero_volume
-researcher manage push --source-file sources/example.md --clear-field zotero_volume --yes
+researcher search --source wanfang --keyword "工作记忆" --collections "OpenPeriodical,OpenThesis" --start 0 --year-min 2020 --limit 10
+researcher search --source wanfang --keyword "工作记忆与学习成绩有什么关系" --vector --collections OpenPeriodicalFulltext --limit 5
+researcher search --source wanfang --collection OpenPeriodical --doc-id DEMO0001
 ```
 
-## `manage upload`
+| 方式 | 输入与返回 |
+|---|---|
+| 关键词 | `--keyword` 可用关键词或 PQ 表达式。`--collections` 接受逗号分隔的资源库名，默认 `OpenPeriodical`。`--start` 为从 0 开始的偏移量。 |
+| 语义 | `--vector` 配合 `--keyword` 和全文库，默认 `OpenPeriodicalFulltext`。不支持偏移量和年份筛选。`matchedSentence` 和 `sentenceId` 记录首条命中句及编号，去重后可能少于请求条数。 |
+| 详情 | 取上一步同一结果的 `externalIds.WanfangCollection` 和 `paperId`，分别传入 `--collection` 与 `--doc-id`。勿传 `sentenceId`。详情与 `--keyword`、`--collections`、`--vector`、`--start` 和年份参数互斥。语义检索不会自动请求详情。 |
 
-上传普通 WebDAV 文件，或更新已有 Zotero 存储型附件的文件包。
+## Zotero 扩展
 
-### 参数
+以下命令使用 Zotero Web API。先按[配置说明](configuration.md)设置 `ZOTERO_USER_ID`、`ZOTERO_API_KEY` 和对应的个人库或群组库，确认权限与目标。无需启动 Zotero Desktop。用 `--item-key` 指定顶层书目条目，用 `--attachment-key` 指定附件。它们都是 8 位字母或数字，与本地页面 `id` 不同。
 
-| 参数 | 类型 | 必填 | 默认值 | 说明 |
-|---|---|---:|---|---|
-| `--file-path` | 路径 | 是 | 无 | 本地文件路径。 |
-| `--remote-path` | 字符串 | 否 | 自动生成 | 普通文件模式的 WebDAV 目标相对路径。不能与 `--attachment-key` 同用，也不能指向 `zotero/`。 |
-| `--attachment-key` | 字符串 | 否 | 无 | 已有 Zotero 个人库的存储型附件 key。与 `--remote-path` 二选一。 |
-  | `--attachment-filename` | 文件名 | 否 | Zotero 当前文件名 | 附件 key 模式使用的 Zotero 附件文件名；只能是文件名，不能包含路径；预览会显示最终值。 |
-| `--yes` | 开关 | 附件 key 模式是 | 否 | 明确确认覆盖已有 Zotero 附件文件包。 |
-| `--dry-run` | 开关 | 否 | 否 | 仅校验 Zotero 元数据、文件与目标，不写入 WebDAV。 |
+### `manage add`
 
-### 行为
-
-- 普通文件模式适合 PDF、补充材料和扫描件；使用 HTTPS 直连坚果云 WebDAV，且不得读写 Zotero 管理的 `zotero/` 文件包目录。
-- 附件 key 模式仅适用于个人库中已存在的存储型附件。程序先通过 Zotero Web API 核对附件 key、文件名和版本，再更新 Zotero WebDAV 文件夹根部的 `<key>.zip` 与 `<key>.prop`；可用 `--attachment-filename` 显式纠正附件文件名，并同步更新 Zotero 元数据。
-- 附件 key 模式写入后会回读校验归档、文件名和校验和，并以版本条件更新 Zotero 附件元数据；发生部分失败时会尝试恢复原有文件包。
-
-### 示例
+从已有 Zotero 条目创建初始来源页。**务必先加 `--dry-run` 预览。** 确认后去掉该参数即写入，本命令不接受 `--yes`。
 
 ```powershell
-researcher manage upload --file-path C:\papers\paper.pdf --remote-path raw/paper.pdf
-researcher manage upload --file-path C:\papers\paper.pdf --attachment-key ABCD1234 --yes
-  researcher manage upload --file-path C:\papers\paper.pdf --attachment-key ABCD1234 --attachment-filename "Verified title.pdf" --dry-run --yes
-researcher manage upload --file-path C:\papers\paper.pdf --attachment-key ABCD1234 --dry-run --yes
+researcher manage add --item-key ABCD1234 --dry-run
+researcher manage add --item-key ABCD1234 --slug example --no-fulltext --dry-run
 ```
 
-## `manage reparent`
+- `--slug` 指定不含目录和扩展名的页面短名。`--title` 指定正式题名，`--note-title` 可补充别名，题名缺失时也可作为后备标题。
+- 默认查找 PDF 附件，若有可用的 Zotero 全文索引，可将文本保存为 `raw/example-zotero-fulltext.txt` 一类的文件。`--no-fulltext` 跳过索引提取。需要原始 PDF 时使用 [`manage download`](#manage-download)。
+- 预览时核对 `file`、`source_id`、`raw_path` 和 `fulltext_chars`。命令在 `sources/` 直属来源清单中发现重复绑定或目标页已存在时默认拒绝。`--overwrite` 会跳过这两项保护，先核对路径、已有正文和绑定。索引文本也可能覆盖同名文件。
+- 初始页面仍需根据原文核验题录、摘要和证据链接。通用本地来源笔记可直接用 `manage write` 创建。
 
-将一个已存在的 Zotero 附件改挂到另一个顶层书目项。该命令只更新附件的 `parentItem`，不修改、上传或删除附件文件。
-
-### 参数
-
-| 参数 | 类型 | 必填 | 默认值 | 说明 |
-|---|---|---:|---|---|
-| `--attachment-key` | Zotero key | 是 | 无 | 要改挂的附件 key。 |
-| `--from-parent-item-key` | Zotero key | 是 | 无 | 预期的当前父书目 key；不匹配时阻止写入。 |
-| `--parent-item-key` | Zotero key | 是 | 无 | 目标顶层书目 key；子项、附件和删除项均不允许作为目标。 |
-| `--dry-run` | 开关 | 否 | 默认预览 | 仅检查并显示附件、当前父项和目标父项，不写入。 |
-| `--yes` | 开关 | 写入时 | 否 | 确认以附件当前版本为条件更新，并回读验证父项关系。 |
-
-### 行为
-
-- 默认只读预览；若同时提供 `--dry-run` 与 `--yes`，仍只预览。
-- 仅接受 Zotero 中真实存在的附件及两个不同的顶层书目项。附件的当前父项必须与 `--from-parent-item-key` 一致，避免误改挂。
-- 写入只 PATCH `parentItem`，使用 Zotero item version 条件；随后回读附件，只有父项 key 确认变更才报告成功。
-- 若 API 拒绝变更、版本冲突或回读不符，返回失败信封，不尝试删除附件或通过上传覆盖附件内容。
-
-### 示例
+### `manage summarize`
 
 ```powershell
-researcher manage reparent --attachment-key ABCD1234 --from-parent-item-key EFGH5678 --parent-item-key IJKL9012
-researcher manage reparent --attachment-key ABCD1234 --from-parent-item-key EFGH5678 --parent-item-key IJKL9012 --yes
+researcher manage summarize --item-key ABCD1234
 ```
 
-## `manage detach`
+需要 Zotero 和 `SUMMARIZE_API_KEY`。命令读取条目与 PDF 附件信息，将选定的摘要文本发给配置的摘要服务，默认使用 DeepSeek。发送前确认资料允许提交。命令只返回候选内容，不创建来源页或修改 Zotero。
 
-将一个已核实的文件附件从当前书目项解除父子关系，改为 Zotero 顶层附件。该命令只更新附件的 `parentItem`，不修改、上传或删除附件文件。
+1. 可用 `--abstract` 显式传入已核验的完整摘要，仍须读取 Zotero 条目。未指定时优先读取 Zotero 的 `abstractNote`。
+2. 摘要缺失、疑似截断、识别损坏、内容不足或明显过短时，尝试从唯一绑定来源页的 `raw_path` 提取更完整的摘要。支持 PDF 前 12 页、TXT 和明确标出摘要的 BioC/JATS XML。扫描件 OCR 还需 Tesseract 和对应语言数据。无可用证据时返回失败，不据题录猜写。
+3. `abstract`、`abstract_source` 和 `abstract_evidence_path` 说明实际证据及路径。`yaml`、`bibliography`、`one_sentence_summary`、`key_points` 对应来源页的 YAML、题录、一句话总结和关键内容。`zotero_attachment` 与 `deepseek` 提供附件和模型状态。
+4. 一句话总结至多 80 字。关键内容以 3–7 条为目标，最多保留 7 条。核对术语、数量、研究设计和结论强度，避免把相关性写成因果关系。若条目已唯一绑定来源页，候选 YAML 沿用已有标识符、创建时间、别名、合法的 `raw_path` 和兼容的细分类别。新推断的 `zotero_type` 仍需查证。摘要提取和生成校验规则见[摘要工具参考](../src/plugin/skills/researcher/references/summarize-tool-reference.md)。
 
-### 参数
+### `manage audit`
 
-| 参数 | 类型 | 必填 | 默认值 | 说明 |
-|---|---|---:|---|---|
-| `--attachment-key` | Zotero key | 是 | 无 | 要解绑父项的附件 key。 |
-| `--from-parent-item-key` | Zotero key | 是 | 无 | 预期的当前父书目 key；不匹配时阻止写入。 |
-| `--dry-run` | 开关 | 否 | 默认预览 | 仅核验并显示附件及当前父项，不写入。 |
-| `--yes` | 开关 | 写入时 | 否 | 确认将 `parentItem` 设为 `false`，以附件当前版本为条件更新并回读验证。 |
-
-### 行为
-
-- 默认只读预览；若同时提供 `--dry-run` 与 `--yes`，仍只预览。
-- 仅接受当前父项与 `--from-parent-item-key` 一致、且 Zotero 支持作为顶层附件的存储型文件附件；拒绝网页快照和 URL 附件。
-- 写入只 PATCH `parentItem: false`，使用 Zotero item version 条件；随后回读附件，只有确认其不再具有父项才报告成功。
-- 若 API 拒绝变更、版本冲突或回读不符，返回失败信封；不删除附件、不改变文件内容，也不尝试替换文件。
-
-### 示例
+审计 Zotero 顶层书目与来源页的一一绑定、无效键、重复绑定、缺页和现有反向标签冲突。缺少可选的反向标签本身不影响一致性。审计不检查题录内容、综合页或学术结论。
 
 ```powershell
-researcher manage detach --attachment-key ABCD1234 --from-parent-item-key EFGH5678
-researcher manage detach --attachment-key ABCD1234 --from-parent-item-key EFGH5678 --yes
-```
-
-## `manage download`
-
-从 WebDAV 下载普通文件，或解包已有 Zotero 存储型附件。
-
-### 参数
-
-| 参数 | 类型 | 必填 | 默认值 | 说明 |
-|---|---|---:|---|---|
-| `--remote-url` | 字符串 | 二选一 | 无 | 普通文件的远程 HTTPS URL。不能与 `--attachment-key` 同用。 |
-| `--referer` | URL | 否 | 无 | 可选 HTTP Referer，仅用于 `--remote-url`；必须是与下载 URL 同源的 HTTPS URL。跨源重定向时会移除该请求头。 |
-| `--attachment-key` | 字符串 | 二选一 | 无 | 已有 Zotero 个人库的存储型附件 key。 |
-| `--target-path` | 路径 | 是 | 无 | 本地保存路径。 |
-
-### 行为
-
-- `--target-path` 必须位于 wiki 的 `raw/` 目录，例如 `raw/paper.pdf`；会自动创建目标目录。
-- 当目标扩展名为 `.pdf` 时，命令验证下载字节以 `%PDF-` 开头；无效内容返回 `invalid-download-content`，不会创建或覆盖目标文件。该验证同时适用于远程 URL 和 Zotero WebDAV 附件包，不依赖响应的 MIME 类型。
-- 普通文件模式不能访问 `zotero/` 附件包目录。
-- 部分出版方要求来源页请求头；可用 `--referer` 提供同源 HTTPS 页面 URL。该值只随同源请求发送，跨源重定向会剥离，且不会附带 WebDAV 凭据。
-- 普通远程 URL 遇到连接超时、连接中断或不完整响应时最多自动重试 2 次；重试期间不创建或覆盖目标文件。
-- 附件 key 模式会先核对 Zotero Web API 中的附件元数据，再读取 `.zip/.prop` 文件包，验证归档结构、文件名和校验和后解包保存到 `wiki/raw/`。
-- 附件 key 模式只使用 WebDAV，不访问 Zotero Desktop 或本机 storage。若返回 WebDAV 包缺失，只能说明远端包不可用，不能据此判断 Zotero 条目或本机附件不存在；请检查附件包同步状态，或另行核验并归档可用的原文副本。
-
-### 示例
-
-```powershell
-researcher manage download --remote-url https://example.com/paper.pdf --target-path raw\paper.pdf
-researcher manage download --remote-url https://publisher.example/download/paper.pdf --referer https://publisher.example/article/123 --target-path raw\paper.pdf
-researcher manage download --attachment-key ABCD1234 --target-path raw\paper.pdf
-```
-
-## `manage audit`
-
-只读审计 Zotero 顶层书目与 `sources/` 的唯一绑定、失效 key、重复绑定及现有反向 tag 冲突；不核查题录内容或 `syntheses/`。全库审计通过 Zotero Web API 分页遍历顶层条目，排除附件、笔记、批注和删除项；带 `--path` 或 `--item-key` 的子集审计只按目标 item key 请求 Zotero 条目，同时扫描本地 source 以确认绑定唯一。只有未声明 Zotero item key 和 `zotero_type`，且 `题录` 中明确有 `来源性质：……非学术文献` 的 source 才豁免绑定，其他无 key source 仍报告问题。Zotero API 不可用时返回阻塞错误，绝不据此给出一致结论。
-
-```powershell
-researcher manage audit --scope all --report reports/researcher-zotero-audit.md
-researcher manage audit --collection-key ABCD1234 --strict
+researcher manage audit --scope all --strict
+researcher manage audit --collection-key MNOP3456 --details
 researcher manage audit --path sources/example.md --item-key ABCD1234
 ```
 
-支持 `--scope`、`--collection-key`、可重复的 `--path` 与 `--item-key`、`--report`、`--json`、`--strict`。子集检查的 `stats.coverage` 为 `subset`，不能据此推断全库一致。审计报告会单独记录操作错误，Zotero 不可访问不视为一致。
+- 默认范围为 `all`。`--scope` 标记范围，实际筛选使用 `--collection-key`、`--path` 或 `--item-key`。集合审计只反映该集合。可重复指定 `--path` 或 `--item-key`，按并集选择子集，同时扫描本地来源页检查绑定唯一性。子集的 `stats.coverage` 为 `subset`。
+- `--details` 展开逐页 `bindings`、缺页清单和可选的标签提示。子集会自动展开。`--json` 为兼容参数，默认已输出 JSON。服务访问受阻时查看 `errors`。
+- 本地未绑定的学术笔记可以正常使用。执行 Zotero 绑定审计时，未绑定页会列为待核对项。仅当 `zotero_item_key` 和 `zotero_type` 均为空，且 `## 题录` 中明确列出 `- 来源性质：非学术文献` 时，才豁免绑定。
 
-## `manage merge`、`remove`、`backfill`、`bind`、`refresh`、`publish` 与 `tag`
-
-这些命令涉及 wiki 或 Zotero 写入，均采用两阶段操作：先以 `--dry-run` 检查完整预览，再使用 `--yes` 执行。没有 `--yes` 时不会写入。
+需要保存完整的本次审计明细时，先核对输出路径。**`--report` 直接写入或覆盖 `reports/` 下的 Markdown 文件**，无 `--dry-run` 或 `--yes`。成功输出的 `report_path` 指向报告。
 
 ```powershell
-researcher manage backfill --scope all --dry-run
-researcher manage backfill --from-report reports/researcher-zotero-audit.md --yes
-researcher manage merge --keep-item-key ABCD1234 --remove-item-key EFGH5678 --dry-run
-researcher manage merge --keep-item-key ABCD1234 --remove-item-key EFGH5678 --prefer-keep-field url --yes
-researcher manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
-researcher manage refresh --source-file sources/example.md --dry-run
-researcher manage publish --source-file sources/example.md --ris metadata.ris --dry-run
-researcher manage tag --from-report reports/researcher-zotero-audit.md --dry-run
+researcher manage audit --scope all --report reports/zotero-audit.md
 ```
 
-`publish` 必须提供正式 RIS 或 BibTeX，并且 source 或交换文件需具备 DOI、ISBN、arXiv、PMID 等强标识符；创建时会保留交换文件中的作者、期刊、卷期页、摘要与 URL。source 与交换文件的强标识符、标题或年份冲突时会拒绝创建。标题或作者年份近似匹配不会触发创建。`refresh` 只更新允许的 Zotero 元数据字段，保留 source 的人工正文。
+### `manage bind`、`refresh`、`backfill` 和 `tag`
 
-Zotero 单条创建的成功响应通过 `success` 映射返回 item key；`publish` 兼容该响应及批量接口的 `successful` 格式。若 Zotero 返回逐项失败信息，命令会保留错误原因；若写入响应无法确认，不应直接重试，应先按强标识符只读检查 Zotero，避免重复建项。
+以下命令默认预览。先检查 `items`、`conflicts` 和 `errors`，逐项确认后再将 `--dry-run` 换成 `--yes`。
 
-`publish` 按条目类型区分页码与图书总页数：图书的 BibTeX `pages`/`pagetotal` 写入 Zotero `numPages`，期刊或章节页码范围仍写入 `pages`。
+```powershell
+researcher manage bind --source-file sources/example.md --item-key ABCD1234 --dry-run
+researcher manage refresh --source-file sources/example.md --dry-run
+researcher manage backfill --collection-key MNOP3456 --dry-run
+researcher manage tag --from-report reports/zotero-audit.md --dry-run
+```
 
-`remove` 是独立的破坏性 Zotero 操作，必须先预览。只有两条记录除 key、version 和系统时间字段外的所有可编辑元数据、强标识符完全相同，待移除条目没有 child items 且没有 source 绑定时，才允许使用 `--yes` 按 item version 删除，并以活动列表与 `/deleted` 记录回读验证。该命令不转移子项、不修改 wiki、不批量按 DOI 删除；先将重复 source 与链接合并处理。
+| 命令 | 目标与写入行为 |
+|---|---|
+| `bind` | 必须同时提供 `--source-file` 和 `--item-key`。核对题名与标识符后，将已有来源页绑定到已核实的顶层条目。先确认该条目没有绑定其他来源页。 |
+| `refresh` | 按 `--source-file`、`--item-key` 或 `--from-report` 选择来源页。报告优先于文件，文件优先于条目键。**不加筛选会遍历全部来源页。** 与 `bind` 一样，仅更新可用的题名、条目键、类型、citekey、DOI 和更新时间，保留人工正文。 |
+| `backfill` | 先按 `--scope all` 或指定的 `--collection-key` 审计，再逐项调用导入逻辑补建缺页。`--from-report` 提取的键与本次缺页键取**并集**，可能扩大范围。核对 `stats.planned` 和每个条目的 `file`、`raw_path`。 |
+| `tag` | 先做完整审计，再为缺少反向标签的 Zotero 条目补加 `wiki:source.example` 一类标签。报告含可识别键时按键筛选。**未指定报告、报告不存在或未读到键时，范围为全部缺标签项。** |
 
-`merge` 用于明确指定的两条强标识符相同的顶层记录。先 dry-run 查看合并差异；如有非空冲突字段，必须逐项用 `--prefer-keep-field` 或 `--prefer-remove-field` 裁定。待移除项存在附件、笔记、批注等子项或绑定 source 时会失败关闭。确认后先按版本条件更新保留项并回读，再按版本条件删除重复项并核验删除记录；不迁移子项、不修改 source，也不按题名相似度自动合并。
+`--from-report` 读取 `reports/` 下的 `.md` 或 `.json`。Markdown 按八位字母数字串提取候选键，JSON 读取 `items` 和 `conflicts` 各行的 `key`。使用前核对文件内容和实际预览范围。批量操作可能部分完成，失败时先查逐条结果。
 
-## 返回格式
+### `manage publish`
 
-大多数命令会输出 JSON，通常包含：
+根据来源页和经核验的单条 RIS 或 BibTeX 文件创建 Zotero 顶层书目，再将返回的条目绑定到本地来源页。
 
-- `success`：操作是否完成；`lint`、`validate` 的发现不使其失败。
-- `consistent`：知识库是否符合规则；结合 `--strict` 决定是否以非零退出。
-- `error`
-- 以及命令专属字段，例如 `papers`、`stats`、`file`、`output_path`、`remote_path`
+```powershell
+researcher manage publish --source-file sources/example.md --ris "./metadata.ris" --dry-run
+researcher manage publish --source-file sources/example.md --bibtex "./metadata.bib" --dry-run
+```
 
-## 约定
+- 提供 `--source-file` 和一种交换文件。来源页或交换文件须提供 DOI、arXiv、PMID、ISBN 中至少一种强标识符。现有绑定有效、已检出重复条目、强标识符、ISSN、题名或年份核对不符时，先处理问题。
+- 在 `items` 中核对 `payload` 的类型、题名、作者顺序、年份、识别码及其他字段。图书的 BibTeX `pages` 或 `pagetotal` 映射到 `numPages`，章节和期刊的页码范围使用 `pages`。
+- 获准后将 `--dry-run` 改为 `--yes`。若创建结果不明或本地回写失败，按强标识符核对 Zotero 和错误中可能返回的 `created_item_key`。远端条目可能已经建立，避免重复提交。
 
-- `source-id` 指 wiki 中的唯一页面 ID，例如 `source.xxx`
-- `pageType` 常见值包括 `source`、`synthesis`、`concept`、`entity`、`report`
-- 文件路径参数通常接受 Windows 本地路径，也可接受相对路径
+### `manage pull` 和 `manage push`
+
+对齐唯一绑定的 `sources/` 来源页 YAML 与 Zotero 顶层书目属性。至少传一个 `--source-file` 或 `--item-key`。两者同时提供时，必须指向同一条目。同步不传输笔记正文、子笔记、标签或附件。
+
+```powershell
+researcher manage pull --source-file sources/example.md
+researcher manage push --item-key ABCD1234
+researcher manage push --source-file sources/example.md --clear-field zotero_volume --dry-run
+researcher manage push --source-file sources/example.md --replace-issn --dry-run
+```
+
+- `pull` 从 Zotero 更新本地 YAML。Zotero 字段为空时保留来源页已有值并报告冲突。预览有待处理差异时也可能返回 `consistent: false`。确认后加 `--yes` 可写入其他无冲突字段，检查 `stats.written` 和剩余冲突。
+- `push` 从本地 YAML 更新 Zotero。依据原件核实并获准后，核对 `items` 中的 `changes`、`clear_fields` 和 `unsupported_fields`。加 `--yes` 后按版本条件提交局部更新并回读。版本冲突或回读不符时先检查远端状态。
+
+| 同步范围 | 来源页字段 |
+|---|---|
+| 常规题录 | `title`、`zotero_publication_title`、`zotero_volume`、`zotero_issue`、`zotero_pages`、`zotero_publisher`、`zotero_place`、`zotero_edition`、`zotero_series`、`zotero_num_pages` |
+| 识别码与链接 | `zotero_doi`、`zotero_pmid`、`zotero_issn`、`zotero_isbn`、`zotero_url` |
+| 来源页显式声明后参与拉取的可选字段 | `zotero_abstract`、`zotero_date`、`zotero_creators`、`zotero_item_type`、`zotero_proceedings_title`、`zotero_conference_name`、`zotero_event_place`、`zotero_university`、`zotero_thesis_type` |
+| 仅从 Zotero 对齐 | `zotero_item_key`、`zotero_type` 和可用的 `zotero_citekey` |
+
+`zotero_publication_title` 对期刊文章、书籍章节和会议论文分别对应 `publicationTitle`、`bookTitle` 和 `proceedingsTitle`。`zotero_type` 表示来源内容分类，`zotero_item_type` 指 Zotero 原生类型。切换类型时检查字段是否受支持及是否会丢失原值。`zotero_date` 按日期原值同步。`zotero_creators` 可更新作者等责任者列表，须核对角色与顺序。`zotero_abstract` 只放依据原文核实的完整摘要。
+
+`push` 默认跳过空值。要清除远端属性，可重复传 `--clear-field`，参数使用对应的来源页字段名，要求来源端为空且属于支持的映射字段。不能清除 `zotero_item_type`。来源页 ISSN 是远端多值集合的子集时，默认保留远端值。涉及丢失其他编号的冲突会阻止写入，只有核实完整编号集合并明确授权后，才可用 `--replace-issn` 进行整组替换。
+
+### `manage reparent` 和 `manage detach`
+
+```powershell
+researcher manage reparent --attachment-key IJKL9012 --from-parent-item-key EFGH5678 --parent-item-key ABCD1234 --dry-run
+researcher manage detach --attachment-key IJKL9012 --from-parent-item-key EFGH5678 --dry-run
+```
+
+两者均核对附件与当前父项 `--from-parent-item-key`。`reparent` 用 `--parent-item-key` 指定另一个有效的顶层书目。`detach` 将附件变为顶层附件，支持导入文件、链接文件或 PDF 导入快照。核对附件、当前父项、目标和版本后，将 `--dry-run` 改为 `--yes`，只更新 `parentItem` 并回读。附件文件内容保持不变。
+
+### `manage merge` 和 `manage remove`
+
+**确认执行后，两个命令都会删除指定的 Zotero 条目。** 先分别核实 `--keep-item-key` 保留项和 `--remove-item-key` 待移除项。两者必须为不同的顶层书目，至少共享一种强标识符，其他强标识符不得矛盾。待移除项必须没有附件、笔记等子项，也没有绑定的来源页。命令不迁移子项或改写 wiki。
+
+```powershell
+researcher manage merge --keep-item-key ABCD1234 --remove-item-key EFGH5678 --dry-run
+researcher manage remove --keep-item-key ABCD1234 --remove-item-key EFGH5678 --dry-run
+```
+
+- `merge` 要求书目类型相同。若有待裁定字段，按预览列出的 Zotero 字段名逐个加 `--prefer-keep-field` 或 `--prefer-remove-field`，可重复指定。只能裁定实际冲突字段，每个字段只选一方。重新预览并核对 `patch`。
+- `remove` 只删除完全重复项。除 `key`、`version`、`dateAdded`、`dateModified` 外，两条记录的所有字段都必须相同。
+- 明确获准后，只对选定的操作将 `--dry-run` 改为 `--yes`。合并时先按版本条件更新有变化的保留项并回读，再按版本条件删除重复项。两种操作都核对活动列表和删除记录。中途失败时保留项可能已更新，请先复查两条记录。
+
+## 文件传输
+
+公开 HTTPS 文件下载无需 WebDAV。使用 WebDAV 时须在同一配置来源中提供 `RESEARCHER_WEBDAV_URL`、`RESEARCHER_WEBDAV_USER` 和 `RESEARCHER_WEBDAV_PASSWORD`。按附件键传输还需要 Zotero 个人库及其已有的存储型附件，使用该库对应的 WebDAV 目录。
+
+单个文件和附件压缩包上限均为 512 MiB。普通文件模式不可直接读写 WebDAV 根目录中按八位附件键命名的 `.zip` 和 `.prop` 文件。目录、链接与认证范围见[业务服务和文件边界](service-safety.md)。
+
+### `manage upload`
+
+`--file-path` 指定已存在的本地普通文件。可从 wiki 之外选取。两种上传方式的确认规则不同。
+
+**普通 WebDAV 文件**使用 `--dry-run` 预览本地文件和目标路径。`--remote-path` 相对于配置的 WebDAV 目录，省略时使用本地文件名。预览不验证远端权限或同名文件。核对后去掉 `--dry-run` 即直接上传，可能覆盖远端同名文件。
+
+```powershell
+researcher manage upload --file-path "./paper.pdf" --remote-path "incoming/paper.pdf" --dry-run
+```
+
+**替换 Zotero 附件包**使用 `--attachment-key`，不能同时指定 `--remote-path`。预览必须同时传入 `--dry-run --yes`。缺少 `--yes` 会被拒绝，单独传 `--yes` 则会直接写入。预览会访问 Zotero 和 WebDAV，返回 `filename` 及 `remote_paths`。
+
+```powershell
+researcher manage upload --file-path "./paper.pdf" --attachment-key IJKL9012 --dry-run --yes
+researcher manage upload --file-path "./paper.pdf" --attachment-key IJKL9012 --attachment-filename "Verified title.pdf" --dry-run --yes
+```
+
+默认用 Zotero 附件文件名，缺失时用本地文件名。`--attachment-filename` 只能指定文件名，不能包含目录。确认替换后保留 `--yes`、去掉 `--dry-run`。命令写入附件包，回读并核对归档、文件名和校验和，再按版本条件更新附件元数据。写入途中失败会尝试恢复原包，先查看 `recovered` 并复查远端状态。
+
+### `manage download`
+
+**直接写入本地文件，已有同名文件可能被覆盖。** `--target-path` 必须指向 wiki 的 `raw/` 下的文件。命令会补建目标父目录。请先核对下载权限和保存路径，选择尚未使用的文件名。
+
+```powershell
+researcher manage download --remote-url "https://publisher.example/paper.pdf" --target-path raw/papers/example.pdf
+researcher manage download --remote-url "https://publisher.example/article.pdf" --referer "https://publisher.example/article" --expected-title "Example Article Title" --target-path raw/papers/article.pdf
+researcher manage download --attachment-key IJKL9012 --target-path raw/papers/attachment.pdf
+```
+
+- `--remote-url` 和 `--attachment-key` 必选其一。普通 URL 须为不含登录信息的 HTTPS 地址，可用 `--referer` 指定同源 HTTPS 来源页。公开请求跨源跳转时移除来源页。WebDAV 认证限于配置的同源目录，认证请求不跟随重定向。普通 URL 遇到部分连接或传输错误时最多重试两次。
+- 附件模式先核对 Zotero 元数据，再读取 WebDAV 的 `.zip` 与 `.prop`，校验单个归档成员、文件名和校验和。缺包只能说明远端文件包不可用，命令不访问 Zotero Desktop 或本机附件目录。
+- PDF 在写入前检查 `%PDF-` 文件头和至少一页可读结构。`--expected-title` 可进一步核对 PDF 前两页提取的题名。`.xml` 目标须通过 XML 解析检查。校验失败时保留原目标，成功时返回 `downloaded_path`。
+
+## 返回格式与退出码
+
+除帮助和版本文本外，`config`、`search` 和 `manage` 均向标准输出写入 UTF-8 JSON。参数解析错误也返回 JSON。
+
+| 字段 | 读取方式 |
+|---|---|
+| `schema_version`、`action`、`scope`、`snapshot_at` | 格式版本、操作、范围与快照时间。当前格式为 `1.0`，未提供时间时为 `null`。 |
+| `success`、`dry_run` | 命令是否执行成功、是否处于预览。只读查询也可能返回 `dry_run: false`。 |
+| `consistent` | 一致性结论。`false` 表示发现差异，`null` 表示未给出结论。 |
+| `stats`、`items`、`conflicts`、`errors` | 统计、结果或计划、冲突和错误。错误项可能是字符串或含 `code`、`message` 等字段的对象。部分失败另有 `error` 或 `code`。 |
+| `report_path` | 生成报告时的路径，通常为 `null`。 |
+
+结果还可包含命令专属字段。例如 `manage get` 读取 `source`，`manage summarize` 读取 `yaml` 和 `key_points`。分享日志前检查笔记正文、来源记录、路径等私有信息。
+
+| 退出码 | 含义 |
+|---|---|
+| `0` | 成功，包括帮助、版本和成功预览。默认模式下，检查完成并发现不一致仍可返回 0。 |
+| `1` | 配置、参数值校验、文件、服务或业务操作失败。任何 `manage` 子命令加 `--strict` 后，`consistent: false` 也返回 1，此时 `success` 仍可能为 `true`。 |
+| `2` | 参数解析失败，例如缺少必填参数、指定未知选项或混用解析器互斥参数。此时 `action` 为 `parse`。 |
+
+例如 `manage query` 的 `--limit` 传入 `0` 会通过整数解析，但因条数必须为正数，命令返回 1。`--strict` 只用于 `manage` 子命令，写在子命令之后。
