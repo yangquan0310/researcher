@@ -1,22 +1,22 @@
 # researcher
 
-`researcher` 是一个面向科研知识库管理的多平台技能仓库。它将文献检索、本地 wiki 知识库管理、Zotero 同步、WebDAV 附件传递、gbrain RAG 检索与 Quarto 论文排版组织为一套可追溯的科研工作流，用于处理研究过程中常见的资料发现、证据归档、笔记关联、知识查询与写作交付问题。
+`researcher` 提供文献检索、wiki 初始化、本地 Markdown 笔记写入与查询。安装基础 CLI 即可操作本地文件。Zotero、gbrain、Obsidian、WebDAV 等扩展可以按需接入。
 
 ## 方案 C 开发与安全约定
 
 本轮以独立 CLI 和本地 MCP 共享业务逻辑，Skill 随插件分发。实施前先阅读[安全规范](SECURITY.md)、[架构展望](docs/roadmap.md)和[开发计划](PLANS.md)。开发使用隔离工作树，发布包按文件清单从已提交版本生成。用户设置和凭据存放在 `~/.researcher/`，wiki 保持原位。
 
-## 能力边界
+## 基础功能与可选扩展
 
-- 外部检索：通过 Jina、Exa、Tavily MCP 发现网页与研究线索，通过万方、Semantic Scholar 和 arXiv 检索学术文献。
-- 本地知识库管理：通过 Zotero Web API 读取条目、笔记与全文索引，并对齐已绑定 source 的条目属性；维护 `wiki/` 下的来源、综合笔记、概念、实体、报告和原始附件。
+- 文献检索直接访问所选来源。显式选择 arXiv 只需联网，万方和 Semantic Scholar 分别使用各自的密钥。需要补充网页线索时可选用 Jina、Exa 或 Tavily。
+- 本地知识库管理覆盖来源页、综合笔记、概念、实体、报告和原始材料。启用 Zotero 后可读取条目和全文索引，并对齐已绑定来源页的属性。
 - 附件传递：坚果云通过 HTTPS WebDAV 传递普通文件，并保存 Zotero 存储型附件的 `.zip/.prop` 包；下载统一保存至 `wiki/raw/`。
-- 笔记内容操作：使用 Obsidian CLI 读取、创建、编辑 Markdown 笔记及其属性、标签、任务和链接。
+- `manage write` 创建本地 Markdown，`manage query` 直接查找或读取文件。可选用 Obsidian 编辑笔记和维护属性、标签与链接。
 - RAG：通过 gbrain 的 MCP 或 CLI 入口生成 embedding，执行关键词检索、混合 RAG 查询与结构信息提取。
 - Office 文档：通过 Office CLI 的 MCP 或 CLI 入口读取、检查和编辑 Word、Excel 与 PowerPoint 文件。
 - 论文排版：APA 7 手稿使用 Quarto 的 `apaquarto` 扩展进行渲染与引用核验；不维护自定义 CSL。
 
-外部检索、wiki 与 Zotero 同步、Obsidian 笔记编辑、gbrain RAG 分别由不同工具负责，不能互相替代。RAG 或检索结果只能作为线索；学术结论仍须回到原始文献、Zotero 条目和来源页面核验。
+检索结果仅作为线索。学术结论应回到原始文献或可核查的来源页面。启用 Zotero 后，已绑定条目的元数据以 Zotero 为准。
 
 ## 安装与首次使用
 
@@ -64,9 +64,9 @@ researcher manage stats
 | `RESEARCHER_WEBDAV_USER` | WebDAV 用户名 | 私有 `.env` 或宿主进程环境变量 |
 | `RESEARCHER_WEBDAV_PASSWORD` | WebDAV 密码或应用密码 | 私有 `.env` 或宿主进程环境变量 |
 
-### 本地应用与服务
+### 可选应用与服务
 
-| 依赖 | 作用 |
+| 扩展 | 作用 |
 |---|---|
 | Obsidian 与 `obsidian-cli` | Markdown 笔记内容、属性、标签、任务和链接维护 |
 | Zotero Web API | 条目、笔记、全文索引、标签与元数据同步 |
@@ -98,7 +98,18 @@ researcher search --keyword "quantum optics" --source arxiv
 researcher search --keyword "working memory" --source semantic_scholar --limit 10
 ```
 
-### manager 与 Zotero 同步
+### 本地笔记
+
+```powershell
+researcher manage write --path "raw/notes/阅读记录.md" --content "核对文章中的记忆测量方法。"
+researcher manage write --path "raw/notes/阅读记录.md" --content "核对文章中的记忆测量方法。" --yes
+researcher manage query --keyword "记忆测量"
+researcher manage query --path "raw/notes/阅读记录.md"
+```
+
+第一条命令预览，第二条只新建文件。查询直接读取本地 wiki，无需网络、数据库或索引。完整的页面格式与参数见[命令手册](docs/manule.md#manage-write-和-manage-query)。
+
+### 本地检查与可选的 Zotero 同步
 
 `manage` 负责 wiki 结构检查、来源页管理、Zotero item 属性对齐和 WebDAV 附件传递：
 
@@ -147,7 +158,7 @@ researcher manage tag --dry-run
 
 总结和关键内容中的普通英文行文会触发两次常规修正、一次最终语言修正和一次证据约束修正；仍未通过时，再用仅含现有 JSON 的短上下文进行一次专用翻译重试。必要专名、缩写和软件包标识符可以保留；最终候选仍有普通英文时返回结构化错误，不输出不合规内容。模型响应的 JSON 内容为空或语法无效时，对相同请求最多重试两次，连续三次仍无效则返回结构化错误，不切换模型或生成替代内容。软件包标识符紧邻“包”“库”“软件包”“程序包”等中文类别词时视为名称；常用 R 接口包名 `rstan` 即使直接接中文动词也视为专名，不触发语言修正重试。
 
-### Obsidian 笔记操作
+### Obsidian 笔记操作（可选）
 
 Obsidian CLI 只处理 wiki 中 Markdown 笔记的内容层与关系层，不承担 embedding 或 RAG 检索：
 
@@ -161,7 +172,7 @@ obsidian tasks daily todo
 obsidian tags sort=count counts
 ```
 
-### gbrain 检索与 RAG
+### gbrain 检索与 RAG（可选）
 
 gbrain 负责知识库向量化、精确或关键词检索、混合 RAG 查询及结构信息提取。以下为 CLI 示例；使用 MCP 时调用当前环境中对应的工具：
 

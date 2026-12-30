@@ -144,6 +144,21 @@ researcher manage validate --strict
 
 初始化生成 `AGENTS.md`，创建 `raw/`、`sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/`，并在 `raw/` 下建立 `articles/`、`papers/`、`books/`、`notes/`、`assets/`。只补缺失项，保留自定义指南、笔记和其他目录。遇到文件和目录类型冲突、符号链接或目录联接时，停止并报告问题。`config init` 单独负责用户配置。
 
+## `manage write` 和 `manage query`
+
+在本地新建 Markdown 笔记和查询已有页面。只需要可访问的 wiki，命令不启动 Obsidian、gbrain 或 Zotero，也不把笔记交给外部服务。
+
+```powershell
+researcher manage write --path "raw/notes/阅读记录.md" --content "核对文中使用的记忆测量方法。"
+researcher manage write --path "raw/notes/阅读记录.md" --content "核对文中使用的记忆测量方法。" --yes
+researcher manage query --keyword "记忆测量"
+researcher manage query --path "raw/notes/阅读记录.md"
+```
+
+- `write` 只新建笔记。先预览写入位置，确认后加 `--yes`。`--dry-run` 与 `--yes` 互斥。已有文件会保留。普通文本放在 `raw/notes/`，工具根据文件名补齐标题、标识符、时间与原始笔记字段。其他目录传入带完整 YAML 的 Markdown，按页面类型校验字段。
+- `query --keyword` 在六个目录的 Markdown 文件中按字面匹配标题和正文，忽略大小写，返回相对路径和命中片段。用 `--limit` 限制返回条数。`query --path` 读取一页内容。两种查询方式互斥。
+- 路径以配置的 wiki 为根。使用已经存在的目录，文件扩展名为 `.md`。执行上述命令不会写入 Zotero、触发同步或建立索引。`manage add` 仍用于从 Zotero 条目导入来源页。
+
 ## `manage validate`
 
 检查 wiki 结构与数据完整性。
