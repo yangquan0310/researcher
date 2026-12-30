@@ -15,8 +15,6 @@ import json
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
-import yaml
-
 
 # ─── 路径常量 ────────────────────────────────────────
 
@@ -117,10 +115,9 @@ def config(path: str | Path | None = None) -> dict:
     return {
         "search": {
             "arxiv": {"request_interval": _number("ARXIV_REQUEST_INTERVAL", search_defaults["arxiv"]["request_interval"], float)},
-            "cnki": dict(search_defaults["cnki"]),
-            "google_scholar": {
-                "hl": os.environ.get("GOOGLE_SCHOLAR_HL", search_defaults["google_scholar"]["hl"]),
-                "request_interval": _number("GOOGLE_SCHOLAR_REQUEST_INTERVAL", search_defaults["google_scholar"]["request_interval"], float),
+            "wanfang": {
+                **search_defaults["wanfang"],
+                "app_key": os.environ.get("WFDATA_APP_KEY", "").strip(),
             },
             "semantic_scholar": {
                 "api_key": os.environ.get("SEMANTIC_SCHOLAR_API_KEY", ""),
@@ -173,6 +170,8 @@ def frontmatter(content: str) -> tuple[dict, str]:
     m = _FRONT_RE.match(content)
     if not m:
         return {}, content
+    import yaml
+
     yaml_text = m.group(1)
     body = m.group(2)
     try:

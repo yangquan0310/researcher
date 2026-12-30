@@ -16,6 +16,10 @@ metadata:
         required: false
         used_by: Tavily MCP 的联网检索与结果补充
         value_from: Tavily MCP 宿主进程环境变量
+      - name: WFDATA_APP_KEY
+        required: false
+        used_by: "scripts/main.py search --source wanfang"
+        value_from: 私有 .env 或 researcher 宿主进程环境变量
       - name: SEMANTIC_SCHOLAR_API_KEY
         required: false
         used_by: "scripts/main.py search --source semantic_scholar"
@@ -84,6 +88,12 @@ metadata:
       - name: Zotero Web API
         url: https://api.zotero.org
         used_by: 条目、子笔记、全文索引、标签与元数据同步
+      - name: 万方数据 API
+        url: https://api.wfdata.com
+        used_by: 关键词检索、全文语义检索和文献详情
+      - name: arXiv API
+        url: https://export.arxiv.org/api/query
+        used_by: 预印本检索
       - name: Semantic Scholar API
         url: https://api.semanticscholar.org
         used_by: 论文与引用元数据检索、核验
@@ -98,7 +108,7 @@ metadata:
 
 ## 适用场景
 
-- 使用 Jina、Exa、Tavily 与 Semantic Scholar 发现、筛选和核验候选文献。
+- 使用 Jina、Exa、Tavily、万方、arXiv 与 Semantic Scholar 发现、筛选和核验候选文献。
 - Zotero Web API 负责条目、子笔记、全文索引、标签和元数据同步。
 - 从 Zotero 创建一对一 `sources/` 页面，并对齐已绑定的 Zotero item 与来源页属性；多来源 `syntheses/` 由本地 source 链接组成。
 - 维护 wiki 的 `sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/` 与 `raw/` 结构，检查本地链接、YAML 及 Zotero 与 source 的绑定。
@@ -134,12 +144,19 @@ metadata:
 - Jina MCP：网页阅读、网页搜索与内容提取。
 - Exa MCP：语义网页检索与研究型发现。
 - Tavily MCP：联网检索与结果补充。
-- Semantic Scholar：论文与引用元数据检索、核验；通过 Python 编排入口调用：
+- Semantic Scholar 用于论文与引用元数据检索，arXiv 用于预印本检索。
+- 万方使用 `WFDATA_APP_KEY`。含汉字的关键词默认优先查询万方，明确限定来源时使用 `--source wanfang`。关键词查询可按 `--start` 翻页，每次最多取 50 条。
+- 万方语义检索使用全文库，默认 `OpenPeriodicalFulltext`，命中句存入 `matchedSentence`。需要详情时，另用结果的 `externalIds.WanfangCollection` 和 `paperId` 查询。
+
+在技能根目录运行以下命令。
 
 ```powershell
-python skills/scripts/main.py search --keyword "working memory" --limit 10
-python skills/scripts/main.py search --keyword "working memory" --source semantic_scholar --limit 10
-python skills/scripts/main.py manage summarize --item-key RM4V9XK8
+python scripts/main.py search --keyword "工作记忆" --source wanfang --collections OpenPeriodical,OpenThesis --year-min 2020 --limit 10
+python scripts/main.py search --keyword "工作记忆与学习成绩有什么关系" --source wanfang --vector --limit 5
+python scripts/main.py search --source wanfang --collection OpenPeriodical --doc-id dbch202004054
+python scripts/main.py search --keyword "working memory" --source semantic_scholar --limit 10
+python scripts/main.py search --keyword "quantum optics" --source arxiv
+python scripts/main.py manage summarize --item-key RM4V9XK8
 ```
 
 外部检索结果是候选来源，写入结论前仍需核对原始文献、DOI 与 Zotero 元数据。
