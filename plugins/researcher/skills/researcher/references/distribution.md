@@ -13,6 +13,19 @@ Researcher 支持单独安装 CLI，也支持在宿主中使用 Skill 和本地 
 
 运行阶段无需 `uv`。CLI 和 MCP 入口均由 wheel 提供，插件提供工作流程、指南、模板和 MCP 连接声明。用 `researcher --version` 核对版本，命令入口不可见时，可用该环境的 `python -m researcher --version` 复核安装位置。
 
+## 在 Codex 中安装插件
+
+先安装带 `[mcp]` 的本地 wheel，确保启动 Codex 的环境能找到 `researcher-mcp`。在支持插件管理的 Codex CLI 中运行以下命令，添加 GitHub 仓库提供的 Researcher 市场并安装插件。
+
+```shell
+codex plugin marketplace add yangquan0310/researcher
+codex plugin add researcher@researcher-plugins
+```
+
+启用插件后开启新会话，按下文的连接步骤核对工具。公开市场 `researcher-plugins` 的清单位于仓库的 `.agents/plugins/marketplace.json`，指向 `plugins/researcher/`。离线验收工具 `tools/stage_plugin.py` 使用独立的 `researcher-local` 市场。
+
+使用发布 ZIP 手工安装时，解压到独立的插件目录。`plugin.json`、`mcp.json`、`.codex-plugin/`、`skills/` 和 `assets/` 直接位于解压目录内。
+
 ## 首次使用本地 wiki
 
 本地笔记操作无需账户、API 密钥或外接软件。默认 wiki 位于 `~/.agents/wiki`。已有资料库时，先用 `WIKI_ROOT` 或用户设置的 `manage.wiki_root` 指向它，避免在其他位置创建新库。
@@ -45,6 +58,6 @@ Obsidian 编辑、gbrain 索引与检索、其他外部 MCP 和 Office 工具由
 ## 验证插件连接
 
 1. 确认宿主进程的 `PATH` 能找到同一环境中的 `researcher-mcp`。仅在某个终端激活虚拟环境，其他宿主进程可能看不到它。
-2. 在宿主中安装并启用配套插件，开启新会话。宿主通过本地 `stdio` 启动服务，无需监听网络端口。核对[技能向导](../SKILL.md)列出的 11 个只读工具。
+2. 确认当前会话已启用配套插件。宿主通过本地 `stdio` 启动服务，无需监听网络端口。核对[技能向导](../SKILL.md)列出的 11 个只读工具。
 3. 对照 `wiki_stats` 与 `researcher manage stats` 的来源页数量，必要时核对一个已知来源页。宿主未继承 `WIKI_ROOT` 时，可把 `manage.wiki_root` 写入用户配置，再重新检查。
 4. 服务缺少依赖时在同一环境安装带 `[mcp]` 的本地 wheel。未发现工具时，可在发出请求前选用已安装的 CLI。请求已经发出但失败或状态不明时，先核查结果，避免重复计费或写入。

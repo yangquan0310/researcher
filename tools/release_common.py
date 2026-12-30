@@ -30,6 +30,7 @@ PACKAGE_DATA = {
     "src/researcher/manage/wiki-guide.md": "researcher/manage/wiki-guide.md",
 }
 MARKET = ".agents/plugins/marketplace.json"
+PLUGIN_DIR = "plugins/researcher"
 MAX_SIZE = 5 * 1024 * 1024
 ICON = "assets/researcher.svg"
 
@@ -79,7 +80,7 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def read_files(archive: bytes, expected: set[str]) -> dict[str, bytes]:
+def read_files(archive: bytes, expected: set[str] | frozenset[str]) -> dict[str, bytes]:
     """先核对全部成员与大小，再读入内存。解包时只按清单中的路径写入。"""
     require(len(archive) <= 20 * MAX_SIZE, "发布文件超限")
     result = {}
@@ -99,6 +100,31 @@ def read_files(archive: bytes, expected: set[str]) -> dict[str, bytes]:
             require(not problems, "\n".join(problems))
             result[name] = data
     return result
+
+
+def check_market(data: bytes) -> dict:
+    """公开市场只允许仓库中的单一插件，离线市场另行命名。"""
+    def unique(pairs):
+        fields = dict(pairs)
+        require(len(fields) == len(pairs), "市场清单含重复字段")
+        return fields
+
+    market = json.loads(data, object_pairs_hook=unique)
+    require(market == {
+        "name": "researcher-plugins",
+        "interface": {"displayName": "Researcher"},
+        "plugins": [{
+            "name": "researcher",
+            "source": {"source": "local", "path": "./" + PLUGIN_DIR},
+            "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+            "category": "Scientific Research",
+        }],
+    }, "公开市场清单与插件来源不符")
+    return market
+
+
+def plugin_source(source: dict[str, bytes]) -> dict[str, bytes]:
+    return {name: source[f"{PLUGIN_DIR}/{name}"] for name in PLUGIN_FILES}
 
 
 def check_plugin(files: dict[str, bytes], version: str) -> None:
@@ -141,8 +167,7 @@ def check_plugin(files: dict[str, bytes], version: str) -> None:
 
 
 def plugin_zip(data: bytes, version: str) -> dict[str, bytes]:
-    all_files = read_files(data, {"researcher/" + f for f in PLUGIN_FILES})
-    files = {k.removeprefix("researcher/"): v for k, v in all_files.items()}
+    files = read_files(data, PLUGIN_FILES)
     check_plugin(files, version)
     return files
 

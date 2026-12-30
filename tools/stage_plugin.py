@@ -10,22 +10,23 @@ from tempfile import TemporaryDirectory
 
 if __package__:
     from .build_release import source_files
-    from .release_common import MARKET, ROOT, check_wheel, local_path, require, verified_release
+    from .release_common import (MARKET, PLUGIN_DIR, ROOT, check_market, check_wheel,
+                                 local_path, plugin_source, require, verified_release)
 else:
     from build_release import source_files
-    from release_common import MARKET, ROOT, check_wheel, local_path, require, verified_release
+    from release_common import (MARKET, PLUGIN_DIR, ROOT, check_market, check_wheel,
+                                local_path, plugin_source, require, verified_release)
 
 
 def stage(release: Path, target: Path) -> None:
     destination = local_path(target)
     wheel, files = verified_release(release)
     source = source_files()
-    require(all(source["src/plugin/" + k] == v for k, v in files.items()), "插件文件与源码提交不符")
+    require(plugin_source(source) == files, "插件文件与源码提交不符")
     check_wheel(wheel, source["src/VERSION.json"], source)
-    market = json.loads(source[MARKET])
-    require(market["name"] == "researcher-local" and len(market["plugins"]) == 1
-            and market["plugins"][0]["name"] == "researcher", "本地市场声明错误")
-    market["plugins"][0]["source"] = {"source": "local", "path": "./plugins/researcher"}
+    market = check_market(source[MARKET])
+    market["name"] = "researcher-local"
+    market["interface"]["displayName"] = "Researcher Local"
     require(not os.path.lexists(destination) and not destination.is_relative_to(ROOT), "市场目录必须是仓库之外全新且不含链接的路径")
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".researcher-", dir=destination.parent) as temp:
@@ -34,7 +35,7 @@ def stage(release: Path, target: Path) -> None:
         config.parent.mkdir(parents=True)
         config.write_bytes((json.dumps(market, ensure_ascii=False, indent=2) + "\n").encode())
         for path, content in files.items():
-            out = pending / "plugins" / "researcher" / path
+            out = pending / PLUGIN_DIR / path
             out.parent.mkdir(parents=True, exist_ok=True)
             with out.open("xb") as stream:
                 stream.write(content)
