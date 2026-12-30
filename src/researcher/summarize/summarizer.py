@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import unicodedata
 import urllib.error
@@ -15,6 +14,8 @@ from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 from researcher.utils import WIKI_REPORTS, WIKI_SOURCES, config, frontmatter
 from researcher.manage import WikiSourceManager
+from researcher.paths import wiki_files, wiki_path
+from researcher.transport import https_url, open_service
 
 
 class Summarizer:
@@ -334,11 +335,11 @@ class Summarizer:
         return yaml_data
 
     def _existing_source_metadata(self, item_key: str) -> dict:
-        if not item_key or not self.sources_dir.exists():
+        if not item_key:
             return {}
 
         matches = []
-        for path in self.sources_dir.rglob("*.md"):
+        for path in wiki_files(self.sources_dir.parent, self.sources_dir):
             if path.name.startswith("_"):
                 continue
             metadata, _ = frontmatter(path.read_text(encoding="utf-8"))
@@ -350,7 +351,7 @@ class Summarizer:
     def _valid_raw_path(value: object) -> str | None:
         raw_path = str(value or "").strip()
         path = Path(raw_path)
-        if not raw_path or path.is_absolute() or ".." in path.parts:
+        if not path.parts or path.parts[0] != "raw" or ".." in path.parts or ":" in raw_path:
             return None
         return path.as_posix()
 
@@ -370,7 +371,7 @@ class Summarizer:
 
     def _call_deepseek(self, abstract: str) -> dict:
         settings = self.cfg.get("summarize") or self.cfg.get("deepseek") or {}
-        api_key = str(settings.get("api_key") or os.environ.get("SUMMARIZE_API_KEY") or "").strip()
+        api_key = str(settings.get("api_key") or "").strip()
         if not api_key or api_key.startswith("${"):
             raise RuntimeError("未检测到摘要服务 API key；请配置 SUMMARIZE_API_KEY。")
         model = str(settings.get("model") or "").strip()
@@ -940,19 +941,18 @@ class Summarizer:
     @staticmethod
     def _deepseek_completion(base_url: str, api_key: str, timeout: int, payload: dict) -> dict:
         request = urllib.request.Request(
-            f"{base_url}/chat/completions",
+            https_url(base_url, base=True) + "/chat/completions",
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
             headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with open_service(request, timeout=timeout) as response:
                 return json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
-            detail = exc.read().decode("utf-8", errors="replace")[:500]
-            raise RuntimeError(f"DeepSeek request failed: HTTP {exc.code}: {detail}") from exc
-        except urllib.error.URLError as exc:
-            raise RuntimeError(f"DeepSeek request failed: {exc.reason}") from exc
+            raise RuntimeError(f"摘要服务请求失败（HTTP {exc.code}）") from None
+        except (OSError, ValueError):
+            raise RuntimeError("摘要服务连接失败或响应格式错误") from None
 
     def _deepseek_completion_with_json_retry(
         self, base_url: str, api_key: str, timeout: int, payload: dict
@@ -1137,9 +1137,7 @@ class Summarizer:
         return character.isalpha() and "LATIN" in unicodedata.name(character, "")
 
     def _find_source(self, source_id: str) -> Path | None:
-        if not self.sources_dir.exists():
-            return None
-        for f in self.sources_dir.rglob("*.md"):
+        for f in wiki_files(self.sources_dir.parent, self.sources_dir):
             if f.name.startswith("_"):
                 continue
             content = f.read_text(encoding="utf-8")
@@ -2694,11 +2692,7 @@ class Summarizer:
             Path("raw/papers") / f"{source_slug}-zotero-fulltext.txt",
         )
         for raw_path in relative_paths:
-            text_path = (root / raw_path).resolve()
-            try:
-                text_path.relative_to(root)
-            except ValueError:
-                continue
+            text_path = wiki_path(root, raw_path, "raw")
             if not text_path.is_file():
                 continue
             result = self._text_file_abstract(
@@ -2721,7 +2715,7 @@ class Summarizer:
         if len(matches) != 1:
             return None
 
-        source_path = manager.sources_dir / matches[0]["file"]
+        source_path = wiki_path(manager.wiki_root, manager.sources_dir / matches[0]["file"], "sources", suffixes={".md"})
         metadata, _ = frontmatter(source_path.read_text(encoding="utf-8"))
         title_candidates = [metadata.get("title"), matches[0].get("title")]
         aliases = metadata.get("aliases") or []
@@ -2734,12 +2728,10 @@ class Summarizer:
         if not raw_path or suffix not in {".pdf", ".txt", ".xml", ".nxml", ".jats"}:
             return None
 
-        root = manager.wiki_root.resolve()
-        source_file = (root / raw_path).resolve()
-        try:
-            source_file.relative_to(root)
-        except ValueError:
+        root = manager.wiki_root
+        if not self._valid_raw_path(raw_path):
             return None
+        source_file = wiki_path(root, raw_path, "raw")
         if not source_file.is_file():
             return None
 

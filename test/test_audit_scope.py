@@ -84,12 +84,12 @@ class AuditScopeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.manager.wiki_root = root
-            self.manager.reports_dir = root
+            self.manager.reports_dir = root / "reports"
             self.manager.rel.side_effect = lambda path: Path(path).relative_to(root).as_posix()
             self.manager.zotero_inventory.return_value = ([dict(self.item, key="ITEM0001", tags=[])], {})
             with patch.object(self.audit_manager, "binding_sources", return_value=[]):
-                result = self.audit_manager.audit(report="missing-source-report.md")
-            content = (root / "missing-source-report.md").read_text(encoding="utf-8")
+                result = self.audit_manager.audit(report="reports/missing-source-report.md")
+            content = (root / "reports" / "missing-source-report.md").read_text(encoding="utf-8")
 
         self.assertEqual(result["items"], [])
         self.assertEqual(result["stats"]["missing_source_count"], 1)
@@ -247,11 +247,11 @@ class AuditScopeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.manager.wiki_root = root
-            self.manager.reports_dir = root
+            self.manager.reports_dir = root / "reports"
             self.manager.rel.side_effect = lambda path: Path(path).relative_to(root).as_posix()
             with patch.object(self.audit_manager, "binding_sources", return_value=[self.source]):
-                result = self.audit_manager.audit(report="binding-report.md")
-            content = (root / "binding-report.md").read_text(encoding="utf-8")
+                result = self.audit_manager.audit(report="reports/binding-report.md")
+            content = (root / "reports" / "binding-report.md").read_text(encoding="utf-8")
             self.assertTrue(result["success"])
             self.assertIn("## Source item key 核对", content)
             self.assertIn("| sources/example.md | ABCDEFGH | 1 | 1 | matched |", content)

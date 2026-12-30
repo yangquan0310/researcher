@@ -40,7 +40,7 @@ class ZoteroInventoryTopTests(unittest.TestCase):
             "data": {"itemType": "journalArticle", "title": "Test paper", "tags": []},
         }
         response = FakeResponse([item], 1)
-        with patch("researcher.manage.manager.urllib.request.urlopen", return_value=response) as urlopen:
+        with patch("researcher.manage.manager.open_service", return_value=response) as urlopen:
             records, snapshot = self.manager.zotero_inventory(collection_key=collection_key)
 
         request = urlopen.call_args.args[0]

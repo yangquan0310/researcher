@@ -774,13 +774,13 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *args):
                 return False
 
-        manager = AttachmentManager({"webdav": {"url": "https://dav.example/"}})
-        with patch("researcher.manage.attachments.urllib.request.urlopen", return_value=Response()) as open_url:
+        manager = AttachmentManager({"webdav": {"username": "test", "password": "fake", "url": "https://dav.example/"}})
+        with patch("researcher.manage.attachments.open_service", return_value=Response()) as open_url:
             manager._webdav_mkcol("zotero")
         self.assertEqual(open_url.call_args.args[0].get_method(), "MKCOL")
 
         error = HTTPError("https://dav.example/zotero", 405, "exists", {}, BytesIO(b"already exists"))
-        with patch("researcher.manage.attachments.urllib.request.urlopen", side_effect=error):
+        with patch("researcher.manage.attachments.open_service", side_effect=error):
             manager._webdav_mkcol("zotero")
 
     def test_attachment_upload_rejects_filename_paths(self):
@@ -825,7 +825,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return b"<!doctype html><title>security check</title>"
 
         with tempfile.TemporaryDirectory() as temp:
@@ -834,7 +834,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             target.parent.mkdir()
             target.write_bytes(b"existing-user-content")
             manager = AttachmentManager({"wiki_root": str(root)})
-            with patch("researcher.manage.attachments.urllib.request.urlopen", return_value=Response()):
+            with patch("researcher.manage.attachments.open_download", return_value=Response()):
                 result = manager.download("https://example.invalid/paper.pdf", "raw/paper.pdf")
 
             self.assertFalse(result["success"])
@@ -854,13 +854,13 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return content
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             manager = AttachmentManager({"wiki_root": str(root)})
-            with patch("researcher.manage.attachments.urllib.request.urlopen", return_value=Response()):
+            with patch("researcher.manage.attachments.open_download", return_value=Response()):
                 result = manager.download("https://example.invalid/paper", "raw/paper.pdf")
 
             self.assertTrue(result["success"])
@@ -879,13 +879,13 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return content
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             manager = AttachmentManager({"wiki_root": str(root)})
-            with patch("researcher.manage.attachments.urllib.request.urlopen", return_value=Response()):
+            with patch("researcher.manage.attachments.open_download", return_value=Response()):
                 result = manager.download("https://example.invalid/paper.pdf", "raw/paper.pdf")
 
             self.assertFalse(result["success"])
@@ -906,7 +906,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 if isinstance(self.content, Exception):
                     raise self.content
                 return self.content
@@ -918,7 +918,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             manager = AttachmentManager({"wiki_root": str(root)})
             with (
                 patch(
-                    "researcher.manage.attachments.urllib.request.urlopen",
+                    "researcher.manage.attachments.open_download",
                     side_effect=[Response(incomplete), Response(complete)],
                 ) as open_url,
                 patch("researcher.manage.attachments.time.sleep"),
@@ -940,13 +940,13 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return b"[Error] No result can be found.<br><hr>"
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             manager = AttachmentManager({"wiki_root": str(root)})
-            with patch("researcher.manage.attachments.urllib.request.urlopen", return_value=Response()):
+            with patch("researcher.manage.attachments.open_download", return_value=Response()):
                 result = manager.download("https://example.invalid/article.xml", "raw/article.xml")
 
             target = root / "raw" / "article.xml"
@@ -965,13 +965,13 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return b"<?xml version='1.0'?><collection><document /></collection>"
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             manager = AttachmentManager({"wiki_root": str(root)})
-            with patch("researcher.manage.attachments.urllib.request.urlopen", return_value=Response()):
+            with patch("researcher.manage.attachments.open_download", return_value=Response()):
                 result = manager.download("https://example.invalid/article.xml", "raw/article.xml")
 
             self.assertTrue(result["success"])
@@ -990,7 +990,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return content
 
         with tempfile.TemporaryDirectory() as temp:
@@ -1009,7 +1009,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 requests.append(request)
                 return Response()
 
-            with patch("researcher.manage.attachments.urllib.request.urlopen", side_effect=open_url):
+            with patch("researcher.manage.attachments.open_download", side_effect=open_url):
                 result = manager.download("https://papers.example/paper.pdf", "raw/paper.pdf")
 
             self.assertTrue(result["success"])
@@ -1030,7 +1030,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
-            def read(self):
+            def read(self, size=-1):
                 return content
 
         class Opener:
@@ -1060,7 +1060,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
     def test_remote_download_rejects_cross_origin_referer_without_request(self):
         with tempfile.TemporaryDirectory() as temp:
             manager = AttachmentManager({"wiki_root": temp})
-            with patch("researcher.manage.attachments.urllib.request.urlopen") as open_url:
+            with patch("researcher.manage.attachments.open_download") as open_url:
                 result = manager.download(
                     "https://publisher.example/files/paper.pdf",
                     "raw/paper.pdf",
@@ -1189,9 +1189,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             None,
             BytesIO(b"<s:exception>AncestorsNotFound</s:exception>"),
         )
-        manager = AttachmentManager({"webdav": {"url": "https://dav.example/dav/zotero"}})
+        manager = AttachmentManager({"webdav": {"username": "test", "password": "fake", "url": "https://dav.example/dav/zotero"}})
 
-        with patch("researcher.manage.attachments.urllib.request.urlopen", side_effect=missing_parent):
+        with patch("researcher.manage.attachments.open_service", side_effect=missing_parent):
             self.assertIsNone(manager._webdav_get("ATTACH01.prop"))
 
     def test_missing_zotero_webdav_package_explains_local_storage_is_not_checked(self):

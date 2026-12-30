@@ -7,6 +7,7 @@ read-only: scan, validate, lint, search, and write objective reports.
 
 from __future__ import annotations
 
+import os
 import re
 import json
 import urllib.parse
@@ -19,6 +20,8 @@ from datetime import datetime
 from pathlib import Path
 import yaml
 
+from researcher.paths import wiki_files, wiki_path
+from researcher.transport import ServiceConfigurationError, open_service, zotero_base, zotero_url
 from researcher.utils import config, frontmatter, WIKI_ROOT
 
 
@@ -61,6 +64,7 @@ class WikiSourceManager:
         manage_cfg = self.cfg.get("manage", self.cfg)
         wiki_root = manage_cfg.get("wiki_root")
         self.wiki_root = Path(wiki_root).expanduser() if wiki_root and not str(wiki_root).startswith("${") else WIKI_ROOT
+        self.wiki_root = self.wiki_root.absolute()
         self.sources_dir = self.wiki_root / "sources"
         self.syntheses_dir = self.wiki_root / "syntheses"
         self.concepts_dir = self.wiki_root / "concepts"
@@ -70,8 +74,8 @@ class WikiSourceManager:
         zotero_cfg = manage_cfg.get("zotero", {})
         self.zotero_web_api_url = zotero_cfg.get("web_api_url", "https://api.zotero.org").rstrip("/")
         self.zotero_library_type = zotero_cfg.get("library_type", "users").strip("/")
-        self.zotero_library_id = str(zotero_cfg.get("library_id") or zotero_cfg.get("library_id_env") or "").strip()
-        self.zotero_api_key = str(zotero_cfg.get("api_key") or zotero_cfg.get("api_key_env") or "").strip()
+        self.zotero_library_id = str(zotero_cfg.get("library_id") or "").strip()
+        self.zotero_api_key = str(zotero_cfg.get("api_key") or "").strip()
         self.zotero_pull_excluded_parent_titles = {
             str(title).strip()
             for title in zotero_cfg.get("pull_excluded_parent_titles", ["Addon Item"])
@@ -84,9 +88,7 @@ class WikiSourceManager:
     def _scan(self) -> list[dict]:
         """扫描 wiki sources/ 返回所有 source 摘要"""
         result = []
-        if not self.sources_dir.exists():
-            return result
-        for f in sorted(self.sources_dir.glob("*.md")):
+        for f in wiki_files(self.wiki_root, self.sources_dir, recursive=False):
             if f.name.startswith("_") or f.name == "index.md":
                 continue
             content = f.read_text(encoding="utf-8")
@@ -109,8 +111,7 @@ class WikiSourceManager:
         pages: list[Path] = []
         for dirname in self.required_dirs:
             root = self.wiki_root / dirname
-            if root.exists():
-                pages.extend(sorted(root.rglob("*.md")))
+            pages.extend(wiki_files(self.wiki_root, root))
         return pages
 
     def select_pages(self, paths: list[str] | None = None, allowed_dirs: set[str] | None = None) -> list[Path]:
@@ -122,10 +123,10 @@ class WikiSourceManager:
         for raw in paths:
             value = raw.replace("\\", "/").rstrip("/")
             if not value or value.startswith("/") or ":" in value or any(part in {"", ".", ".."} for part in value.split("/")):
-                raise ValueError(f"invalid wiki path: {raw}")
+                raise ValueError("invalid wiki path")
             matches = [p for p in pages if self.rel(p) == value or self.rel(p).startswith(value + "/")]
             if not matches:
-                raise ValueError(f"wiki path has no matching Markdown page: {raw}")
+                raise ValueError("wiki path has no matching Markdown page")
             selected.update(matches)
         return sorted(selected)
 
@@ -181,7 +182,7 @@ class WikiSourceManager:
         match = next((s for s in sources if s["id"] == source_id), None)
         if not match:
             return {"success": False, "error": f"未找到 source: {source_id}"}
-        fpath = self.sources_dir / match["file"]
+        fpath = wiki_path(self.wiki_root, self.sources_dir / match["file"], "sources", suffixes={".md"})
         content = fpath.read_text(encoding="utf-8")
         meta, body = frontmatter(content)
         return {
@@ -252,11 +253,11 @@ class WikiSourceManager:
             "sources_with_zotero_key": with_zk,
             "sources_with_doi": with_doi,
             "sources_by_pageType": page_types,
-            "total_syntheses": len(list(self.syntheses_dir.glob("*.md"))) if self.syntheses_dir.exists() else 0,
-            "total_concepts": len(list(self.concepts_dir.glob("*.md"))) if self.concepts_dir.exists() else 0,
-            "total_entities": len(list(self.entities_dir.glob("*.md"))) if self.entities_dir.exists() else 0,
-            "total_reports": len(list(self.reports_dir.glob("*.md"))) if self.reports_dir.exists() else 0,
-            "raw_papers": len(list(self.raw_papers_dir.glob("*.pdf"))) if self.raw_papers_dir.exists() else 0,
+            "total_syntheses": len(wiki_files(self.wiki_root, self.syntheses_dir, recursive=False, suffix=".md")),
+            "total_concepts": len(wiki_files(self.wiki_root, self.concepts_dir, recursive=False, suffix=".md")),
+            "total_entities": len(wiki_files(self.wiki_root, self.entities_dir, recursive=False, suffix=".md")),
+            "total_reports": len(wiki_files(self.wiki_root, self.reports_dir, recursive=False, suffix=".md")),
+            "raw_papers": len(wiki_files(self.wiki_root, self.raw_papers_dir, recursive=False, suffix=".pdf")),
             "computed_at": datetime.now().isoformat(timespec="seconds"),
         }
 
@@ -295,10 +296,8 @@ class WikiSourceManager:
         return lines
 
     def files(self, root: Path) -> list[Path]:
-        if not root.exists():
-            return []
         return [
-            p for p in sorted(root.rglob("*.md"))
+            p for p in wiki_files(self.wiki_root, root)
             if p.name != "index.md" and not p.name.startswith("_")
         ]
 
@@ -349,7 +348,9 @@ class WikiSourceManager:
         first_creator = self.family(creators[0]) if creators else "source"
         page_slug = slug or self.slug(f"{first_creator}-{year or 'n-d'}-{paper_title}")
         source_id = f"source.{page_slug}"
-        path = self.sources_dir / f"{page_slug}.md"
+        if not page_slug or "/" in page_slug or "\\" in page_slug:
+            raise ValueError("来源页文件名必须为单一名称")
+        path = wiki_path(self.wiki_root, self.sources_dir / f"{page_slug}.md", "sources")
         if path.exists() and not overwrite:
             return {
                 "success": False,
@@ -449,7 +450,7 @@ class WikiSourceManager:
             if as_synthesis:
                 slug = self.slug(f"{title}-{key}")
                 existing = self.find_synthesis_by_note(key)
-                path = existing or (self.syntheses_dir / f"{slug}.md")
+                path = wiki_path(self.wiki_root, existing or (self.syntheses_dir / f"{slug}.md"), "syntheses")
                 if path.exists() and not overwrite and not existing:
                     skipped.append({"note_key": key, "file": self.rel(path), "reason": "file exists"})
                     continue
@@ -504,9 +505,7 @@ class WikiSourceManager:
         allow_lossy: bool = False,
     ) -> dict:
         """Push one wiki synthesis page into a Zotero note."""
-        path = Path(file).expanduser()
-        if not path.is_absolute():
-            path = self.wiki_root / file
+        path = wiki_path(self.wiki_root, file, "syntheses", suffixes={".md"})
         if not path.exists():
             return {"success": False, "error": f"file not found: {file}"}
         text = path.read_text(encoding="utf-8-sig", errors="ignore")
@@ -612,27 +611,19 @@ class WikiSourceManager:
 
     def validate(self, source_wiki: str | None = None) -> dict:
         """Validate six-directory Codex wiki structure and forbidden root items."""
-        missing_dirs = [d for d in self.required_dirs if not (self.wiki_root / d).exists()]
-        missing_files = [f for f in self.required_files if not (self.wiki_root / f).exists()]
-        forbidden_present = [item for item in self.forbidden_root_items if (self.wiki_root / item).exists()]
+        missing_dirs = [d for d in self.required_dirs if not wiki_path(self.wiki_root, d).is_dir()]
+        missing_files = [f for f in self.required_files if not wiki_path(self.wiki_root, f).is_file()]
+        forbidden_present = [item for item in self.forbidden_root_items if wiki_path(self.wiki_root, item).exists()]
 
         source_missing: list[str] = []
         if source_wiki:
-            src = Path(source_wiki).expanduser()
-            if src.exists():
-                target_set = {
-                    p.relative_to(self.wiki_root).as_posix()
-                    for p in self.wiki_root.rglob("*")
-                    if p.is_file()
-                }
-                for p in src.rglob("*"):
-                    if not p.is_file():
-                        continue
-                    rel = p.relative_to(src).as_posix()
-                    if rel in {"WIKI.md", "inbox.md"} or rel.startswith(".openclaw-wiki/"):
-                        continue
-                    if rel not in target_set:
-                        source_missing.append(rel)
+            src = Path(source_wiki).expanduser().absolute()
+            for p in wiki_files(src, suffix=None):
+                rel = p.relative_to(src).as_posix()
+                if rel in {"WIKI.md", "inbox.md"} or rel.startswith(".openclaw-wiki/"):
+                    continue
+                if not wiki_path(self.wiki_root, rel).is_file():
+                    source_missing.append(rel)
 
         ok = not missing_dirs and not missing_files and not forbidden_present and not source_missing
         return {
@@ -653,7 +644,13 @@ class WikiSourceManager:
         except ValueError as exc:
             return {"success": False, "consistent": None, "errors": [{"code": "invalid-path", "message": str(exc)}]}
         issues: list[dict] = []
-        wiki_names = {path.stem for path in [*self.pages(), *self.wiki_root.glob("*.md")]}
+        wiki_names = {path.stem for path in self.pages()}
+        for path in self.wiki_root.glob("*.md"):
+            try:
+                if wiki_path(self.wiki_root, path).is_file():
+                    wiki_names.add(path.stem)
+            except ValueError:
+                continue
         for path in selected:
             rel = self.rel(path)
             text = path.read_text(encoding="utf-8-sig", errors="ignore")
@@ -677,8 +674,8 @@ class WikiSourceManager:
                     "line": exc.line + 2,
                 })
                 continue
-            except (yaml.YAMLError, ValueError) as exc:
-                issues.append({"file": rel, "issue": "invalid-frontmatter-yaml", "line": 1, "message": str(exc)})
+            except (yaml.YAMLError, ValueError):
+                issues.append({"file": rel, "issue": "invalid-frontmatter-yaml", "line": 1, "message": "无效的 YAML 元数据"})
                 continue
             _, body = frontmatter(text)
             self.lint_schema(rel, metadata, issues)
@@ -783,24 +780,30 @@ class WikiSourceManager:
                 target = target[1:target.index(">")]
             else:
                 target = re.split(r"(?<!\\)\s+", target, maxsplit=1)[0]
-        target = urllib.parse.unquote(re.sub(r"\\([ ()])", r"\1", target).replace("\\", "/"))
-        if not target or target.startswith("#") or target.startswith("//") or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", target):
+        target = urllib.parse.unquote(re.sub(r"\\([ ()])", r"\1", target)).replace("\\", "/")
+        if target.startswith("//") or re.match(r"^(?:[A-Za-z]:|file:)", target, re.I):
+            return False
+        if not target or target.startswith("#") or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", target):
             return True
         target = target.split("#", 1)[0].split("?", 1)[0]
         if not target:
             return True
         if wikilink and "/" not in target and Path(target).stem in wiki_names:
             return True
-        root = self.wiki_root.resolve()
+        # 先按词法消解库内的 ../ 引用，范围外目标不得触发文件系统访问。
+        root = self.wiki_root
         candidates = [root / target.lstrip("/")]
         if not wikilink and not target.startswith("/"):
             candidates.insert(0, root / Path(rel).parent / target)
         for candidate in candidates:
-            candidate = candidate.resolve()
-            if not candidate.is_relative_to(root):
+            try:
+                candidate = wiki_path(root, os.path.normpath(candidate))
+                if candidate.is_file():
+                    return True
+                if not candidate.suffix and wiki_path(root, candidate.with_suffix(".md")).is_file():
+                    return True
+            except ValueError:
                 continue
-            if candidate.is_file() or (not candidate.suffix and candidate.with_suffix(".md").is_file()):
-                return True
         return False
 
     @staticmethod
@@ -844,9 +847,7 @@ class WikiSourceManager:
         line_rows: list[dict] = []
         for dirname in roots:
             root = self.wiki_root / dirname
-            if not root.exists():
-                continue
-            for path in sorted(root.rglob("*.md")):
+            for path in wiki_files(self.wiki_root, root):
                 rel = self.rel(path)
                 if rel.endswith("/index.md") or re.match(r"reports/.*cross-project.*\.md$", rel):
                     continue
@@ -915,9 +916,7 @@ class WikiSourceManager:
         return score
 
     def report(self, query: str, rows: list[dict], report_path: str, detailed: bool = False) -> str:
-        path = Path(report_path)
-        if not path.is_absolute():
-            path = self.wiki_root / path
+        path = wiki_path(self.wiki_root, report_path, "reports", suffixes={".md"})
         path.parent.mkdir(parents=True, exist_ok=True)
         created = datetime.now().strftime("%Y-%m-%d")
         slug = re.sub(r"[^A-Za-z0-9\u4e00-\u9fff_-]+", "-", path.stem).strip("-")
@@ -947,6 +946,7 @@ class WikiSourceManager:
 
     def atomic_write(self, path: Path, content: str) -> None:
         """以临时文件替换方式写入，避免中途中断损坏 source 页面。"""
+        path = wiki_path(self.wiki_root, path, "sources", suffixes={".md"})
         path.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False, dir=path.parent, suffix=".tmp") as handle:
             handle.write(content)
@@ -955,12 +955,16 @@ class WikiSourceManager:
 
     def zotero_item(self, item_key: str, strict: bool = False) -> dict | None:
         """通过 Zotero Web API 读取单个顶层条目。"""
-        path = f"/items/{urllib.parse.quote(item_key)}"
+        if not re.fullmatch(r"[A-Za-z0-9]{8}", item_key):
+            raise ValueError("Zotero item key 必须为 8 位字母或数字")
+        path = f"/items/{item_key}"
         try:
             item = self.zotero_web_get(path)
             data = item.get("data", item) if isinstance(item, dict) else {}
             if data and data.get("itemType") not in {"attachment", "note", "annotation"}:
                 return self._zotero_record(item)
+        except ServiceConfigurationError:
+            raise
         except RuntimeError as exc:
             if strict and not str(exc).startswith("Zotero Web API GET failed: HTTP 404:"):
                 raise
@@ -969,8 +973,9 @@ class WikiSourceManager:
 
     def zotero_inventory(self, collection_key: str | None = None) -> tuple[list[dict], dict]:
         """通过 Zotero Web API 分页读取全部顶层书目。"""
-        base_path = f"/collections/{urllib.parse.quote(collection_key)}/items/top" if collection_key else "/items/top"
-        failures: list[str] = []
+        if collection_key and not re.fullmatch(r"[A-Za-z0-9]{8}", collection_key):
+            raise ValueError("Zotero collection key 必须为 8 位字母或数字")
+        base_path = f"/collections/{collection_key}/items/top" if collection_key else "/items/top"
         try:
             records: list[dict] = []
             excluded = {"attachment": 0, "note": 0, "annotation": 0, "deleted": 0}
@@ -978,10 +983,10 @@ class WikiSourceManager:
             while total is None or start < total:
                 query = urllib.parse.urlencode({"limit": 100, "start": start})
                 request = urllib.request.Request(
-                    self.zotero_web_base() + base_path + "?" + query,
+                    zotero_url(self.zotero_web_base(), base_path + "?" + query),
                     headers=self.zotero_web_headers(),
                 )
-                with urllib.request.urlopen(request, timeout=20) as response:
+                with open_service(request, timeout=20) as response:
                     payload = json.loads(response.read().decode("utf-8", errors="replace"))
                     header_total = response.headers.get("Total-Results")
                 if not isinstance(payload, list):
@@ -998,9 +1003,10 @@ class WikiSourceManager:
                 if not payload or (total is None and len(payload) < 100):
                     break
             return records, {"zotero_access": "web", "zotero_total": len(records), "zotero_api_total": total or start, "zotero_excluded": excluded, "collection_key": collection_key}
-        except Exception as exc:
-            failures.append(str(exc))
-        raise RuntimeError("Zotero inventory blocked; " + "; ".join(failures))
+        except urllib.error.HTTPError as exc:
+            raise RuntimeError(f"Zotero inventory blocked: HTTP {exc.code}") from None
+        except (OSError, ValueError, TypeError, AttributeError):
+            raise RuntimeError("Zotero inventory blocked: invalid response") from None
 
     def zotero_create_item(self, payload: dict) -> dict:
         """创建顶层书目并返回真实 item key，不在此处吞掉部分失败信息。"""
@@ -1019,8 +1025,10 @@ class WikiSourceManager:
                 return {"key": key, "response": response}
             failures = response.get("failed")
             if failures:
-                details = json.dumps(failures, ensure_ascii=False, separators=(",", ":"))
-                raise RuntimeError(f"Zotero item creation failed: {details}")
+                invalid = any(isinstance(row, dict) and row.get("message") == "Invalid field"
+                              for row in failures.values()) if isinstance(failures, dict) else False
+                detail = "Invalid field" if invalid else "request rejected"
+                raise RuntimeError(f"Zotero item creation failed: {detail}")
         raise RuntimeError("Zotero item creation returned no item key or successful result")
 
     def zotero_add_tag(self, item_key: str, tag: str) -> dict:
@@ -1060,11 +1068,10 @@ class WikiSourceManager:
         }
 
     def zotero_web_base(self) -> str:
-        if not self.zotero_library_id:
-            raise RuntimeError("Zotero Web API requires zotero.library_id or zotero.library_id_env")
-        if not self.zotero_api_key or self.zotero_api_key.startswith("${"):
-            raise RuntimeError("Zotero Web API requires zotero.api_key or zotero.api_key_env")
-        return f"{self.zotero_web_api_url}/{self.zotero_library_type}/{self.zotero_library_id}"
+        return zotero_base(
+            self.zotero_web_api_url, self.zotero_library_type,
+            self.zotero_library_id, self.zotero_api_key,
+        )
 
     def zotero_web_headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
         headers = {
@@ -1076,105 +1083,52 @@ class WikiSourceManager:
             headers.update(extra)
         return headers
 
-    def zotero_web_get(self, path: str):
-        req = urllib.request.Request(self.zotero_web_base() + path, headers=self.zotero_web_headers())
+    def _zotero_request(self, method: str, path: str, payload=None, *, version=None, root=False, raw=False):
+        library = self.zotero_web_base()
+        url = zotero_url(self.zotero_web_api_url if root else library, path)
+        extra = {"If-Unmodified-Since-Version": str(version)} if version else {}
+        req = urllib.request.Request(
+            url, method=method, headers=self.zotero_web_headers(extra),
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None,
+        )
         try:
-            with urllib.request.urlopen(req, timeout=20) as response:
-                return json.loads(response.read().decode("utf-8", errors="replace"))
+            with open_service(req, timeout=20) as response:
+                if method == "DELETE":
+                    return {"status": response.status}
+                text = response.read().decode("utf-8")
+                if raw:
+                    return text
+                return json.loads(text) if text.strip() or method == "GET" else {}
         except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"Zotero Web API GET failed: HTTP {exc.code}: {body}") from exc
+            # 保留状态码前缀，使严格查询仍能区分 404 和服务不可用。
+            raise RuntimeError(f"Zotero Web API {method} failed: HTTP {exc.code}: request rejected") from None
+        except (OSError, ValueError):
+            raise RuntimeError(f"Zotero Web API {method} failed: invalid response") from None
+
+    def zotero_web_get(self, path: str):
+        return self._zotero_request("GET", path)
 
     def zotero_web_get_root(self, path: str):
-        """读取 Zotero API 根级 schema 端点（如 itemTypeFields）。"""
-        if not path.startswith("/") or path.startswith("//"):
-            raise RuntimeError("Zotero Web API 根级路径必须以单个斜杠开头")
-        req = urllib.request.Request(self.zotero_web_api_url + path, headers=self.zotero_web_headers())
-        try:
-            with urllib.request.urlopen(req, timeout=20) as response:
-                return json.loads(response.read().decode("utf-8", errors="replace"))
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"Zotero Web API GET failed: HTTP {exc.code}: {body}") from exc
+        """读取 Zotero API 根级 schema 端点。"""
+        return self._zotero_request("GET", path, root=True)
 
     def zotero_web_post(self, path: str, payload: object) -> dict:
-        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        req = urllib.request.Request(
-            self.zotero_web_base() + path,
-            data=data,
-            method="POST",
-            headers=self.zotero_web_headers(),
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=20) as response:
-                raw = response.read().decode("utf-8", errors="replace")
-                return json.loads(raw) if raw.strip() else {}
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"Zotero Web API POST failed: HTTP {exc.code}: {body}") from exc
+        return self._zotero_request("POST", path, payload)
 
     def zotero_web_put(self, path: str, payload: object, version: object | None = None) -> dict:
-        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        extra = {}
-        if version:
-            extra["If-Unmodified-Since-Version"] = str(version)
-        req = urllib.request.Request(
-            self.zotero_web_base() + path,
-            data=data,
-            method="PUT",
-            headers=self.zotero_web_headers(extra),
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=20) as response:
-                raw = response.read().decode("utf-8", errors="replace")
-                return json.loads(raw) if raw.strip() else {}
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"Zotero Web API PUT failed: HTTP {exc.code}: {body}") from exc
+        return self._zotero_request("PUT", path, payload, version=version)
 
     def zotero_web_patch(self, path: str, payload: object, version: object | None = None) -> dict:
-        data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        extra = {}
-        if version:
-            extra["If-Unmodified-Since-Version"] = str(version)
-        req = urllib.request.Request(
-            self.zotero_web_base() + path,
-            data=data,
-            method="PATCH",
-            headers=self.zotero_web_headers(extra),
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=20) as response:
-                raw = response.read().decode("utf-8", errors="replace")
-                return json.loads(raw) if raw.strip() else {}
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"Zotero Web API PATCH failed: HTTP {exc.code}: {body}") from exc
+        return self._zotero_request("PATCH", path, payload, version=version)
 
     def zotero_web_delete(self, path: str, version: object) -> dict:
         """按 Zotero item version 条件删除单个条目；调用方负责回读验证。"""
         if not version:
             raise RuntimeError("Zotero item 缺少版本号，禁止删除")
-        req = urllib.request.Request(
-            self.zotero_web_base() + path,
-            method="DELETE",
-            headers=self.zotero_web_headers({"If-Unmodified-Since-Version": str(version)}),
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=20) as response:
-                return {"status": response.status}
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"Zotero Web API DELETE failed: HTTP {exc.code}: {body}") from exc
+        return self._zotero_request("DELETE", path, version=version)
 
     def zotero_web_raw(self, path: str) -> str:
-        req = urllib.request.Request(self.zotero_web_base() + path, headers=self.zotero_web_headers())
-        try:
-            with urllib.request.urlopen(req, timeout=20) as response:
-                return response.read().decode("utf-8", errors="replace")
-        except urllib.error.HTTPError as exc:
-            body = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(f"Zotero Web API GET failed: HTTP {exc.code}: {body}") from exc
+        return self._zotero_request("GET", path, raw=True)
 
     def names(self, creators: list[dict]) -> list[str]:
         names: list[str] = []
@@ -1233,7 +1187,7 @@ class WikiSourceManager:
             return None, 0
         rel = f"raw/{slug}-zotero-fulltext.txt"
         if not dry_run:
-            path = self.wiki_root / rel
+            path = wiki_path(self.wiki_root, rel, "raw")
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(content, encoding="utf-8")
         return rel, len(content)
@@ -1343,10 +1297,10 @@ class WikiSourceManager:
         return "\n".join(lines) + "\n"
 
     def find_synthesis_by_note(self, note_key: str) -> Path | None:
-        if not note_key or not self.syntheses_dir.exists():
+        if not note_key:
             return None
         pattern = re.compile(rf"^\s*zotero_note_key:\s*['\"]?{re.escape(note_key)}['\"]?\s*$", re.M)
-        for path in sorted(self.syntheses_dir.glob("*.md")):
+        for path in wiki_files(self.wiki_root, self.syntheses_dir, recursive=False):
             text = path.read_text(encoding="utf-8-sig", errors="ignore")
             if pattern.search(text):
                 return path

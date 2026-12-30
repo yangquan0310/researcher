@@ -45,7 +45,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=False)
         response.read.return_value = b""
-        with patch("researcher.manage.manager.urllib.request.urlopen", return_value=response) as urlopen:
+        with patch("researcher.manage.manager.open_service", return_value=response) as urlopen:
             result = manager.zotero_web_patch("/items/ABCDEFGH", {"volume": ""}, version=3)
 
         request = urlopen.call_args.args[0]
@@ -63,7 +63,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=False)
         response.read.return_value = b'[{"field":"proceedingsTitle"}]'
-        with patch("researcher.manage.manager.urllib.request.urlopen", return_value=response) as urlopen:
+        with patch("researcher.manage.manager.open_service", return_value=response) as urlopen:
             fields = manager.zotero_web_get_root("/itemTypeFields?itemType=conferencePaper")
 
         request = urlopen.call_args.args[0]

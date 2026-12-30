@@ -79,8 +79,9 @@ class CliEnvelopeTests(unittest.TestCase):
         self.assertEqual(stderr.getvalue(), "")
 
     def test_semantic_scholar_search_raises_instead_of_returning_empty_on_http_error(self):
-        searcher = SemanticScholarSearcher({})
+        searcher = SemanticScholarSearcher({"semantic_scholar": {"api_key": "fake-key"}})
         response = type("Response", (), {
+            "status_code": 403,
             "raise_for_status": lambda self: (_ for _ in ()).throw(RuntimeError("403 Forbidden")),
         })()
         with patch.object(searcher.session, "get", return_value=response):
