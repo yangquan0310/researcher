@@ -12,7 +12,7 @@
 
 ## 安装
 
-使用 Python 3.11 或更新版本。以下示例从仓库根目录使用本地发布物。先将两个文件的散列与可信清单逐一核对，再安装。
+使用 Python 3.11 或更新版本。以下示例从仓库根目录使用本地发布物。先将两个文件的散列与本次发布的可信清单逐一核对，再安装。跨平台自行构建时，wheel 可能因 ZIP 创建系统标记不同而产生不同的散列。校验下载包时，任何散列差异都应先停止安装并确认来源。
 
 ```powershell
 $release = "./dist/0.3.0-beta.2"
@@ -44,7 +44,12 @@ codex plugin list --marketplace researcher-local --json
 
 ## 更新与回退
 
-保留已核验的前一版安装文件和市场目录。升级前核查本地配置、同名入口与工作区。使用独立环境安装匹配版本的 wheel，将新 ZIP 展开至独立目录。先在隔离的宿主配置中验证，再移除旧的 Researcher 注册项，注册并安装新版本。将自动化脚本和操作指南中的调用改为 `researcher`，保留原有子命令与参数。若验证失败，恢复上一版安装和市场注册，保留用户配置与原 wiki。
+保留已核验的前一版 wheel、插件 ZIP 和市场目录。升级与回退时保留 `~/.researcher/` 中的用户设置和原 wiki。先在隔离的宿主配置中验证新版。将脚本和操作指南中的调用改为 `researcher`。
+
+1. 重新设置上文的 `$release` 和 `$market`，指向本次版本。用 `stage_plugin.py` 将新插件展开到全新目录。旧市场已注册时，先运行 `codex plugin marketplace list --json`，核对 `researcher-local` 的来源及已安装插件。
+2. 若此前使用 uv 安装，运行上文的 `uv tool install` 命令并加 `--reinstall`。使用 pip 时，在原虚拟环境中用 `python -m pip install --upgrade` 安装新 wheel，按需保留 `[mcp]`。检查 `researcher --version`。
+3. 确认该市场仅供本插件使用后，运行 `codex plugin marketplace remove researcher-local` 解除原注册。随后依次执行上文从 `codex plugin marketplace add $market` 开始的三条命令。确认插件启用、版本一致，并在新会话验证工具。
+4. 若升级失败，使用保留的前一版 wheel 重新安装，解除失败的市场注册，指向前一版市场目录并安装插件。再次核对版本和只读调用。
 
 ## 开发与构建
 
@@ -74,6 +79,8 @@ DOI 规范化须保留 DOI 后缀内部的合法字符，包括旧式 DOI 中的
 
 日期是可选的显式映射：source YAML 只有声明 `zotero_date` 时，`pull/push` 才与 Zotero `date` 对齐；值按原字符串传递，不推断年份。修正前必须核验题名页或正式出版记录。未映射的 Zotero 原生条目类型不会回退为 `paper`；`add` 与 `summarize` 对不支持类型返回明确错误，`pull/refresh` 不据此写入 `zotero_type`。
 
+### 摘要证据与题录字段
+
 摘要的因果边界校验只在证据明确描述本文采用观察性设计时触发。综述或理论摘要仅提到既有文献以横断面研究为主，不足以将当前文章识别为横断面研究；仍应保留作者提出的理论关联及其不确定性。
 
 摘要同样为显式映射：source YAML 只有声明 `zotero_abstract` 时，`pull/push` 才与 Zotero `abstractNote` 对齐，且仅同步已核验的完整摘要。`manage summarize` 将纯 URL、Markdown/HTML 单链接等无正文的 `abstractNote` 判为非实质性摘要，优先回退到唯一绑定 PDF/TXT/XML；也将末尾省略号、网页“展开全部/阅读全文”等预览残留、未闭合括号、连字符后的单字母尾片，以及“共同”“以及”“包括”“当”等明显未完的中文词组标记为疑似截断。该检测为启发式，未命中不代表摘要已证实完整。BioC/JATS XML 仅接受明确摘要节点、限制文件大小，仅剥离简单外部 DOCTYPE 引用，并拒绝实体声明与无法安全处理的 DTD；结果记录证据路径。无完整摘要时返回结构化错误，不基于疑似截断文本生成结果。
@@ -97,6 +104,8 @@ PDF 页面将 `Article info` 与 `Abstract` 标签并排排版、且把 `Abstrac
 `manage summarize` 的中文校验只拒绝普通英文行文；必要专名、缩写、方法标识符和软件包标识符可以保留。Unicode 拉丁字母参与英文词边界判断，不能把 `Eskişehir` 等含变音符号的专名切成 `ehir` 一类英文后缀；完整英文行文仍由语言校验拦截。已知统计方法术语 `bootstrapping` 与中文句中的 `logistic regression`/`logistic 回归` 会规范为“自助法”与“逻辑回归”，完整英文行文仍由语言校验拦截。标识符紧邻“算法”“模型”“包”“库”“软件包”“程序包”等中文类别词时视为名称，不触发语言修正重试；常用 R 接口包名 `rstan` 即使直接接中文动词（如“rstan链接”）也视为专名；嵌入中文句子的 `go/no-go`、`go` 和 `no-go` 实验条件标记，以及紧邻“范式/任务”的 `oddball` 方法标签，也按方法标识符处理。仅当候选句包含中文时，完整术语 `pre-potent inhibition` 及其局部中译混写 `前potent抑制` 可作为术语标签保留；单独的英文句子仍触发语言校验，其他 `potent` 用法及该术语周围的普通英文行文不会被豁免。中文句子中作为术语标签使用的必要英文词组（如 `new liberalism`、`neoliberalism`）可保留，不应单独触发英文修正；完整英文句子或解释性短语仍须翻译。语言修正依次包括两次常规修正、一次最终语言修正、一次证据约束字段修正；仍不合格时使用仅包含现有 JSON 的短上下文进行一次翻译兜底，最终候选仍不合格则返回结构化错误，不输出空摘要或未通过校验的结果。
 
 中文句子中用于标注 5-HTTLPR 长等位基因纯合型的 `lala` 可作为基因型标签保留；仅豁免该标签本身，不豁免同句中的普通英文行文。没有中文基因型语境时，`lala` 仍按普通英文词接受校验。
+
+### 命令结果和传输
 
 - 顶层 `search` 与所有 `manage` 命令返回统一 JSON；`success` 表示执行状态，`consistent` 表示结构或绑定一致性，只有 `--strict` 会因一致性问题返回非零。
 - Zotero 全库读取、条目、笔记、全文索引和写入统一使用 Web API；不可访问时返回 `blocked`。
