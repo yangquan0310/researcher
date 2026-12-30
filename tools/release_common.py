@@ -24,7 +24,11 @@ else:
 FILES = json.loads((ROOT / "tools/release-files.json").read_bytes())
 PLUGIN_FILES = frozenset(FILES["plugin"])
 PY_FILES = frozenset(FILES["python"])
-PACKAGE_DATA = {"src/config.json": "researcher/config.json", "src/VERSION.json": "researcher/VERSION.json"}
+PACKAGE_DATA = {
+    "src/config.json": "researcher/config.json",
+    "src/VERSION.json": "researcher/VERSION.json",
+    "src/researcher/manage/wiki-guide.md": "researcher/manage/wiki-guide.md",
+}
 MARKET = ".agents/plugins/marketplace.json"
 MAX_SIZE = 5 * 1024 * 1024
 ICON = "assets/researcher.svg"
