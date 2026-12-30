@@ -29,7 +29,7 @@ python -m pip install "./researcher_workbench-<版本>-py3-none-any.whl[mcp]"
 ### 选择来源和查询范围
 
 - `source` 指定单个来源，`sources` 传入来源数组，二者互斥。可用值为 `semantic_scholar`、`arxiv`、`wanfang`。省略时沿用 CLI 自动路由。中文先查万方，数理和预印本类英文问题先查 arXiv，结果不足时可由 Semantic Scholar 补足。其他英文问题查询 Semantic Scholar。限定数据去向时请明确指定来源。
-- `keyword` 是长度不超过 512 个字符的非空单行文本，禁止提交凭据、配置赋值和命令行选项。`limit` 为每个来源 1 至 50 条。年份在 1000 至 2999 之间，起始年不晚于结束年。
+- `keyword` 是长度不超过 512 个字符的非空单行文本。可以检索 Cookie、令牌和数字签名等主题。服务在发送前拒绝显式认证字段、带签名的链接、配置赋值和命令行选项。请勿在问题中粘贴任何私密信息。`limit` 为每个来源 1 至 50 条。年份在 1000 至 2999 之间，起始年不晚于结束年。
 - 题录检索中的 `collections` 和 `start` 仅供 `source` 为 `wanfang` 时使用。`start` 为 0 至 10000 的整数偏移量。题录库如 `OpenPeriodical`，语义检索用全文库如 `OpenPeriodicalFulltext`，可选库见各工具的输入定义。
 - 语义检索的 `matchedSentence` 是命中片段，`sentenceId` 标识命中位置。用户选定文献后，将 `externalIds.WanfangCollection` 与 `paperId` 分别作为 `collection` 和 `doc_id`。服务不会逐条请求详情或自动生成摘要。
 - Zotero 标识为 8 位大写英文字母或数字。`item_keys` 一次最多 20 个。`source_id` 使用来源页 YAML 中的 ID，如 `source.example-2026`。`source_id` 与 `doc_id` 各不超过 192 个字符。服务不接受文件路径、工作区位置、凭据、命令行或写入开关。

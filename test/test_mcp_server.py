@@ -125,6 +125,45 @@ def test_invalid_input_never_reaches_business_code(dispatch, name, values):
     dispatch.assert_not_called()
 
 
+@pytest.mark.parametrize("name", ["search_papers", "search_wanfang_sentences"])
+@pytest.mark.parametrize("keyword", [
+    "Cookie: session=private-marker",
+    "Set-Cookie: id=private-marker",
+    "session_id=private-marker",
+    'check {"token": "private-marker"}',
+    "q=memory&refreshToken=private-marker",
+    "access%5Ftoken%3Dprivate-marker",
+    "AUTHORIZATION%253a%2520Bearer%2520private-marker",
+    "token&#61;private-marker",
+    "令牌 token＝private-marker",
+    "https%3A%2F%2Fexample.org%2F%3Fsig%3Dprivate-marker",
+    "查看 https://example.org/?doc=42&amp;X-Amz-Signature=private-marker",
+    "result https://example.org/?X-Goog-Credential=private-marker",
+    "resource https://example.org/?OSSAccessKeyId=private-marker",
+    "AWSAccessKeyId=private-marker",
+    "参考 https://account:private-marker@example.org/paper",
+])
+def test_private_query_never_reaches_search(dispatch, name, keyword):
+    result = mcp_server._invoke(name, {"keyword": keyword})
+    assert result["errors"][0]["code"] == "invalid-arguments"
+    assert "private-marker" not in str(result)
+    dispatch.assert_not_called()
+
+
+@pytest.mark.parametrize("keyword", [
+    "third-party cookie policies and user privacy",
+    "Bearer token authentication in mobile apps",
+    "token count = 20 in language models",
+    "digital signature and tokenization",
+    "含有 Cookie 的网页如何保护用户隐私？",
+    "追踪收据中的签名 URL 和访问令牌",
+    "DOI 10.1234/example about A+B and 50% efficiency",
+])
+def test_ordinary_queries_pass_through_unchanged(dispatch, keyword):
+    assert mcp_server._invoke("search_papers", {"keyword": keyword})["success"]
+    dispatch.assert_called_once_with(["search", f"--keyword={keyword}"])
+
+
 def test_ambiguous_preview_result_is_rejected(dispatch):
     dispatch.return_value = (0, {"success": True, "dry_run": False})
     result = mcp_server._invoke("preview_push", {"item_key": "ABCD1234"})

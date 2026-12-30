@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from html import unescape
 import re
+from unicodedata import normalize
+from urllib.parse import unquote_plus
 
 from jsonschema import Draft202012Validator
 
@@ -12,10 +15,26 @@ from researcher.search.wanfang import _COLLECTIONS, _FULLTEXT
 
 # 阻止把命令选项、配置赋值或显式认证字段当作检索词提交给外部服务。
 _PRIVATE_QUERY = re.compile(
-    r"(?:^|\s)(?:--\w|Bearer\s+\S+|(?:RESEARCHER|WIKI|ZOTERO|WFDATA|SUMMARIZE)_\w+\s*=)"
-    r"|\b(?:\w+[_-])?(?:api[_-]?key|app[_-]?key|access[_-]?token|password|authorization|secret)\s*[:=]",
+    r"(?:^|\s)(?:--\w|Bearer\s+(?!tokens?(?:\s|$))\S+|(?:RESEARCHER|WIKI|ZOTERO|WFDATA|SUMMARIZE)_\w+\s*=)"
+    r"|https?://[^\s/@:]+:[^\s/@]+@"
+    r"|(?<![A-Za-z0-9])(?:[\w-]+[_-])?(?:api[_-]?key|app[_-]?key|password|authorization|secret"
+    r"|cookie|session[_-]?id|(?:access|refresh|auth|id|security)?[_-]?token"
+    r"|sig(?:nature)?|credential|(?:aws|oss)?access[_-]?key(?:[_-]?id)?|googleaccessid|key-pair-id)"
+    r"""["']?\s*[:=]""",
     re.IGNORECASE,
 )
+
+
+def _private_query(keyword: str) -> bool:
+    # 仅对校验副本还原全角标点、HTML 实体和常见的两层 URL 编码。
+    for _ in range(2):
+        decoded = normalize("NFKC", unescape(unquote_plus(keyword)))
+        if _PRIVATE_QUERY.search(decoded):
+            return True
+        if decoded == keyword:
+            break
+        keyword = decoded
+    return False
 
 
 @dataclass(frozen=True)
@@ -32,7 +51,7 @@ class ToolSpec:
         if any(isinstance(value, float) for value in values.values()):
             # JSON Schema 接受 1.0 作为整数，命令行解析器只接受整数字面量。
             raise ValueError
-        if _PRIVATE_QUERY.search(values.get("keyword", "")):
+        if _private_query(values.get("keyword", "")):
             raise ValueError
         if values.get("year_min", 1000) > values.get("year_max", 2999):
             raise ValueError

@@ -119,6 +119,8 @@ async def _check_session(params, errlog):
                 ("preview_push", {"item_key": "ABCD1234", "yes": True}, "invalid-arguments"),
                 ("audit_bindings", {"report": "private-marker"}, "invalid-arguments"),
                 ("search_papers", {"keyword": "private-marker", "source": "private-marker"}, "invalid-arguments"),
+                ("search_papers", {"keyword": "paper?sig%3Dprivate-marker"}, "invalid-arguments"),
+                ("search_wanfang_sentences", {"keyword": "Cookie: private-marker"}, "invalid-arguments"),
                 ("get_source", {"source_id": "source.private-marker\n"}, "invalid-arguments"),
                 ("get_source", {"source_id": "../private-marker"}, "invalid-arguments"),
                 ("private-marker", {"argv": ["--yes"]}, "unknown-tool"),
