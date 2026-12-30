@@ -28,8 +28,13 @@ researcher --version
 researcher config status
 researcher config init
 researcher config init --yes
+researcher manage init
+researcher manage init --yes
+researcher manage validate --strict
 researcher manage stats
 ```
+
+`config init` 设置用户配置，`manage init` 初始化 wiki。两者都先预览，核对位置后才执行对应的 `--yes` 命令。wiki 默认位于 `~/.agents/wiki/`。初始化会补齐 `AGENTS.md`、六个核心目录和五个原始材料子目录，保留已有文件。指定其他位置见[命令手册](docs/manule.md#manage-init)。
 
 仅使用 CLI 时去掉 `[mcp]`。也可以在自己的虚拟环境里用 `python -m pip install` 安装同一 wheel。只需将该环境的命令目录加入宿主的 `PATH`，无需激活开发环境。插件通过标准输入输出启动 `researcher-mcp`，提供 11 个检索、核查与预览工具。详细步骤见[发布与安装](docs/researcher-distribution.md)和[MCP 手册](docs/mcp.md)。
 

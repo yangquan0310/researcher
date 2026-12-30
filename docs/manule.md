@@ -128,6 +128,22 @@ wiki 工作台入口。用于检查、查询、整理、同步和维护 wiki 数
 researcher manage <subcommand> [options]
 ```
 
+## `manage init`
+
+创建 wiki，或补齐一个已有 wiki 的目录和操作指南。此命令只操作本地文件，无需 Zotero、检索服务或 MCP。
+
+```powershell
+researcher manage init
+researcher manage init --yes
+researcher manage validate --strict
+```
+
+默认使用配置中的 wiki 根目录，依次查看 `WIKI_ROOT`、`manage.wiki_root` 和包内默认值 `~/.agents/wiki/`。先核对预览中的 `wiki_root` 和 `items`，确认后执行第二条命令。`--dry-run` 显式预览，与 `--yes` 互斥。
+
+可以用 `--path` 为这一次初始化指定本地目录，例如 `researcher manage init --path "./research-wiki"`。确认时保留相同的 `--path` 并加 `--yes`。该参数不修改配置。后续命令要使用这个位置，请将 `WIKI_ROOT` 或 `manage.wiki_root` 设为对应绝对路径。
+
+初始化生成 `AGENTS.md`，创建 `raw/`、`sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/`，并在 `raw/` 下建立 `articles/`、`papers/`、`books/`、`notes/`、`assets/`。只补缺失项，保留自定义指南、笔记和其他目录。遇到文件和目录类型冲突、符号链接或目录联接时，停止并报告问题。`config init` 单独负责用户配置。
+
 ## `manage validate`
 
 检查 wiki 结构与数据完整性。

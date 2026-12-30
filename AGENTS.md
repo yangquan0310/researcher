@@ -24,7 +24,7 @@
 
 ## 目录约定
 
-- `src/researcher/` 维护共享业务逻辑、CLI 和 MCP。命令示例统一使用 `researcher`。
+- `src/researcher/` 维护共享业务逻辑、CLI 和 MCP。命令示例统一使用 `researcher`。`manage init` 复用校验器的目录定义，按包内 `manage/wiki-guide.md` 生成新 wiki 的 `AGENTS.md`，保留已有文件。
 - `src/plugin/` 维护插件清单、通用 Skill、指南和静态资源。禁止在插件中嵌入第二套 Python 业务代码。
 - `src/config.json` 保存非敏感默认值，`src/VERSION.json` 记录包版本和源码基线。
 - `docs/` 维护开发、运行及发布说明。`test/` 是自动化测试，`tools/` 是维护与验收工具。

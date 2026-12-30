@@ -63,8 +63,8 @@
 
 | 工作区与输入 | 允许修改范围 | 状态与验收 |
 |---|---|---|
-| `alpha` 的 `3a702d3`，`fix/cli-only` 在 `.worktree/cli-only` | 入口、构建清单校验、对应测试及文档 | 进行中。基线通过 763 项测试与 36 个子测试。核对 CLI 参数与新包清单，保留已发布归档和完整的版本基线检查。 |
-| wiki 的 `main` 提交 `aad860e5`，`docs/wiki-cli` 在 `.worktree/wiki-cli` | 仅操作指南中的 Researcher 调用 | 进行中。核对十条示例及本机只读统计，随后撤下本机转发脚本，保留原配置。 |
+| `alpha` 的 `3a702d3`，`fix/cli-only` 在 `.worktree/cli-only` | 入口、构建清单校验、对应测试及文档 | 已验收。基线 763 项，`2eb20f5` 经独立核查，合入 `c05b7a2` 后通过 764 项测试与 36 个子测试。保留完整的基线检查。 |
+| wiki 的 `main` 提交 `aad860e5`，`docs/wiki-cli` 在 `.worktree/wiki-cli` | 仅操作指南中的 Researcher 调用 | 待核查。`00d8a51d` 通过十条示例参数及独立核查，安装后复验初始化并撤下本机转发脚本。 |
 
 ## Wiki 初始化
 
@@ -72,7 +72,7 @@
 
 | 任务与工作树 | 负责人、输入与写入范围 | 状态与验收 |
 |---|---|---|
-| `feature/wiki-guide`，`.worktree/wiki-guide` | 协调人，从入口清理合入后的 `alpha` 接收，限指南模板、打包配置、使用及安全说明 | 未启动。模板脱离本机数据，校验安装路径和实际目录定义。 |
+| `feature/wiki-guide`，`.worktree/wiki-guide` | 协调人，从入口清理合入后的 `alpha` 接收，限指南模板、打包配置、使用及安全说明 | 进行中。接收 `c05b7a2`，模板脱离本机数据，校验安装路径和实际目录定义。 |
 | `feature/wiki-init`，`.worktree/wiki-init` | CLI 执行者，接收指南分支合入后的 `alpha`，限管理命令、路径校验及单元测试 | 未启动。默认只预览，授权后仅补齐缺项，验证冲突和重入。 |
 | `feature/wiki-install`，`.worktree/wiki-install` | MCP 执行者，接收初始化合入后的 `alpha`，限安装回归与技能操作指南 | 未启动。无开发目录或服务凭据时，安装包能独立初始化并校验，MCP 保持只读。 |
 | `feature/wiki-beta`，`.worktree/wiki-beta` | 协调人，接收全部验收通过的 `alpha`，限版本、集成问题和交付登记 | 未启动。重新检查基线、安装及本机 CLI 与插件，保留原配置和 wiki。 |
