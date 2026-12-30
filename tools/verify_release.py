@@ -13,7 +13,8 @@ import time
 from tempfile import TemporaryDirectory
 
 from build_release import source_files
-from release_common import (ROOT, check_wheel, filenames, plugin_source, require,
+from stage_plugin import write_market
+from release_common import (MARKET, ROOT, check_wheel, filenames, plugin_source, require,
                             verified_release, versions)
 
 
@@ -58,7 +59,9 @@ def install(work: Path, wheel: Path, mcp: bool, offline: bool, codex: bool = Fal
         config.write_text(json.dumps({"manage": {"wiki_root": env.pop("WIKI_ROOT")}}), encoding="utf-8")
         temp = home / "tmp"
         temp.mkdir()
+        # 使用本地验收市场，防止 Codex 后台刷新远程仓库，阻塞隔离目录回收。
         env.update(CODEX_HOME=str(home / ".codex"), TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp),
+                   GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0",
                    PATH=os.pathsep.join([str(bin_dir), os.environ["PATH"]]))
         subprocess.run([str(python), "-I", "-B", "-X", "utf8", str(ROOT / "tools/smoke_codex.py"),
                         version], cwd=home, env=env, check=True, timeout=150)
@@ -79,6 +82,8 @@ def main() -> None:
     tmp = TemporaryDirectory(prefix="researcher-install-")
     try:
         work = Path(tmp.name)
+        if args.codex:
+            write_market(work / "market", files[MARKET], plugin)
         package = work / filenames(version_file)[0]
         package.write_bytes(wheel)
         for mcp in (False, True):

@@ -46,8 +46,9 @@ def check_session(codex: str, root: Path) -> None:
             thread = call("thread/start", cwd=str(root), sandbox="read-only",
                           approvalPolicy="never", ephemeral=True)["thread"]["id"]
             skills = call("skills/list", cwds=[str(root)], forceReload=True)["data"][0]["skills"]
-            check(any(s["enabled"] and s["name"] == "researcher:researcher" for s in skills),
-                  "Codex 会话未启用 Researcher 技能")
+            enabled = {s["name"] for s in skills if s["enabled"]}
+            check({"researcher:researcher", "researcher:researcher-setup"} <= enabled,
+                  "Codex 会话未启用 Researcher 技能或首次设置")
             # MCP 进程在会话创建后异步启动。
             deadline = time.monotonic() + 30
             while True:
@@ -77,10 +78,15 @@ def main(version: str) -> None:
     def plugin(*args: str) -> dict:
         return json.loads(subprocess.check_output([codex, "plugin", *args, "--json"], timeout=45))
 
-    marketplace = plugin("marketplace", "add", str(Path(__file__).resolve().parents[1]))
+    market = home.parent / "market"
+    marketplace = plugin("marketplace", "add", str(market))
     check(marketplace["marketplaceName"] == "researcher-plugins", "市场名称不符")
     installed = plugin("add", "researcher@researcher-plugins")
     check(installed["version"] == version, "宿主安装的版本与 wheel 不符")
+    entries = plugin("list", "--marketplace", "researcher-plugins")["installed"]
+    check(len(entries) == 1 and entries[0]["pluginId"] == installed["pluginId"]
+          and entries[0]["enabled"] and Path(entries[0]["source"]["path"]).samefile(market / "plugins/researcher"),
+          "Codex 插件来源或启用状态不符")
     check_session(codex, home / "wiki")
     plugin("remove", "researcher@researcher-plugins")
     plugin("marketplace", "remove", "researcher-plugins")

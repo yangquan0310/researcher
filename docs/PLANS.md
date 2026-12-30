@@ -6,12 +6,18 @@
 
 | 工作树及分支 | 执行者与核查人 | 允许修改 | 验收依据 | 状态 |
 |---|---|---|---|---|
-| `.worktree/windows-private-home` · `fix/windows-private-home` | CLI 执行者、独立核查人 | Windows 用户配置权限实现、针对性测试和配置说明 | 修复管理员运行器的首次配置，拒绝不安全的访问控制 | 分支核查通过 `e5e789d` |
-| `.worktree/codex-layout` · `fix/codex-layout` | MCP 执行者、独立核查人 | 将插件移至 `plugins/researcher`，更新市场清单、发布工具、插件内安装指引和发布测试 | GitHub 市场直接定位唯一插件目录，本地验收市场保持独立 | 分支核查通过 `1ce72f1` |
-| `.worktree/github-install` · `fix/github-install` | 协调人、独立核查人 | 首页、工程规则、文档索引、安装入口与校验、发布流程 | GitHub 原生安装、运行环境与升级说明清楚，干净环境可完成只读调用 | 进行中 |
-| `.worktree/github-release` · `fix/github-release` | 协调人、独立核查人 | 已集成的 `alpha`，插件配置引导、发布清单、版本与交付验证 | 配套发布物，空白宿主发现 Skill 与 11 个工具，验证首次安装与更新 | 待集成 |
+| `.worktree/windows-private-home` · `fix/windows-private-home` | CLI 执行者、独立核查人 | Windows 用户配置权限实现、针对性测试和配置说明 | 修复管理员运行器的首次配置，拒绝不安全的访问控制 | 已验收 `e5e789d` |
+| `.worktree/codex-layout` · `fix/codex-layout` | MCP 执行者、独立核查人 | 将插件移至 `plugins/researcher`，更新市场清单、发布工具、插件内安装指引和发布测试 | GitHub 市场直接定位唯一插件目录，本地验收市场保持独立 | 已验收 `1ce72f1` |
+| `.worktree/github-install` · `fix/github-install` | 协调人、独立核查人 | 首页、工程规则、文档索引、安装入口与校验、发布流程 | GitHub 原生安装、运行环境与升级说明清楚，干净环境可完成只读调用 | 已验收 `78b66b0`，按复核意见改用隔离市场 |
+| `.worktree/github-release` · `fix/github-release` | 协调人、独立核查人 | 已集成的 `alpha`，插件配置引导、发布清单、版本与交付验证 | 配套发布物，空白宿主发现 Skill 与 11 个工具，验证首次安装与更新 | 基线 `955bca3`，交付分支已验收 `9901cbf` |
 
-完成各分支核查后在 `alpha` 集成。版本与源码基线在合并后由协调人在专用工作树登记，按工程规则做回归、构建、安装、检查和交付。
+首轮 `alpha` 在 `955bca3` 合并三个任务，保留新版插件来源校验和 Windows 临时目录释放检查。889 项测试、36 个子测试、公开文件检查通过。独立核查要求只用核对过的插件归档和市场清单创建临时安装源，隔离工作树中未跟踪的文件。交付分支已补齐，Codex 试装阶段的 Git 访问只允许本地文件传输。
+
+### 安装验收
+
+- 源码基线为 `da68ef4`。配套版本为插件 `0.3.0-beta.3` 和 wheel `0.3.0b3`，构建记录见 `src/VERSION.json`。
+- 在独立 Windows 环境通过 892 项测试、36 个子测试、公开文件检查、两种 wheel 安装和 Codex 试装。Codex 发现研究与首次设置两个技能和 11 个工具，`wiki_stats` 读到与 CLI 相同的 1 篇示例来源页。
+- 归档使用 `tools/release-files.json` 控制输入。ZIP 与 wheel 校验值随发布物的 `SHA256SUMS` 一并提供。公开交付取已验证的 `beta`，从 GitHub 另核实实际来源、升级、卸载、重装与新会话调用。
 
 ## 首次本机交付
 

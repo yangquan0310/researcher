@@ -33,6 +33,8 @@
     "assets/researcher.svg",
     "mcp.json",
     "plugin.json",
+    "skills/researcher-setup/SKILL.md",
+    "skills/researcher-setup/agents/openai.yaml",
     "skills/researcher/SKILL.md",
     "skills/researcher/agents/openai.yaml",
     "skills/researcher/assets/data-availability-template.md",

@@ -14,7 +14,7 @@ codex plugin marketplace add yangquan0310/researcher
 codex plugin add researcher@researcher-plugins
 ```
 
-已安装本版 `researcher` 和带 MCP 依赖的 `researcher-mcp`，只需执行后两行。也可以[用 Python 和 pip 安装](docs/installation.md#使用-python-和-pip)。运行时无需 uv。旧版 `researcher-local` 用户请先看[迁移步骤](docs/installation.md#从本地市场迁移)。
+已装好本版 CLI 和 MCP 服务时，只需执行后两行。如果先装了插件，可在 Codex 的技能列表中选择 **Researcher 首次设置**，检查并补齐运行环境。也可以[用 Python 和 pip 安装](docs/installation.md#使用-python-和-pip)。运行时无需 uv。旧版 `researcher-local` 用户请先看[迁移步骤](docs/installation.md#从本地市场迁移)。
 
 **检查安装**　运行 `researcher --version` 和 `codex plugin list --marketplace researcher-plugins`。如果第一条命令找不到，按终端提示运行 `uv tool update-shell`，重新打开终端。完全退出并重启 Codex，在新对话中试试下面这句话。
 
