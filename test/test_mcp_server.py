@@ -142,6 +142,13 @@ def test_invalid_input_never_reaches_business_code(dispatch, name, values):
     "resource https://example.org/?OSSAccessKeyId=private-marker",
     "AWSAccessKeyId=private-marker",
     "参考 https://account:private-marker@example.org/paper",
+    "参考 https://user:pa+ss@example.org/",
+    "参考 https://user:pa%2Bss@example.org/",
+    "参考 https%3A%2F%2Fuser%3Apa+ss%40example.org/",
+    "参考 https%253A%252F%252Fuser%253Apa%2Bss%2540example.org/",
+    "参考 https%25253A%25252F%25252Fuser%25253Apa%252Bss%252540example.org/",
+    "参考 https&#58;//user%3Apa+ss&#64;example.org/",
+    "token+%3D+private-marker",
 ])
 def test_private_query_never_reaches_search(dispatch, name, keyword):
     result = mcp_server._invoke(name, {"keyword": keyword})
@@ -158,6 +165,7 @@ def test_private_query_never_reaches_search(dispatch, name, keyword):
     "含有 Cookie 的网页如何保护用户隐私？",
     "追踪收据中的签名 URL 和访问令牌",
     "DOI 10.1234/example about A+B and 50% efficiency",
+    "参考 https://example.org/article/C%2B%2B?query=memory+attention",
 ])
 def test_ordinary_queries_pass_through_unchanged(dispatch, keyword):
     assert mcp_server._invoke("search_papers", {"keyword": keyword})["success"]

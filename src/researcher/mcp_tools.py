@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from html import unescape
 import re
 from unicodedata import normalize
-from urllib.parse import unquote_plus
+from urllib.parse import unquote
 
 from jsonschema import Draft202012Validator
 
@@ -26,15 +26,16 @@ _PRIVATE_QUERY = re.compile(
 
 
 def _private_query(keyword: str) -> bool:
-    # 仅对校验副本还原全角标点、HTML 实体和常见的两层 URL 编码。
-    for _ in range(2):
-        decoded = normalize("NFKC", unescape(unquote_plus(keyword)))
-        if _PRIVATE_QUERY.search(decoded):
+    # URL 用户信息中的加号是字面字符，表单中的加号才表示空格。每层分别检查两种解释。
+    for _ in range(8):
+        if _PRIVATE_QUERY.search(keyword) or ("+" in keyword and _PRIVATE_QUERY.search(keyword.replace("+", " "))):
             return True
+        decoded = normalize("NFKC", unescape(unquote(keyword)))
         if decoded == keyword:
-            break
+            return False
         keyword = decoded
-    return False
+    # 拒绝过深的嵌套编码，避免发送尚未检查的内容。
+    return True
 
 
 @dataclass(frozen=True)
