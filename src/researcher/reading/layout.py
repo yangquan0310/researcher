@@ -12,7 +12,7 @@ from researcher.reading.abstract import (
     is_future_plan_introduction,
     title_line_matches,
 )
-from researcher.reading.quality import first_usable_abstract
+from researcher.reading.quality import preferred_abstract_candidate
 from researcher.reading.text import unlabelled_text_front_page_abstract
 
 _ABSTRACT_MARKERS = re.compile(
@@ -98,7 +98,7 @@ def _paragraph_top(abstract_words: list[dict]) -> float | None:
 
 def pdf_column_abstract(page) -> str | None:
     """正文分栏交错时，按摘要标签和关键词的位置裁切单栏。"""
-    return first_usable_abstract(_column_candidates(page))
+    return preferred_abstract_candidate(_column_candidates(page))
 
 
 def _column_candidates(page) -> Iterator[str | None]:

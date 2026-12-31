@@ -39,6 +39,8 @@ _TEXT = (
 _COMPANION = "raw/study-zotero-fulltext.txt"
 _PDF = "raw/study.pdf"
 _SPACED = _TEXT.replace("memory", "m e m o r y")
+_TRUNCATED = _TEXT[:-5] + "..."
+_CONTENTS = "This chapter contains sections titled: " + _TEXT
 _FAILED = {"success": False, "error": "无法读取 PDF"}
 _READABLE = {"success": True, "page_texts": ["Introduction\nThis page provides background and discusses related work."]}
 
@@ -173,6 +175,119 @@ def test_pdf_clean_candidate_precedes_spacing_damage(tmp_path, layers):
     assert result["success"] and result["abstract_evidence_path"] == _PDF
     assert not result["source_abstract_ocr_corrupted"]
     model.assert_called_once_with(_TEXT, _SETTINGS)
+
+
+@pytest.mark.parametrize("candidate", [
+    "N/A", "null", "https://example.test/article", "Table of Contents", _CONTENTS,
+    _TRUNCATED, _TEXT + "阅读全文", "Test study 23",
+], ids=["missing", "null", "url", "contents", "listing", "truncated", "read-more", "title-page"])
+def test_pdf_unusable_text_never_reaches_model(tmp_path, candidate):
+    _bind_pdf(tmp_path)
+    extracted = {"success": True, "page_texts": [_page(candidate), *_READABLE["page_texts"]]}
+    with patch.object(pdf, "extract_pdf", return_value=extracted) as extract:
+        result, model = _run(tmp_path)
+    extract.assert_called_once()
+    model.assert_not_called()
+    assert not result["success"] and result["abstract"] is None
+    assert result["abstract_evidence_path"] == _PDF
+    assert result["errors"][-1]["code"] == "source-pdf-abstract-not-found"
+    assert not result["source_abstract_ocr_corrupted"]
+
+
+@pytest.mark.parametrize("layers", [
+    {"page_texts": [_page(_TRUNCATED)], "pdfplumber_page_texts": [_page(_TEXT)]},
+    {"page_texts": [_page(_TEXT)], "column_page_abstracts": [_CONTENTS]},
+    {"page_texts": [_page("N/A"), _page(_TEXT)]},
+    {"page_texts": [_page("Test study 23"), _page(_TEXT)]},
+    {"page_texts": ["Abstract\nN/A", _page(_TEXT)]},
+    {"page_texts": [_page(_TRUNCATED)], "pdfplumber_page_texts": _page(_TEXT).split(" ", 1)},
+], ids=["layout", "column", "later", "title-page", "new-heading", "cross-page"])
+def test_pdf_rejects_incomplete_before_comparison(tmp_path, layers):
+    _bind_pdf(tmp_path)
+    with patch.object(pdf, "extract_pdf", return_value={"success": True, **layers}) as extract:
+        result, model = _run(tmp_path)
+    extract.assert_called_once()
+    assert result["success"]
+    model.assert_called_once_with(_TEXT, _SETTINGS)
+
+
+@pytest.mark.parametrize("clean", [False, True])
+def test_ocr_skips_unusable_evidence(tmp_path, clean):
+    _bind_pdf(tmp_path)
+    pages = [{"text": _page("null")}, {"text": _page(_TRUNCATED)}]
+    if clean:
+        pages.append({"text": _page(_TEXT)})
+    scan = {"success": True, "page_texts": [""]}
+    ocr = {"success": True, "image_ocr": pages}
+    with patch.object(pdf, "extract_pdf", side_effect=[scan, ocr]) as extract:
+        result, model = _run(tmp_path)
+    assert extract.call_count == 2 and extract.call_args.kwargs["ocr"] is True
+    assert result["success"] is clean and result["abstract_evidence_path"] == _PDF
+    if clean:
+        model.assert_called_once_with(_TEXT, _SETTINGS)
+    else:
+        model.assert_not_called()
+        assert result["errors"][-1]["code"] == "source-pdf-abstract-not-found"
+
+
+@pytest.mark.parametrize("candidate", [_CONTENTS, _TRUNCATED], ids=["listing", "truncated"])
+@pytest.mark.parametrize("source_type", ["text", "xml"])
+@pytest.mark.parametrize("zotero", ["", "Reading time predicted recall."])
+def test_text_and_xml_reject_unusable_abstracts(tmp_path, candidate, source_type, zotero):
+    path = _COMPANION if source_type == "text" else "raw/study.xml"
+    _bind(tmp_path, "study.md", path)
+    if source_type == "text":
+        _text(tmp_path, path, candidate)
+    else:
+        (tmp_path / "raw").mkdir()
+        (tmp_path / path).write_text(f"<article><abstract><p>{candidate}</p></abstract></article>", encoding="utf-8")
+    result, model = _run(tmp_path, zotero=zotero)
+    if zotero:
+        model.assert_called_once_with(zotero, _SETTINGS)
+        assert result["abstract_source"] == "zotero_abstract"
+        assert result["abstract_evidence_path"] is None and not result["zotero_abstract_incomplete_vs_source"]
+    else:
+        model.assert_not_called()
+        assert not result["success"] and result["abstract_evidence_path"] == path
+        assert result["errors"][-1]["code"] == f"source-{source_type}-abstract-not-found"
+
+
+@pytest.mark.parametrize("candidate", [_SPACED, _TRUNCATED, _CONTENTS], ids=["spacing", "truncated", "listing"])
+def test_jats_skips_rejected_first_abstract(tmp_path, candidate):
+    path = "raw/study.jats"
+    _bind(tmp_path, "study.md", path)
+    (tmp_path / "raw").mkdir()
+    nodes = "".join(f"<abstract><p>{text}</p></abstract>" for text in (candidate, _TEXT))
+    (tmp_path / path).write_text(f"<article>{nodes}</article>", encoding="utf-8")
+    result, model = _run(tmp_path)
+    assert result["success"] and result["abstract_evidence_path"] == path
+    model.assert_called_once_with(_TEXT, _SETTINGS)
+
+
+@pytest.mark.parametrize("extracted", [_FAILED, _READABLE, {"success": True, "page_texts": [_page(_TRUNCATED)]}])
+def test_unusable_companion_does_not_hide_clean_second_file(tmp_path, extracted):
+    _bind_pdf(tmp_path)
+    _text(tmp_path, _COMPANION, _CONTENTS)
+    second = "raw/papers/study-zotero-fulltext.txt"
+    _text(tmp_path, second, _TEXT)
+    with patch.object(pdf, "extract_pdf", return_value=extracted) as extract:
+        result, model = _run(tmp_path)
+    extract.assert_called_once()
+    assert result["success"] and result["abstract_evidence_path"] == second
+    model.assert_called_once_with(_TEXT, _SETTINGS)
+
+
+def test_valid_short_pdf_and_explicit_verified_argument_are_preserved(tmp_path):
+    _bind_pdf(tmp_path)
+    short = "Reading time predicted recall."
+    with patch.object(pdf, "extract_pdf", return_value={"success": True, "page_texts": [_page(short)]}) as extract:
+        result, model = _run(tmp_path)
+        assert result["abstract_source"] == "source_pdf_abstract"
+        model.assert_called_once_with(short, _SETTINGS)
+        explicit, explicit_model = _run(tmp_path, explicit=_TRUNCATED)
+        assert explicit["abstract_source"] == "argument_abstract"
+        explicit_model.assert_called_once_with(_TRUNCATED, _SETTINGS)
+    extract.assert_called_once()
 
 
 def test_explicit_abstract_skips_bound_file(tmp_path):
