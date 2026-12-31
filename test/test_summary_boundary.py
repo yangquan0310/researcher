@@ -155,6 +155,26 @@ def test_pdf_spacing_failure_preserves_diagnostic(tmp_path, ocr):
         assert note in result["errors"][-1]["message"]
 
 
+@pytest.mark.parametrize("layers", [
+    {"page_texts": [_page(_TEXT)], "pdfplumber_page_texts": [_page(_SPACED)], "column_page_abstracts": [_SPACED]},
+    {"page_texts": [_page(_SPACED)], "pdfplumber_page_texts": [_page(_TEXT)], "column_page_abstracts": [_SPACED]},
+    {"page_texts": [_page(_SPACED)], "pdfplumber_page_texts": [_page(_SPACED)], "column_page_abstracts": [_TEXT]},
+    {"page_texts": [_page(_SPACED), _page(_TEXT)]},
+    {"page_texts": [_page(_SPACED)], "pdfplumber_page_texts": ["", _page(_TEXT)]},
+    {"page_texts": [_page(_SPACED)], "column_page_abstracts": [None, _TEXT]},
+    {"page_texts": [_page(_SPACED)], "pdfplumber_page_texts": _page(_TEXT).split(" ", 1)},
+    {"page_texts": [_page(_TEXT)], "pdfplumber_page_texts": _page(_SPACED).split(" ", 1)},
+], ids=["text", "layout", "column", "next-text", "next-layout", "next-column", "cross-clean", "cross-dirty"])
+def test_pdf_clean_candidate_precedes_spacing_damage(tmp_path, layers):
+    _bind_pdf(tmp_path)
+    with patch.object(pdf, "extract_pdf", return_value={"success": True, **layers}) as extract:
+        result, model = _run(tmp_path)
+    extract.assert_called_once()
+    assert result["success"] and result["abstract_evidence_path"] == _PDF
+    assert not result["source_abstract_ocr_corrupted"]
+    model.assert_called_once_with(_TEXT, _SETTINGS)
+
+
 def test_explicit_abstract_skips_bound_file(tmp_path):
     _bad_text(tmp_path)
     with patch.object(pdf, "extract_pdf") as extract:

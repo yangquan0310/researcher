@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from itertools import zip_longest
 import re
 
 from researcher.reading.quality import (
-    abstract_appears_ocr_corrupted,
+    abstract_corruption,
     abstract_text_quality,
+    first_usable_abstract,
     isolated_latin_letter_count,
     repair_pdf_glyph_artifacts,
 )
@@ -227,18 +230,8 @@ def structured_abstract_section(text: str) -> str | None:
     return abstract or None
 
 
-def _pdf_text_abstract_candidate(page_texts: list[str]) -> tuple[int, str] | None:
-    """返回最早能在单页内识别的摘要及其页序。"""
-    for page_index, page_text in enumerate(page_texts):
-        candidate = abstract_section(page_text)
-        if candidate:
-            return page_index, candidate
-    return None
-
-
 def pdf_text_abstract(page_texts: list[str]) -> str | None:
-    candidate = _pdf_text_abstract_candidate(page_texts)
-    return candidate[1] if candidate else None
+    return first_usable_abstract(abstract_section(page) for page in page_texts)
 
 
 def select_pdf_abstract_candidate_pair(
@@ -249,10 +242,8 @@ def select_pdf_abstract_candidate_pair(
         return layout_candidate
     if not layout_candidate:
         return text_candidate
-    text_corrupted = abstract_appears_ocr_corrupted(text_candidate)
-    layout_corrupted = abstract_appears_ocr_corrupted(layout_candidate)
-    if text_corrupted != layout_corrupted:
-        return layout_candidate if text_corrupted else text_candidate
+    if abstract_corruption(text_candidate) or abstract_corruption(layout_candidate):
+        return first_usable_abstract((text_candidate, layout_candidate))
     shorter_length = min(len(text_candidate), len(layout_candidate))
     longer_length = max(len(text_candidate), len(layout_candidate))
     text_isolated = isolated_latin_letter_count(text_candidate)
@@ -279,17 +270,10 @@ def select_pdf_text_abstract(
     text_pages: list[str],
     layout_pages: list[str],
 ) -> str | None:
-    text_result = _pdf_text_abstract_candidate(text_pages)
-    layout_result = _pdf_text_abstract_candidate(layout_pages)
-    if not text_result:
-        return layout_result[1] if layout_result else None
-    if not layout_result:
-        return text_result[1]
-    if text_result[0] < layout_result[0]:
-        return text_result[1]
-    if layout_result[0] < text_result[0]:
-        return layout_result[1]
-    return select_pdf_abstract_candidate_pair(text_result[1], layout_result[1])
+    return first_usable_abstract(
+        select_pdf_abstract_candidate_pair(abstract_section(text), abstract_section(layout))
+        for text, layout in zip_longest(text_pages, layout_pages, fillvalue="")
+    )
 
 
 def select_pdf_page_abstract(
@@ -298,15 +282,19 @@ def select_pdf_page_abstract(
     column_abstracts: list[str | None],
 ) -> str | None:
     """按页比较两种文本层与分栏候选，第二组使用 pdfplumber 的普通文本。"""
+    return first_usable_abstract(_pdf_page_candidates(text_pages, layout_pages, column_abstracts))
+
+
+def _pdf_page_candidates(
+    text_pages: list[str], layout_pages: list[str], column_abstracts: list[str | None],
+) -> Iterator[str | None]:
     page_count = max(len(text_pages), len(layout_pages), len(column_abstracts))
     for page_index in range(page_count):
         text = abstract_section(text_pages[page_index]) if page_index < len(text_pages) else None
         layout = abstract_section(layout_pages[page_index]) if page_index < len(layout_pages) else None
         column = column_abstracts[page_index] if page_index < len(column_abstracts) else None
         page_abstract = select_pdf_abstract_candidate_pair(text, layout)
-        if page_abstract and column:
-            page_abstract = select_pdf_abstract_candidate_pair(page_abstract, column)
-        page_abstract = page_abstract or column
+        page_abstract = select_pdf_abstract_candidate_pair(page_abstract, column)
 
         page_variants = (text_pages, layout_pages)
         has_heading = any(
@@ -324,8 +312,5 @@ def select_pdf_page_abstract(
                     cross_page_abstract = select_pdf_abstract_candidate_pair(
                         cross_page_abstract, candidate
                     )
-            if cross_page_abstract:
-                return select_pdf_abstract_candidate_pair(page_abstract, cross_page_abstract)
-        if page_abstract:
-            return page_abstract
-    return None
+            page_abstract = select_pdf_abstract_candidate_pair(page_abstract, cross_page_abstract)
+        yield page_abstract

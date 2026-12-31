@@ -39,17 +39,9 @@ class _BoundSource:
         return list(dict.fromkeys(str(title).strip() for title in candidates if str(title or "").strip()))
 
 
-def _corruption(candidate: str | None) -> str | None:
-    if candidate and quality.abstract_appears_ocr_corrupted(candidate):
-        return "mapping"
-    if candidate and quality.has_suspicious_latin_letter_spacing(candidate):
-        return "spacing"
-    return None
-
-
 def _checked_source(evidence: dict) -> dict:
     """候选损坏时保留文件名和原因，禁止把损坏文字送入模型。"""
-    damage = _corruption(evidence.get("abstract"))
+    damage = quality.abstract_corruption(evidence.get("abstract"))
     if not damage and evidence.get("error_code") != "source-pdf-text-mapping-corrupted":
         return evidence
     return {
@@ -108,7 +100,7 @@ def _ocr_evidence(source_file: Path, raw_path: str, damage: str | None) -> dict:
     else:
         abstract = None
         note = str(result.get("error") or "PDF OCR 失败")
-    ocr_damage = _corruption(abstract)
+    ocr_damage = quality.abstract_corruption(abstract)
     if abstract and not ocr_damage:
         return _pdf_evidence(abstract, raw_path)
     if "mapping" in (damage, ocr_damage):
@@ -435,7 +427,7 @@ class Summarizer:
             for candidate in _pdf_candidates(extracted, titles, allow_unlabelled):
                 if not candidate:
                     continue
-                issue = _corruption(candidate)
+                issue = quality.abstract_corruption(candidate)
                 if not issue:
                     return _pdf_evidence(candidate, raw_path)
                 if damage != "mapping":
@@ -507,7 +499,7 @@ class Summarizer:
         argument = quality.normalize_abstract(abstract)
         zotero = quality.normalize_abstract(raw_abstract)
         truncated = quality.abstract_appears_truncated(zotero)
-        corrupted = _corruption(zotero) is not None
+        corrupted = quality.abstract_corruption(zotero) is not None
         non_substantive = quality.is_non_substantive_abstract(zotero, title=title)
         usable = "" if truncated or corrupted or non_substantive else zotero
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import re
 
 BRIEF_ABSTRACT_MAX_CHARS = 180
@@ -168,3 +169,23 @@ def abstract_appears_ocr_corrupted(text: str) -> bool:
     known_compounds = {"alpha", "beta", "covid", "delta", "gamma", "model", "phase", "study", "version"}
     candidates = re.findall(r"\b([a-z]{3,})\d+([a-z]{2,})\b", normalized)
     return any(prefix.casefold() not in known_compounds for prefix, _suffix in candidates)
+
+
+def abstract_corruption(candidate: str | None) -> str | None:
+    if candidate and abstract_appears_ocr_corrupted(candidate):
+        return "mapping"
+    if candidate and has_suspicious_latin_letter_spacing(candidate):
+        return "spacing"
+    return None
+
+
+def first_usable_abstract(candidates: Iterable[str | None]) -> str | None:
+    """依序选取合格摘要，全部损坏时保留原候选供 OCR 和错误诊断。"""
+    rejected = None
+    for candidate in candidates:
+        if not candidate:
+            continue
+        if not abstract_corruption(candidate):
+            return candidate
+        rejected = rejected or candidate
+    return rejected
