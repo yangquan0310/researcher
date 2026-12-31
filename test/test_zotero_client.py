@@ -179,3 +179,58 @@ def test_overwrite_skips_ambiguous_note_sections(bound_notes, damage):
         assert not result["written"]
         assert result["skipped"][0]["note_key"] == "NOTE0002"
         assert page.read_bytes() == original
+
+
+def test_synthesis_import_only_records_real_zotero_references(bound_notes, tmp_path):
+    from researcher.wiki.frontmatter import frontmatter
+
+    notes, _ = bound_notes
+    preview = notes.pull_note(note_key="NOTE0001", as_synthesis=True, dry_run=True)
+    assert preview["written"][0]["dry_run"] is True
+    assert not (tmp_path / "syntheses").exists()
+
+    result = notes.pull_note(note_key="NOTE0001", as_synthesis=True)
+    page = tmp_path / result["written"][0]["file"]
+    text = page.read_text(encoding="utf-8")
+    meta, body = frontmatter(text)
+    assert "knowledge/notes/" not in text and "sources" not in meta
+    assert meta["zotero_note_key"] == "NOTE0001"
+    assert meta["zotero_parent_key"] == "ABCD1234"
+    assert meta["zotero_refs"] == [{"key": "ABCD1234", "role": "primary"}]
+    assert "原笔记甲" in body
+
+
+def test_reimporting_a_synthesis_requires_explicit_overwrite(bound_notes, tmp_path):
+    notes, _ = bound_notes
+    first = notes.pull_note(note_key="NOTE0001", as_synthesis=True)
+    page = tmp_path / first["written"][0]["file"]
+    imported = page.read_bytes()
+    with page.open("a", encoding="utf-8") as file:
+        file.write("\n## 人工说明\n\n保留人工校对的内容。\n")
+    edited = page.read_bytes()
+
+    refused = notes.pull_note(note_key="NOTE0001", as_synthesis=True)
+    assert not refused["written"] and refused["skipped"][0]["reason"] == "file exists"
+    assert page.read_bytes() == edited
+    preview = notes.pull_note(note_key="NOTE0001", as_synthesis=True, overwrite=True, dry_run=True)
+    assert preview["written"][0]["dry_run"] is True
+    assert page.read_bytes() == edited
+    result = notes.pull_note(note_key="NOTE0001", as_synthesis=True, overwrite=True)
+    assert result["written"] == first["written"]
+    assert page.read_bytes() == imported
+
+
+def test_synthesis_binding_ignores_note_keys_in_body_text(bound_notes, tmp_path):
+    notes, _ = bound_notes
+    folder = tmp_path / "syntheses"
+    folder.mkdir()
+    decoy = folder / "a.md"
+    decoy.write_text("---\npageType: synthesis\n---\n\n示例\nzotero_note_key: NOTE0001\n", encoding="utf-8")
+    original = decoy.read_bytes()
+    target = folder / "renamed.md"
+    target.write_text("---\npageType: synthesis\nzotero_note_key: 'NOTE0001'\n---\n\n旧稿\n", encoding="utf-8")
+
+    result = notes.pull_note(note_key="NOTE0001", as_synthesis=True, overwrite=True)
+    assert result["written"][0]["file"] == "syntheses/renamed.md"
+    assert decoy.read_bytes() == original
+    assert "原笔记甲" in target.read_text(encoding="utf-8")

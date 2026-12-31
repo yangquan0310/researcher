@@ -90,13 +90,14 @@ class ZoteroNotes:
                 slug = note_slug(f"{title}-{key}")
                 existing = self.find_synthesis_by_note(key)
                 path = wiki_path(self.root, existing or (self.syntheses_dir / f"{slug}.md"), "syntheses")
-                if path.exists() and not overwrite and not existing:
+                if path.exists() and not overwrite:
                     skipped.append({"note_key": key, "file": path.relative_to(self.root).as_posix(), "reason": "file exists"})
                     continue
                 content = self.zotero_note_synthesis(note, parent_item, title)
                 if not dry_run:
                     self.syntheses_dir.mkdir(parents=True, exist_ok=True)
-                    path.write_text(content, encoding="utf-8")
+                    with path.open("w" if overwrite else "x", encoding="utf-8") as page:
+                        page.write(content)
             else:
                 path = self.find_source_by_zotero_item(parent)
                 if not path:
@@ -255,10 +256,9 @@ class ZoteroNotes:
     def find_synthesis_by_note(self, note_key: str) -> Path | None:
         if not note_key:
             return None
-        pattern = re.compile(rf"^\s*zotero_note_key:\s*['\"]?{re.escape(note_key)}['\"]?\s*$", re.M)
         for path in wiki_files(self.root, self.syntheses_dir, recursive=False):
-            text = path.read_text(encoding="utf-8-sig", errors="ignore")
-            if pattern.search(text):
+            meta, _ = frontmatter(path.read_text(encoding="utf-8-sig", errors="ignore"))
+            if clean(meta.get("zotero_note_key")) == note_key:
                 return path
         return None
 
@@ -277,7 +277,6 @@ class ZoteroNotes:
         parent = parent_item.get("data", parent_item)
         note_key = note.get("key") or data.get("key")
         parent_key = parent_item.get("key") or parent.get("key") or data.get("parentItem")
-        source_path = f"knowledge/notes/{note_slug(title)}-{note_key}.md"
         lines = [
             "---",
             "pageType: synthesis",
@@ -297,7 +296,7 @@ class ZoteroNotes:
             lines.append(f"zotero_parent_type: {item_kind(parent.get('itemType'))}")
         if parent_key:
             lines.extend(["zotero_refs:", f"  - key: {parent_key}", "    role: primary"])
-        lines.extend(["sources:", f"  - {source_path}", "---", "", f"# {title}", ""])
+        lines.extend(["---", "", f"# {title}", ""])
         lines.append(self.html_to_markdown(data.get("note", "")).strip())
         lines.append("")
         return "\n".join(lines)
