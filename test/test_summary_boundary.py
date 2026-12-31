@@ -1,0 +1,291 @@
+"""核对模型响应与传入模型的唯一来源证据。"""
+
+import io
+import json
+import os
+from pathlib import Path
+import sys
+from unittest.mock import patch
+from urllib.error import HTTPError
+
+import pytest
+
+sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
+
+from researcher.extensions import deepseek
+from researcher.extensions.summarize import Summarizer
+from researcher.extensions.zotero.items import ZoteroItems
+from researcher.main import execute
+from researcher.reading import pdf
+from researcher.wiki.query import list_sources
+
+
+def test_model_json_boundary():
+    from researcher.extensions.deepseek import parse_summary
+
+    response = {"choices": [{"message": {"content": '{"one_sentence_summary":" 摘要 ","key_points":[" 证据 "]}'}}]}
+    assert parse_summary(response) == ("摘要", ["证据"])
+    with pytest.raises(RuntimeError, match="empty JSON"):
+        parse_summary({"choices": []})
+
+
+_SETTINGS = {"model": "example-model", "api_key": "test-key"}
+_TEXT = (
+    "This study examined memory performance in two groups of students during a reading task. "
+    "Participants completed an initial assessment before writing a short description of each story. "
+    "The results showed consistent patterns across the groups. "
+    "The findings support an association between reading time and recall accuracy."
+)
+_COMPANION = "raw/study-zotero-fulltext.txt"
+_FAILED = {"success": False, "error": "无法读取 PDF"}
+_READABLE = {"success": True, "page_texts": ["Introduction\nThis page provides background and discusses related work."]}
+
+
+def _bind(root, page, raw_path, *, key="ABCDEFGH"):
+    source = root / "sources" / page
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(
+        "---\ntitle: Test study\npageType: source\nid: source.study\nzotero_type: review\n"
+        f"zotero_item_key: {key}\nraw_path: {raw_path}\n---\n", encoding="utf-8"
+    )
+
+
+def _text(root, path, abstract):
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(f"Abstract\n{abstract}\nKeywords: study\n", encoding="utf-8")
+
+
+def _run(root, zotero="", explicit=None):
+    item = {
+        "key": "ABCDEFGH",
+        "data": {"title": "Test study", "itemType": "journalArticle", "abstractNote": zotero},
+    }
+    with (
+        patch.object(ZoteroItems, "zotero_item", return_value=item),
+        patch.object(ZoteroItems, "pdf", return_value=None),
+        patch.object(deepseek, "generate", return_value={"one_sentence_summary": "摘要", "key_points": []}) as model,
+    ):
+        result = Summarizer({"wiki_root": root, "summarize": _SETTINGS}).summarize("ABCDEFGH", abstract=explicit)
+    return result, model
+
+
+def _bad_text(root, *, companion=True):
+    _text(root, _COMPANION, _TEXT.replace("memory", "m e m o r y"))
+    if companion:
+        (root / "raw/study.pdf").write_bytes(b"fixture")
+    _bind(root, "study.md", "raw/study.pdf" if companion else _COMPANION)
+
+
+@pytest.mark.parametrize("extracted", [None, _FAILED, _READABLE], ids=["direct", "pdf-failed", "pdf-readable"])
+def test_corrupt_text_is_rejected_with_its_path(tmp_path, extracted):
+    _bad_text(tmp_path, companion=extracted is not None)
+    with patch.object(pdf, "extract_pdf", return_value=extracted) as extract:
+        result, model = _run(tmp_path)
+    model.assert_not_called()
+    assert not result["success"] and result["abstract"] is None
+    assert result["abstract_source"] is None
+    assert result["source_abstract_ocr_corrupted"]
+    assert result["abstract_evidence_path"] == _COMPANION
+    assert any(isinstance(error, dict) and error["code"] == "source-abstract-ocr-corrupted"
+               for error in result["errors"])
+    assert extract.call_count == int(extracted is not None)
+
+
+@pytest.mark.parametrize("extracted", [_FAILED, _READABLE], ids=["pdf-failed", "pdf-readable"])
+def test_corrupt_companion_does_not_hide_clean_second_file(tmp_path, extracted):
+    _bad_text(tmp_path)
+    second = "raw/papers/study-zotero-fulltext.txt"
+    _text(tmp_path, second, _TEXT)
+    with patch.object(pdf, "extract_pdf", return_value=extracted) as extract:
+        result, model = _run(tmp_path)
+    assert result["success"] and result["abstract"] == _TEXT
+    assert result["abstract_source"] == "source_text_abstract"
+    assert result["abstract_evidence_path"] == second
+    assert result["yaml"]["raw_path"] == "raw/study.pdf"
+    model.assert_called_once_with(_TEXT, _SETTINGS)
+    extract.assert_called_once()
+
+
+@pytest.mark.parametrize("extracted", [_FAILED, _READABLE], ids=["pdf-failed", "pdf-readable"])
+def test_corrupt_companion_cannot_replace_brief_zotero_abstract(tmp_path, extracted):
+    _bad_text(tmp_path)
+    short = "Reading time was associated with recall accuracy."
+    with patch.object(pdf, "extract_pdf", return_value=extracted) as extract:
+        result, model = _run(tmp_path, zotero=short)
+    assert result["success"] and result["abstract"] == short
+    assert result["abstract_source"] == "zotero_abstract"
+    assert result["abstract_evidence_path"] is None
+    assert result["source_abstract_ocr_corrupted"] and not result["zotero_abstract_incomplete_vs_source"]
+    model.assert_called_once_with(short, _SETTINGS)
+    extract.assert_called_once()
+
+
+def test_explicit_abstract_skips_bound_file(tmp_path):
+    _bad_text(tmp_path)
+    with patch.object(pdf, "extract_pdf") as extract:
+        result, model = _run(tmp_path, zotero="Zotero description.", explicit="Verified description.")
+    assert result["abstract_source"] == "argument_abstract"
+    model.assert_called_once_with("Verified description.", _SETTINGS)
+    extract.assert_not_called()
+
+
+def test_unique_nested_binding_supplies_both_metadata_and_evidence(tmp_path):
+    _bind(tmp_path, "topic/study.md", _COMPANION, key="abcdefgh")
+    _text(tmp_path, _COMPANION, _TEXT)
+    assert list_sources(tmp_path) == []
+    result, model = _run(tmp_path)
+    assert result["success"] and result["abstract_evidence_path"] == _COMPANION
+    assert result["yaml"]["id"] == "source.study" and result["yaml"]["zotero_type"] == "review"
+    model.assert_called_once_with(_TEXT, _SETTINGS)
+
+
+def test_duplicate_binding_across_directories_skips_all_bound_evidence(tmp_path):
+    _bind(tmp_path, "study.md", _COMPANION)
+    _bind(tmp_path, "topic/other.md", "raw/other.txt", key="abcdefgh")
+    _text(tmp_path, _COMPANION, _TEXT)
+    assert [row["file"] for row in list_sources(tmp_path)] == ["study.md"]
+    result, model = _run(tmp_path)
+    model.assert_not_called()
+    assert not result["success"] and result["abstract"] is None
+    assert result["abstract_evidence_path"] is None and result["abstract_source"] is None
+    assert "raw_path" not in result["yaml"] and result["yaml"]["id"] != "source.study"
+
+
+@pytest.mark.parametrize("status", [401, 402, 403, 429])
+def test_http_denial_is_not_retried(status):
+    error = HTTPError("https://example.test", status, "private", {}, None)
+    with patch("researcher.extensions.deepseek.open_service", side_effect=error) as request:
+        with pytest.raises(RuntimeError, match=f"HTTP {status}") as failure:
+            deepseek.generate(_TEXT, _SETTINGS)
+    assert "private" not in str(failure.value)
+    request.assert_called_once()
+
+
+@pytest.mark.parametrize("body", [
+    {"error": {"code": "insufficient_balance", "message": "private"}},
+    {"code": 402, "message": "private", "choices": []},
+    {"choices": [{"finish_reason": "content_filter", "message": {"content": ""}}]},
+    {"choices": [{"message": {"refusal": "private", "content": ""}}]},
+])
+def test_service_rejection_is_not_an_empty_response(body):
+    with patch("researcher.extensions.deepseek.open_service") as request:
+        request.return_value.__enter__.return_value.read.return_value = json.dumps(body).encode()
+        with pytest.raises(RuntimeError) as failure:
+            deepseek.generate(_TEXT, _SETTINGS)
+    assert "private" not in str(failure.value)
+    request.assert_called_once()
+
+
+@pytest.mark.parametrize("length", [80, 81])
+def test_summary_hard_limit_counts_only_non_whitespace(length):
+    summary = " \n".join("字" * length)
+    content = json.dumps({"one_sentence_summary": summary, "key_points": ["证据"]})
+    response = {"choices": [{"message": {"content": content}}]}
+    with patch.object(deepseek, "_completion", return_value=response) as request:
+        if length == 80:
+            assert deepseek.generate(_TEXT, _SETTINGS)["one_sentence_summary"] == summary
+            request.assert_called_once()
+        else:
+            with pytest.raises(RuntimeError, match="last candidate: 81 characters"):
+                deepseek.generate(_TEXT, _SETTINGS)
+            assert request.call_count == 7
+
+
+@pytest.mark.parametrize("reference_size, reference_sentences, size, sentences, use_file", [
+    (180, 2, 360, 4, True),
+    (181, 2, 362, 4, False),
+    (180, 3, 360, 5, False),
+    (180, 2, 359, 4, False),
+    (180, 2, 360, 3, False),
+    (70, 1, 160, 3, True),
+    (70, 1, 159, 3, False),
+])
+def test_replacement_thresholds(tmp_path, reference_size, reference_sentences, size, sentences, use_file):
+    def paragraph(length, count):
+        prefix = "资料。 " * (count - 1)
+        return prefix + "文" * (length - len(prefix) - 1) + "。"
+
+    reference = paragraph(reference_size, reference_sentences)
+    bound = paragraph(size, sentences)
+    candidate = {"abstract": bound, "path": _COMPANION, "source_type": "text"}
+    with patch.object(Summarizer, "_bound_source_abstract", return_value=candidate) as read:
+        result, model = _run(tmp_path, zotero=reference)
+    assert read.call_count == int(reference_size <= 180 and reference_sentences <= 2)
+    assert result["zotero_abstract_incomplete_vs_source"] is use_file
+    assert result["abstract_evidence_path"] == (_COMPANION if use_file else None)
+    model.assert_called_once_with(bound if use_file else reference, _SETTINGS)
+
+
+@pytest.mark.parametrize("path", ["raw/../other.txt", "sources/other.txt", "../other.txt"])
+def test_nested_binding_cannot_read_outside_raw(tmp_path, path):
+    _bind(tmp_path, "topic/study.md", path)
+    _text(tmp_path, "other.txt", _TEXT)
+    with patch("researcher.extensions.summarize.text_file_abstract") as read:
+        result, model = _run(tmp_path)
+    assert not result["success"] and result["abstract"] is None
+    assert "raw_path" not in result["yaml"]
+    read.assert_not_called()
+    model.assert_not_called()
+
+
+def _execute(root, item, *args):
+    cfg = {
+        "manage": {"wiki_root": str(root), "zotero": {"library_id": "123", "api_key": "item-key-fixture"}},
+        "summarize": _SETTINGS,
+    }
+    response = {"choices": [{"message": {"content": '{"one_sentence_summary":"研究结论。","key_points":["证据"]}'}}]}
+    with (
+        patch("researcher.extensions.zotero.client.open_service",
+              side_effect=[io.BytesIO(json.dumps(item).encode()), io.BytesIO(b"[]")]) as zotero,
+        patch.object(deepseek, "open_service", return_value=io.BytesIO(json.dumps(response).encode())) as model,
+    ):
+        code, result = execute(["manage", "summarize", "--item-key", "ABCD1234", *args], cfg=cfg)
+    return code, result, zotero, model
+
+
+@pytest.mark.parametrize("outer, inner", [
+    ({"key": "EFGH5678"}, {"key": "EFGH5678"}),
+    ({"key": "EFGH5678"}, {}),
+    ({}, {"key": "EFGH5678"}),
+    ({"deleted": True}, {}),
+    ({}, {"deleted": True}),
+    ({"parentItem": "EFGH5678"}, {}),
+    ({}, {"parentItem": "EFGH5678"}),
+])
+def test_invalid_zotero_identity_skips_attachments_and_model(tmp_path, outer, inner):
+    data = {"key": "ABCD1234", "itemType": "journalArticle", "title": "Private article", "abstractNote": _TEXT}
+    item = {"key": "ABCD1234", "data": data | inner} | outer
+    code, result, zotero, model = _execute(tmp_path, item)
+    model.assert_not_called()
+    zotero.assert_called_once()
+    assert code == 1 and not result["success"]
+    assert result["item_key"] == "ABCD1234"
+    assert "Private article" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("origin", [None, "source_text_abstract", "argument_abstract"])
+def test_corrupt_zotero_spacing_never_reaches_model(tmp_path, origin):
+    damaged = _TEXT.replace("writing", "w r i t i n g")
+    item = {"key": "ABCD1234", "data": {"itemType": "journalArticle", "title": "Study", "abstractNote": damaged}}
+    if origin:
+        _bind(tmp_path, "study.md", _COMPANION, key="ABCD1234")
+        _text(tmp_path, _COMPANION, _TEXT)
+    explicit = "Explicit verified description."
+    args = ["--abstract", explicit] if origin == "argument_abstract" else []
+    code, result, zotero, model = _execute(tmp_path, item, *args)
+    assert result["zotero_abstract_ocr_corrupted"]
+    assert result["abstract_source"] == origin
+    assert zotero.call_count == 2
+    if origin is None:
+        assert code == 1 and result["abstract"] is None
+        assert any(isinstance(error, dict) and error["code"] == "zotero-abstract-ocr-corrupted"
+                   for error in result["errors"])
+        model.assert_not_called()
+    else:
+        expected = explicit if args else _TEXT
+        assert code == 0 and result["abstract"] == expected
+        assert result["abstract_evidence_path"] == (None if args else _COMPANION)
+        model.assert_called_once()
+        prompt = json.loads(model.call_args.args[0].data)["messages"][-1]["content"]
+        assert expected in prompt and damaged not in prompt

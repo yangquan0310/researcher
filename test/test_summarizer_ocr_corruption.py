@@ -7,11 +7,12 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
+from researcher.extensions import deepseek
+from researcher.extensions.summarize import Summarizer
 from researcher.extensions.zotero.items import ZoteroItems
 from researcher.reading import pdf
 from researcher.reading.abstract import select_pdf_abstract_candidate_pair
 from researcher.reading.quality import abstract_appears_ocr_corrupted, repair_pdf_glyph_artifacts
-from researcher.summarize.summarizer import Summarizer
 
 
 CORRUPTED_ABSTRACT = (
@@ -28,7 +29,7 @@ SOURCE_ABSTRACT = (
 
 class SummarizerOcrCorruptionTests(unittest.TestCase):
     def setUp(self):
-        self.summarizer = Summarizer({})
+        self.summarizer = Summarizer({"wiki_root": self.enterContext(tempfile.TemporaryDirectory())})
         self.item = {
             "key": "ABCDEFGH",
             "data": {
@@ -52,7 +53,7 @@ class SummarizerOcrCorruptionTests(unittest.TestCase):
                 patch.object(ZoteroItems, "pdf", return_value=None), \
                 patch.object(self.summarizer, "_bound_source_abstract", return_value=evidence), \
                 patch.object(self.summarizer, "_yaml", return_value={"zotero_item_key": "ABCDEFGH"}), \
-                patch.object(self.summarizer, "_call_deepseek", return_value={
+                patch.object(deepseek, "generate", return_value={
                     "one_sentence_summary": "量表与身份状态及人格测量呈理论预期的关联。",
                     "key_points": ["研究检验身份风格量表的效度。"],
                 }) as model:
@@ -136,7 +137,7 @@ class SummarizerOcrCorruptionTests(unittest.TestCase):
             }
             ocr = {"success": True, "image_ocr": [{"text": clean}]}
             with patch.object(pdf, "extract_pdf", side_effect=[extracted, ocr]) as extract:
-                result = summarizer._bound_source_abstract("ABCDEFGH")
+                result = summarizer._bound_source_abstract(summarizer._unique_source("ABCDEFGH"))
 
         self.assertEqual(extract.call_count, 2)
         self.assertTrue(extract.call_args_list[1].kwargs["ocr"])
@@ -153,7 +154,7 @@ class SummarizerOcrCorruptionTests(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertTrue(result["source_abstract_ocr_corrupted"])
         self.assertEqual(result["abstract_source"], "zotero_abstract")
-        model.assert_called_once_with(SOURCE_ABSTRACT)
+        model.assert_called_once_with(SOURCE_ABSTRACT, {})
 
     def test_rejects_corrupted_source_abstract_without_clean_fallback(self):
         corrupted_source = (
@@ -206,7 +207,7 @@ class SummarizerOcrCorruptionTests(unittest.TestCase):
         self.assertTrue(result["zotero_abstract_ocr_corrupted"])
         self.assertEqual(result["abstract_source"], "source_pdf_abstract")
         self.assertEqual(result["abstract"], SOURCE_ABSTRACT)
-        model.assert_called_once_with(SOURCE_ABSTRACT)
+        model.assert_called_once_with(SOURCE_ABSTRACT, {})
 
 
 if __name__ == "__main__":

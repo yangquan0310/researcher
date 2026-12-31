@@ -473,6 +473,58 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertEqual(payload["creators"][-1]["lastName"], "Wang")
             self.assertEqual(payload["creators"][-1]["firstName"], "Jiayi")
 
+    def test_publish_checks_bound_item_before_search_or_creation(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.prepare_wiki(root)
+        source = root / "sources" / "example.md"
+        source.write_text(
+            "---\ntitle: Example\npageType: source\nid: source.example\nzotero_item_key: ABCD1234\n"
+            "zotero_type: paper\nzotero_doi: 10.1234/example\n---\n", encoding="utf-8",
+        )
+        original = source.read_bytes()
+        ris = root / "example.ris"
+        ris.write_text("TY  - JOUR\nTI  - Example\nDO  - 10.1234/example\nER  -\n", encoding="utf-8")
+        command = ["manage", "publish", "--source-file", "sources/example.md", "--ris", str(ris)]
+        cfg = {"wiki_root": str(root), "zotero": {"library_id": "123", "api_key": "item-key-fixture"}}
+        cases = [
+            ("wrong-key", BytesIO(b'{"key":"EFGH5678","data":{"title":"private","itemType":"book"}}')),
+            ("different-keys", BytesIO(b'{"key":"ABCD1234","data":{"key":"EFGH5678","itemType":"book"}}')),
+            ("deleted", BytesIO(b'{"key":"ABCD1234","deleted":true,"data":{"itemType":"book"}}')),
+            ("child", BytesIO(b'{"key":"ABCD1234","data":{"parentItem":"EFGH5678","itemType":"book"}}')),
+            ("denied", HTTPError("https://example.test", 401, "private", {}, None)),
+            ("failed", HTTPError("https://example.test", 500, "private", {}, None)),
+            ("unavailable", HTTPError("https://example.test", 503, "private", {}, None)),
+            ("missing", HTTPError("https://example.test", 404, "private", {}, None)),
+        ]
+        for case, response in cases:
+            with (
+                self.subTest(case=case),
+                patch("researcher.extensions.zotero.client.open_service", side_effect=[response]) as fetch,
+                patch.object(ZoteroItems, "_find_duplicate_item", return_value=None) as search,
+                patch.object(ZoteroItems, "zotero_create_item", return_value={}) as create,
+            ):
+                code, result = cli.execute(command if case == "missing" else [*command, "--yes"], cfg=cfg)
+                fetch.assert_called_once()
+                create.assert_not_called()
+                self.assertEqual(source.read_bytes(), original)
+                self.assertNotIn("private", str(result))
+                if case == "missing":
+                    self.assertEqual(code, 0)
+                    self.assertTrue(result["dry_run"])
+                    search.assert_called_once()
+                else:
+                    self.assertEqual(code, 1)
+                    search.assert_not_called()
+
+    def test_strict_item_lookup_still_ignores_empty_and_attachment_results(self):
+        client = Mock(spec=ZoteroClient)
+        client.zotero_web_get.side_effect = [
+            {}, {"key": "ABCD1234", "data": {"itemType": "attachment", "parentItem": "EFGH5678"}},
+        ]
+        items = ZoteroItems(Path(self.enterContext(tempfile.TemporaryDirectory())), client)
+        self.assertIsNone(items.zotero_item("ABCD1234", strict=True))
+        self.assertIsNone(items.zotero_item("ABCD1234", strict=True))
+
     def test_publish_duplicate_check_uses_exact_identifier_search(self):
         with tempfile.TemporaryDirectory() as temp:
             items = self.zotero_items(Path(temp))
@@ -1297,10 +1349,10 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertNotIn("--regex", manage_action.choices["query"]._option_string_actions)
         self.assertNotIn("index", manage_action.choices)
 
-    @patch("researcher.summarize.summarizer.ZoteroItems")
-    @patch("researcher.summarize.summarizer.Summarizer._call_deepseek")
+    @patch("researcher.extensions.summarize.ZoteroItems")
+    @patch("researcher.extensions.deepseek.generate")
     def test_summarize_returns_zotero_bibliography_and_deepseek_json(self, call_deepseek, items_class):
-        from researcher.summarize import Summarizer
+        from researcher.extensions.summarize import Summarizer
 
         items = items_class.return_value
         root = self.enterContext(tempfile.TemporaryDirectory())
@@ -1342,10 +1394,10 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertEqual(len(result["key_points"]), 2)
         call_deepseek.assert_called_once()
 
-    @patch("researcher.summarize.summarizer.ZoteroItems")
-    @patch("researcher.summarize.summarizer.Summarizer._call_deepseek")
+    @patch("researcher.extensions.summarize.ZoteroItems")
+    @patch("researcher.extensions.deepseek.generate")
     def test_summarize_rejects_unsupported_zotero_item_type(self, call_deepseek, items_class):
-        from researcher.summarize import Summarizer
+        from researcher.extensions.summarize import Summarizer
 
         items = items_class.return_value
         items.zotero_item.return_value = {

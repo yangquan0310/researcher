@@ -18,6 +18,8 @@ sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).
 
 from researcher import download
 from researcher.download import _OriginScopedRefererRedirectHandler, download_url
+from researcher.extensions import deepseek
+from researcher.extensions.summarize import Summarizer
 from researcher.extensions.webdav import WebDAV
 from researcher.extensions.zotero.attachments import ZoteroAttachments
 from researcher.extensions.zotero.bindings import Bindings
@@ -27,7 +29,6 @@ from researcher.extensions.zotero.property_sync import ItemPropertySync
 from researcher.paths import wiki_path, wiki_root
 from researcher.search.arxiv import ArxivSearcher
 from researcher.search.semantic_scholar import SemanticScholarSearcher
-from researcher.summarize.summarizer import Summarizer
 from researcher.transport import ServiceConfigurationError, open_service
 from researcher.wiki import query, validation
 
@@ -119,7 +120,7 @@ def test_private_response_never_echoed(cfg):
     cases = [
         ("researcher.extensions.zotero.client", lambda: ZoteroClient(cfg["zotero"]).zotero_web_get("/items")),
         ("researcher.extensions.webdav", lambda: WebDAV(cfg["webdav"]).get("demo.zip")),
-        ("researcher.summarize.summarizer", lambda: Summarizer._deepseek_completion("https://service.example", "fake", 10, {})),
+        ("researcher.extensions.deepseek", lambda: deepseek._completion("https://service.example", "fake", 10, {})),
     ]
     for module, invoke in cases:
         error = urllib.error.HTTPError("https://service.example/?private", 403, "private", {}, io.BytesIO(b"private"))
@@ -227,7 +228,8 @@ def test_raw_reference_and_markdown_links(cfg, tmp_path):
     for link in ("../../outside.txt", "..%2F..%2Foutside.txt", "../raw/file.txt", "file:///outside.txt"):
         assert not validation._link_target_exists(root, "sources/page.md", link, set(), wikilink=False)
     with pytest.raises(ValueError, match="硬链接"):
-        Summarizer(cfg)._bound_source_abstract("ABCDEFGH")
+        summarizer = Summarizer(cfg)
+        summarizer._bound_source_abstract(summarizer._unique_source("ABCDEFGH"))
 
 
 def test_validate_checks_root_and_comparison_wiki(cfg, tmp_path):

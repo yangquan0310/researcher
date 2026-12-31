@@ -9,6 +9,8 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
+from researcher.extensions import deepseek
+from researcher.extensions.summarize import Summarizer
 from researcher.extensions.zotero.bindings import Bindings
 from researcher.extensions.zotero.client import ZoteroClient
 from researcher.extensions.zotero.items import ZoteroItems, item_kind
@@ -18,7 +20,6 @@ from researcher.reading import layout, pdf
 from researcher.reading.abstract import abstract_section
 from researcher.reading.quality import abstract_appears_truncated, is_non_substantive_abstract
 from researcher.reading.text import unlabelled_text_front_page_abstract
-from researcher.summarize.summarizer import Summarizer
 
 
 class DeprecatedSourceIdsTests(unittest.TestCase):
@@ -26,6 +27,11 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
         self.cfg = {"wiki_root": self.temp_dir.name}
+
+    def _bound_abstract(self):
+        summarizer = Summarizer(self.cfg)
+        source = summarizer._unique_source("ABCDEFGH")
+        return summarizer._bound_source_abstract(source)
 
     def test_thesis_bibliography_uses_university_and_thesis_type(self):
         result = Summarizer(self.cfg)._bibliography({
@@ -57,55 +63,55 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
 
     def test_summarize_english_prose_detector_allows_names_and_acronyms(self):
         self.assertTrue(
-            Summarizer._has_untranslated_english_prose(
+            deepseek._has_untranslated_english_prose(
                 ["这些发现 largely 忽略了常规做法。"]
             )
         )
         self.assertFalse(
-            Summarizer._has_untranslated_english_prose(
+            deepseek._has_untranslated_english_prose(
                 ["Loewenstein 与 Prelec 提出的 ACT-R 模型支持该解释。"]
             )
         )
 
     def test_summarize_english_prose_detector_allows_n_back_identifier(self):
         self.assertFalse(
-            Summarizer._has_untranslated_english_prose(
+            deepseek._has_untranslated_english_prose(
                 ["研究采用N-back范式，并报告ERP指标。"]
             )
         )
         self.assertFalse(
-            Summarizer._has_untranslated_english_prose(
+            deepseek._has_untranslated_english_prose(
                 ["该任务采用N–back范式，结合ERP评估工作记忆。"]
             )
         )
         self.assertTrue(
-            Summarizer._has_untranslated_english_prose(
+            deepseek._has_untranslated_english_prose(
                 ["研究采用N-back task并报告结果。"]
             )
         )
 
     def test_summarize_does_not_retry_chinese_result_for_n_back_false_positive(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         response = self._deepseek_http_response(
             "研究采用N-back范式，发现工作记忆表现存在组间差异。",
             ["N-back任务中的P2与N2指标呈现组间差异。"],
         )
 
-        with patch("researcher.summarize.summarizer.open_service", return_value=response) as complete:
-            result = summarizer._call_deepseek("已核验摘要")
+        with patch("researcher.extensions.deepseek.open_service", return_value=response) as complete:
+            result = deepseek.generate("已核验摘要", settings)
 
         self.assertEqual(complete.call_count, 1)
         self.assertIn("N-back", result["one_sentence_summary"])
 
     def test_summarize_retries_once_to_correct_english_prose(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         responses = [
             self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"]),
             self._deepseek_http_response("研究总体支持该结论。", ["该结果总体稳健。"]),
         ]
 
-        with patch("researcher.summarize.summarizer.open_service", side_effect=responses) as complete:
-            result = summarizer._call_deepseek("已核验摘要")
+        with patch("researcher.extensions.deepseek.open_service", side_effect=responses) as complete:
+            result = deepseek.generate("已核验摘要", settings)
 
         self.assertEqual(complete.call_count, 2)
         self.assertEqual(result["one_sentence_summary"], "研究总体支持该结论。")
@@ -117,43 +123,43 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertIn("保留", retry_prompt)
 
     def test_summarize_retries_twice_when_first_language_correction_fails(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         responses = [
             self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"]),
             self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"]),
             self._deepseek_http_response("研究总体支持该结论。", ["该结果总体稳健。"]),
         ]
 
-        with patch("researcher.summarize.summarizer.open_service", side_effect=responses) as complete:
-            result = summarizer._call_deepseek("已核验摘要")
+        with patch("researcher.extensions.deepseek.open_service", side_effect=responses) as complete:
+            result = deepseek.generate("已核验摘要", settings)
 
         self.assertEqual(complete.call_count, 3)
         self.assertEqual(result["one_sentence_summary"], "研究总体支持该结论。")
         self.assertEqual(result["key_points"], ["该结果总体稳健。"])
 
     def test_summarize_rejects_english_prose_after_two_retries(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         response = self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"])
 
         with patch(
-            "researcher.summarize.summarizer.open_service",
+            "researcher.extensions.deepseek.open_service",
             side_effect=[response, response, response, response, response, response],
         ) as complete:
             with self.assertRaisesRegex(RuntimeError, "after two regular, one final, one evidence-grounded, and one translation-only language retry; detected words: largely"):
-                summarizer._call_deepseek("已核验摘要")
+                deepseek.generate("已核验摘要", settings)
 
         self.assertEqual(complete.call_count, 6)
 
     def test_summarize_uses_dedicated_translation_fallback_after_language_retries(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         untranslated = self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"])
         translated = self._deepseek_http_response("研究总体支持该结论。", ["该结果总体稳健。"])
 
         with patch(
-            "researcher.summarize.summarizer.open_service",
+            "researcher.extensions.deepseek.open_service",
             side_effect=[untranslated, untranslated, untranslated, untranslated, untranslated, translated],
         ) as complete:
-            result = summarizer._call_deepseek("已核验摘要")
+            result = deepseek.generate("已核验摘要", settings)
 
         self.assertEqual(complete.call_count, 6)
         self.assertEqual(result["one_sentence_summary"], "研究总体支持该结论。")
@@ -165,15 +171,15 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertNotIn("原始摘要（唯一事实依据）", fallback_prompt)
 
     def test_summarize_uses_final_language_only_retry_after_regular_retries(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         untranslated = self._deepseek_http_response("研究 largely 支持该结论。", ["该结果 largely 稳健。"])
         translated = self._deepseek_http_response("研究总体支持该结论。", ["该结果总体稳健。"])
 
         with patch(
-            "researcher.summarize.summarizer.open_service",
+            "researcher.extensions.deepseek.open_service",
             side_effect=[untranslated, untranslated, untranslated, translated],
         ) as complete:
-            result = summarizer._call_deepseek("已核验摘要")
+            result = deepseek.generate("已核验摘要", settings)
 
         self.assertEqual(complete.call_count, 4)
         self.assertEqual(result["one_sentence_summary"], "研究总体支持该结论。")
@@ -193,7 +199,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         }
         bibliography = summarizer._bibliography(item)
 
-        result = summarizer._yaml(item, bibliography, {"key": "ATTACH01"})
+        result = summarizer._yaml(item, bibliography, {"key": "ATTACH01"}, None)
 
         self.assertNotIn("sourceIds", result)
         self.assertEqual(
@@ -217,7 +223,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "data": {"title": "Test article", "itemType": "journalArticle", "creators": []},
             "identifiers": {"doi": "10.1234/example"},
         }
-        result = summarizer._yaml(item, summarizer._bibliography(item), None)
+        source = summarizer._unique_source(item["key"])
+        result = summarizer._yaml(item, summarizer._bibliography(item), None, source)
 
         self.assertEqual(result["zotero_type"], "review")
 
@@ -240,7 +247,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "identifiers": {"doi": "10.1234/example"},
         }
 
-        result = summarizer._yaml(item, summarizer._bibliography(item), None)
+        source = summarizer._unique_source(item["key"])
+        result = summarizer._yaml(item, summarizer._bibliography(item), None, source)
 
         self.assertEqual(result["id"], "source.stable-id")
         self.assertEqual(result["createdAt"], "2024-01-02T03:04:05+08:00")
@@ -267,7 +275,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "identifiers": {"doi": "10.1234/example"},
         }
 
-        result = summarizer._yaml(item, summarizer._bibliography(item), None)
+        source = summarizer._unique_source(item["key"])
+        result = summarizer._yaml(item, summarizer._bibliography(item), None, source)
 
         self.assertEqual(result["zotero_type"], "paper")
 
@@ -307,7 +316,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         with patch.object(ZoteroItems, "zotero_item", return_value=item), \
                 patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(pdf, "extract_pdf", return_value=extracted), \
-                patch.object(summarizer, "_call_deepseek", return_value=generated):
+                patch.object(deepseek, "generate", return_value=generated):
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertTrue(result["success"])
@@ -358,7 +367,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         with patch.object(ZoteroItems, "zotero_item", return_value=item), \
                 patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(pdf, "extract_pdf", return_value=extracted), \
-                patch.object(summarizer, "_call_deepseek", return_value=generated):
+                patch.object(deepseek, "generate", return_value=generated):
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertTrue(result["success"])
@@ -399,7 +408,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         generated = {"one_sentence_summary": "文章归纳两类阅读眼动指标。", "key_points": ["指标分为时间与空间维度。"]}
         with patch.object(ZoteroItems, "zotero_item", return_value=item), \
                 patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
-                patch.object(Summarizer, "_call_deepseek", return_value=generated):
+                patch.object(deepseek, "generate", return_value=generated):
             result = Summarizer(self.cfg).summarize("ABCDEFGH")
 
         self.assertTrue(result["success"])
@@ -421,7 +430,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "zotero_item_key: ABCDEFGH\nraw_path: raw/papers/test.txt\n---\n",
             encoding="utf-8",
         )
-        result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
+        result = self._bound_abstract()
 
         self.assertEqual(result["error_code"], "source-text-abstract-not-found")
         self.assertIsNone(result["abstract"])
@@ -449,7 +458,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         empty_pdf_text = {"success": True, "page_texts": [""], "layout_page_texts": []}
 
         with patch.object(pdf, "extract_pdf", return_value=empty_pdf_text) as extract_pdf:
-            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
+            result = self._bound_abstract()
 
         self.assertEqual(result["source_type"], "text")
         self.assertEqual(result["path"], "raw/test-zotero-fulltext.txt")
@@ -479,7 +488,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         empty_pdf_text = {"success": True, "page_texts": [""], "layout_page_texts": []}
 
         with patch.object(pdf, "extract_pdf", return_value=empty_pdf_text):
-            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
+            result = self._bound_abstract()
 
         self.assertEqual(result["source_type"], "text")
         self.assertEqual(result["path"], "raw/papers/test-zotero-fulltext.txt")
@@ -498,7 +507,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         )
         failure = {"success": False, "error": "PDF 读取失败"}
         with patch.object(pdf, "extract_pdf", return_value=failure) as extract:
-            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
+            result = self._bound_abstract()
         extract.assert_called_once_with(str(path), max_pages=12)
         self.assertEqual(result["error_code"], "source-pdf-extraction-failed")
         self.assertEqual(result["error"], failure["error"])
@@ -512,7 +521,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             f"摘要\n{abstract}\n关键词：阅读", encoding="utf-8"
         )
         with patch.object(pdf, "extract_pdf", return_value=failure) as extract:
-            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
+            result = self._bound_abstract()
         extract.assert_called_once_with(str(path), max_pages=12)
         self.assertEqual(result["abstract"], abstract)
         self.assertEqual(result["source_type"], "text")
@@ -550,7 +559,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         empty_pdf_text = {"success": True, "page_texts": [""], "layout_page_texts": []}
 
         with patch.object(pdf, "extract_pdf", return_value=empty_pdf_text) as extract_pdf:
-            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
+            result = self._bound_abstract()
 
         self.assertEqual(result["source_type"], "text")
         self.assertEqual(result["path"], "raw/papers/test-zotero-fulltext.txt")
@@ -587,15 +596,15 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         with patch.object(ZoteroItems, "zotero_item", return_value=item), \
                 patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(pdf, "extract_pdf", return_value=extracted), \
-                patch.object(summarizer := Summarizer(self.cfg), "_call_deepseek", return_value=generated) as call_deepseek:
-            result = summarizer.summarize("ABCDEFGH")
+                patch.object(deepseek, "generate", return_value=generated) as call_deepseek:
+            result = Summarizer(self.cfg).summarize("ABCDEFGH")
 
         self.assertTrue(result["success"])
         self.assertEqual(result["abstract_source"], "source_pdf_abstract")
         self.assertEqual(result["abstract"], "The complete abstract contains two sentences. It reports the main finding.")
         self.assertEqual(result["zotero_abstract"], zotero_abstract)
         self.assertTrue(result["zotero_abstract_truncated"])
-        call_deepseek.assert_called_once_with(result["abstract"])
+        call_deepseek.assert_called_once_with(result["abstract"], {})
 
     def test_summarize_prefers_materially_richer_bound_abstract_to_brief_zotero_abstract(self):
         sources_dir = Path(self.temp_dir.name) / "sources"
@@ -637,7 +646,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         with patch.object(ZoteroItems, "zotero_item", return_value=item), \
                 patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(pdf, "extract_pdf", return_value=extracted) as extract_pdf, \
-                patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek:
+                patch.object(deepseek, "generate", return_value=generated) as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertTrue(result["success"])
@@ -647,7 +656,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertTrue(result["zotero_abstract_incomplete_vs_source"])
         self.assertEqual(result["abstract_evidence_path"], "raw/papers/test.pdf")
         extract_pdf.assert_called_once()
-        call_deepseek.assert_called_once_with(source_abstract)
+        call_deepseek.assert_called_once_with(source_abstract, {})
 
     def test_summarize_extracts_structured_abstract_split_across_pdf_pages(self):
         sources_dir = Path(self.temp_dir.name) / "sources"
@@ -706,7 +715,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             patch.object(ZoteroItems, "zotero_item", return_value=item),
             patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}),
             patch.object(pdf, "extract_pdf", return_value=extracted),
-            patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek,
+            patch.object(deepseek, "generate", return_value=generated) as call_deepseek,
         ):
             result = summarizer.summarize("ABCDEFGH")
 
@@ -715,7 +724,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertEqual(result["abstract"], source_abstract)
         self.assertTrue(result["zotero_abstract_incomplete_vs_source"])
         self.assertEqual(result["abstract_evidence_path"], "raw/papers/test.pdf")
-        call_deepseek.assert_called_once_with(source_abstract)
+        call_deepseek.assert_called_once_with(source_abstract, {})
 
     def test_summarize_keeps_brief_zotero_abstract_without_richer_source_candidate(self):
         zotero_abstract = "Brief but valid abstract with one sentence."
@@ -733,7 +742,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         summarizer = Summarizer(self.cfg)
         with patch.object(ZoteroItems, "zotero_item", return_value=item), \
                 patch.object(ZoteroItems, "pdf", return_value=None), \
-                patch.object(summarizer, "_call_deepseek", return_value=generated):
+                patch.object(deepseek, "generate", return_value=generated):
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertTrue(result["success"])
@@ -769,7 +778,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         }
         with patch.object(ZoteroItems, "zotero_item", return_value=item), \
                 patch.object(ZoteroItems, "pdf", return_value=None), \
-                patch.object(summarizer, "_call_deepseek") as call_deepseek:
+                patch.object(deepseek, "generate") as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertFalse(result["success"])
@@ -792,7 +801,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
                 }
                 with patch.object(ZoteroItems, "zotero_item", return_value=item), \
                         patch.object(ZoteroItems, "pdf", return_value=None), \
-                        patch.object(summarizer, "_call_deepseek") as call_deepseek:
+                        patch.object(deepseek, "generate") as call_deepseek:
                     result = summarizer.summarize("ABCDEFGH")
 
                 self.assertFalse(result["success"])
@@ -813,7 +822,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         }
         with patch.object(ZoteroItems, "zotero_item", return_value=item), \
                 patch.object(ZoteroItems, "pdf", return_value=None), \
-                patch.object(summarizer, "_call_deepseek") as call_deepseek:
+                patch.object(deepseek, "generate") as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertFalse(result["success"])
@@ -871,14 +880,14 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
                     "path": "raw/papers/test.pdf",
                     "source_type": "pdf",
                 }), \
-                patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek:
+                patch.object(deepseek, "generate", return_value=generated) as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertTrue(result["success"])
         self.assertTrue(result["zotero_abstract_non_substantive"])
         self.assertEqual(result["abstract_source"], "source_pdf_abstract")
         self.assertEqual(result["abstract"], source_abstract)
-        call_deepseek.assert_called_once_with(source_abstract)
+        call_deepseek.assert_called_once_with(source_abstract, {})
 
     def test_summarize_uses_bound_abstract_instead_of_zotero_section_listing(self):
         summarizer = Summarizer(self.cfg)
@@ -901,14 +910,14 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
                     "path": "raw/papers/test.pdf",
                     "source_type": "pdf",
                 }), \
-                patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek:
+                patch.object(deepseek, "generate", return_value=generated) as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertTrue(result["success"])
         self.assertEqual(result["abstract_source"], "source_pdf_abstract")
         self.assertEqual(result["abstract"], source_abstract)
         self.assertTrue(result["zotero_abstract_non_substantive"])
-        call_deepseek.assert_called_once_with(source_abstract)
+        call_deepseek.assert_called_once_with(source_abstract, {})
 
     def test_short_chapter_title_fragment_is_non_substantive_and_allows_bound_pdf_fallback(self):
         summarizer = Summarizer(self.cfg)
@@ -934,14 +943,14 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
                     "path": "raw/books/chapter.pdf",
                     "source_type": "pdf",
                 }) as bound_abstract, \
-                patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek:
+                patch.object(deepseek, "generate", return_value=generated) as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertTrue(result["zotero_abstract_non_substantive"])
         self.assertEqual(result["abstract_source"], "source_pdf_abstract")
         self.assertEqual(result["abstract"], source_abstract)
         self.assertTrue(bound_abstract.call_args.kwargs["allow_unlabelled"])
-        call_deepseek.assert_called_once_with(source_abstract)
+        call_deepseek.assert_called_once_with(source_abstract, {})
 
     def test_short_chapter_title_fragment_never_generates_without_pdf_abstract(self):
         summarizer = Summarizer(self.cfg)
@@ -963,7 +972,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
                     "error": "未发现独立摘要段",
                     "error_code": "source-pdf-abstract-not-found",
                 }) as bound_abstract, \
-                patch.object(summarizer, "_call_deepseek") as call_deepseek:
+                patch.object(deepseek, "generate") as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertFalse(result["success"])
@@ -996,7 +1005,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
                     "error": "未发现摘要段",
                     "error_code": "source-pdf-abstract-not-found",
                 }), \
-                patch.object(summarizer, "_call_deepseek") as call_deepseek:
+                patch.object(deepseek, "generate") as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertFalse(result["success"])
@@ -1022,7 +1031,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         }
         with patch.object(ZoteroItems, "zotero_item", return_value=item), \
                 patch.object(ZoteroItems, "pdf", return_value=None), \
-                patch.object(summarizer, "_call_deepseek") as call_deepseek:
+                patch.object(deepseek, "generate") as call_deepseek:
             result = summarizer.summarize("G88KQEWR")
 
         self.assertFalse(result["success"])
@@ -1050,14 +1059,14 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
                     "path": "raw/papers/test.pdf",
                     "source_type": "pdf",
                 }), \
-                patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek:
+                patch.object(deepseek, "generate", return_value=generated) as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertTrue(result["success"])
         self.assertEqual(result["zotero_abstract"], None)
         self.assertEqual(result["abstract_source"], "source_pdf_abstract")
         self.assertEqual(result["abstract"], source_abstract)
-        call_deepseek.assert_called_once_with(source_abstract)
+        call_deepseek.assert_called_once_with(source_abstract, {})
 
     def test_summarize_rejects_null_sentinel_without_verified_fallback(self):
         summarizer = Summarizer(self.cfg)
@@ -1068,7 +1077,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         }
         with patch.object(ZoteroItems, "zotero_item", return_value=item), \
                 patch.object(ZoteroItems, "pdf", return_value=None), \
-                patch.object(summarizer, "_call_deepseek") as call_deepseek:
+                patch.object(deepseek, "generate") as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertFalse(result["success"])
@@ -1110,7 +1119,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         summarizer = Summarizer(self.cfg)
         with patch.object(ZoteroItems, "zotero_item", return_value=item), \
                 patch.object(ZoteroItems, "pdf", return_value=None), \
-                patch.object(summarizer, "_call_deepseek") as call_deepseek:
+                patch.object(deepseek, "generate") as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertFalse(result["success"])
@@ -1138,7 +1147,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "layout_page_texts": [],
         }
         with patch.object(pdf, "extract_pdf", return_value=extracted):
-            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
+            result = self._bound_abstract()
 
         self.assertEqual(
             result["abstract"],
@@ -1172,7 +1181,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         summarizer = Summarizer(self.cfg)
         with patch.object(pdf, "extract_pdf", return_value=extracted), \
                 patch.object(summarizer, "_companion_source_text_abstract", return_value=None):
-            result = summarizer._bound_source_abstract("ABCDEFGH")
+            result = summarizer._bound_source_abstract(summarizer._unique_source("ABCDEFGH"))
 
         self.assertIsNone(result["abstract"])
         self.assertEqual(result["error_code"], "source-pdf-text-spacing-corrupted")
@@ -1242,7 +1251,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "layout_page_texts": [],
         }
         with patch.object(pdf, "extract_pdf", return_value=extracted) as extract_pdf:
-            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
+            result = self._bound_abstract()
 
         self.assertEqual(result["abstract"].split("【关键字】")[0].strip(), abstract.split("摘 要\n", 1)[1].split("【关键字】", 1)[0].strip())
         self.assertNotIn("硕士学位论文正文", result["abstract"])
@@ -1331,7 +1340,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
                     "extract_pdf",
                     side_effect=[plain_extraction, ocr_extraction],
                 ) as extract_pdf, \
-                patch.object(summarizer, "_call_deepseek", return_value=generated):
+                patch.object(deepseek, "generate", return_value=generated):
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertTrue(result["success"])
@@ -1449,7 +1458,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "extract_pdf",
             side_effect=[plain_extraction, ocr_failure],
         ):
-            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
+            result = self._bound_abstract()
 
         self.assertIsNone(result["abstract"])
         self.assertEqual(result["error"], ocr_failure["image_ocr_error"])
@@ -1475,7 +1484,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "layout_page_texts": [body_text],
         }
         with patch.object(pdf, "extract_pdf", return_value=text_extraction) as extract_pdf:
-            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
+            result = self._bound_abstract()
 
         extract_pdf.assert_called_once_with(
             str(raw_dir / "searchable.pdf"), max_pages=pdf.PDF_ABSTRACT_SCAN_PAGES
@@ -1534,7 +1543,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
                         "image_ocr": [],
                     },
                 ), \
-                patch.object(summarizer, "_call_deepseek", return_value=generated):
+                patch.object(deepseek, "generate", return_value=generated):
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertTrue(result["success"])
@@ -2145,8 +2154,7 @@ heoretical structures within cognitive science come in different forms and intro
 
     def test_summarize_preserves_verified_thesis_subtype_for_manuscript(self):
         summarizer = Summarizer(self.cfg)
-        summarizer._existing_source_metadata = lambda _key: {"zotero_type": "thesis"}
-        self.assertEqual(summarizer._existing_source_type("ABCDEFGH", "manuscript"), "thesis")
+        self.assertEqual(summarizer._existing_source_type({"zotero_type": "thesis"}, "manuscript"), "thesis")
 
     def test_summarize_infers_explicit_journal_article_subtypes(self):
         self.assertEqual(
