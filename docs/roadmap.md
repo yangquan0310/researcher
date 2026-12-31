@@ -20,6 +20,14 @@ Researcher 采用方案 C，组合通用 Skill、独立 CLI 和本地 MCP 服务
 
 文献检索直接使用所选数据源。`manage init`、`manage write` 和 `manage query` 直接操作本地 Markdown 文件。Zotero 同步、WebDAV 传输、Obsidian 编辑、gbrain 嵌入和 RAG、Quarto 与 Office CLI 文档处理均为可选扩展。外部检索工具使用各自的连接与凭据，缺少扩展时仍可使用基础功能。
 
+## 分层迁移目标
+
+CLI 和 MCP 共用 `researcher.main.execute`。迁移期间保留检索命令 `search`、`config` 的 3 条子命令和 `manage` 的 25 条子命令，以及下表中的 11 个只读工具。命令参数、退出码、JSON 格式和各项写入确认条件保持不变。
+
+基础模块分别处理检索、文献解析和本地笔记。检索只检查所选来源的凭据。文献解析从本地材料提取文本和证据，笔记操作按用户指定的 wiki 目录读写文件。扩展按需调用这些能力，处理 Zotero 条目、WebDAV 附件和在线摘要。基础模块不导入扩展，两层都不依赖 CLI 或 MCP 入口。
+
+先迁移文献解析与本地笔记，再拆分 Zotero、附件传输和摘要服务。每步用[入口与依赖测试](../test/test_architecture.py)核对命令集合、工具映射和已迁移模块的导入方向。写作、Obsidian 与 gbrain 的使用方法继续由 Skill 提供。
+
 ## 从命令到工具
 
 当前 MCP 服务提供 11 个只读工具，工具可用性以宿主实际发现结果为准。文件创建和修改均由 CLI 按各命令的授权规则执行。

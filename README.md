@@ -51,5 +51,6 @@ researcher manage query --keyword "评价指标"
 
 - [插件与 Skill](plugins/researcher/skills/researcher/SKILL.md) 负责研究流程、证据核验和写作指南。[GitHub 市场清单](.agents/plugins/marketplace.json) 指向 `plugins/researcher/`。
 - [本地 MCP](docs/mcp.md) 提供 11 个只读工具。[独立 CLI](docs/cli.md) 支持检索、初始化、笔记读写和同步，可[单独安装](docs/installation.md#只安装-cli)。两者共用 [Python 实现](src/researcher/)。
+- [分层迁移目标](docs/roadmap.md#分层迁移目标)是让检索、文献解析和本地笔记分别独立运行。Zotero、WebDAV 和在线摘要按需启用，现有命令和工具名称保持不变。
 - [配置与迁移](docs/configuration.md) · [服务与文件安全](docs/service-safety.md) · [安全政策](SECURITY.md)
 - [架构与展望](docs/roadmap.md) · [工程规则](AGENTS.md) · [构建与验收](docs/researcher-distribution.md)

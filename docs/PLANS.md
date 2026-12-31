@@ -19,7 +19,7 @@
 
 | 项目与前置 | 分支及工作树目录名 | 执行者与独立核查人 | 交付证据 | 状态 |
 |---|---|---|---|---|
-| T1 ← P0 | `feature/refactor-baseline` · `refactor-baseline` | 契约执行者、接口核查人 | 命令、工具、依赖和运行权限基线 | 未启动 |
+| T1 ← P0 | `feature/refactor-baseline` · `refactor-baseline` | 契约执行者、接口核查人 | 命令、工具、依赖和运行权限基线。签收 ccf57e6bd5 | 进行中 |
 | T2 ← T1 | `feature/refactor-reading-text` · `refactor-reading-text` | 文本执行者、证据核查人 | 本地文本和 XML 解析、质量测试 | 未启动 |
 | T3 ← T2 | `feature/refactor-reading` · `refactor-reading` | PDF 执行者、版面核查人 | 页序、版面、伴随文本和 OCR 回归 | 未启动 |
 | T4 ← T3 | `feature/refactor-wiki` · `refactor-wiki` | Wiki 执行者、安全核查人 | 本地隔离、指南路径、源码与归档许可范围 | 未启动 |
