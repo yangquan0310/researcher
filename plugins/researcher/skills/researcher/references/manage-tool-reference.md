@@ -137,7 +137,7 @@ researcher manage push --source-file "sources/example.md"
 - `manage pull` 从 Zotero 对齐来源页 YAML。若来源页已有值而 Zotero 为空，保留原值并报告冲突。其他无冲突字段仍可在确认后写入。查看 `consistent` 和 `conflicts` 确认是否还有差异。
 - `manage push` 只在已核实的证据和用户授权范围内更新 Zotero。标识符无效、字段类型不兼容或试图改为子条目时，命令会停止。提交变更须有正整数版本，外层与 `data` 都提供版本时必须一致。读取和写后回读都要核对条目键与顶层书目身份，回读时还要核对变更字段。它不改条目键、citekey、标签、正文、子笔记或附件。
 - 仅需预览时也可用 MCP 的 `preview_pull` 或 `preview_push`，参数为 `item_key`。实际执行仍需在 CLI 对同一范围重新核查并确认。
-- 空值默认不清除另一端的属性。只有来源页相应字段为空且用户明确批准时，才可在 `push` 中重复使用 `--clear-field` 指定待清字段。先预览清单，写后回读。
+- 空值默认不清除另一端的属性。只有来源页相应字段为空且用户明确批准时，才可在 `push` 中重复使用 `--clear-field` 指定待清字段。先预览清单，写后回读。清除 `zotero_creators` 时，核对同一条目的 `creators` 已变为空列表。
 - 处理多值 ISSN 时保留完整集合。Zotero 已包含来源页编号时，通常视为对齐。只有确认来源页具备完整权威编号并获准替换整组时，才可用 `--replace-issn` 预览，确认后再加 `--yes`。显式替换会比较重复项数量。
 
 #### 字段对照

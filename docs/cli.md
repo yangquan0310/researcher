@@ -263,7 +263,7 @@ researcher manage push --source-file sources/example.md --replace-issn --dry-run
 
 `zotero_publication_title` 对期刊文章、书籍章节和会议论文分别对应 `publicationTitle`、`bookTitle` 和 `proceedingsTitle`。`zotero_type` 表示来源内容分类，`zotero_item_type` 指 Zotero 原生类型。切换类型时检查字段是否受支持及是否会丢失原值。`zotero_date` 按日期原值同步。`zotero_creators` 可更新作者等责任者列表，须核对角色与顺序。`zotero_abstract` 只放依据原文核实的完整摘要。
 
-`push` 默认跳过空值。要清除远端属性，可重复传 `--clear-field`，参数使用对应的来源页字段名，要求来源端为空且属于支持的映射字段。不能清除 `zotero_item_type`。来源页 ISSN 是远端多值集合的子集时，默认保留远端值。涉及丢失其他编号的冲突会阻止写入，只有核实完整编号集合并明确授权后，才可用 `--replace-issn` 进行整组替换。
+`push` 默认跳过空值。要清除远端属性，可重复传 `--clear-field`，参数使用对应的来源页字段名，要求来源端为空且属于支持的映射字段。清除 `zotero_creators` 时提交空列表，并回读核对 `creators` 是否为空列表。不能清除 `zotero_item_type`。来源页 ISSN 是远端多值集合的子集时，默认保留远端值。涉及丢失其他编号的冲突会阻止写入，只有核实完整编号集合并明确授权后，才可用 `--replace-issn` 进行整组替换。
 
 ### `manage reparent` 和 `manage detach`
 
