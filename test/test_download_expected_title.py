@@ -7,8 +7,8 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from researcher import download
 from researcher.main import build_parser
-from researcher.manage.attachments import AttachmentManager
 
 
 class DownloadExpectedTitleTests(unittest.TestCase):
@@ -43,7 +43,6 @@ class DownloadExpectedTitleTests(unittest.TestCase):
 
     def test_remote_download_sends_user_agent_and_same_origin_referer(self):
         with tempfile.TemporaryDirectory() as root:
-            manager = AttachmentManager({"manage": {"wiki_root": root}})
             response = MagicMock()
             response.__enter__.return_value = response
             response.read.return_value = b"%PDF-1.7 test"
@@ -52,13 +51,15 @@ class DownloadExpectedTitleTests(unittest.TestCase):
             opener.open.return_value = response
             with (
                 patch("urllib.request.build_opener", return_value=opener),
-                patch.object(manager, "_invalid_pdf_download", return_value=None),
-                patch.object(manager, "_invalid_pdf_title", return_value=None),
-                patch.object(manager, "_invalid_xml_download", return_value=None),
+                patch.object(download, "_invalid_pdf_download", return_value=None),
+                patch.object(download, "_invalid_pdf_title", return_value=None),
+                patch.object(download, "_invalid_xml_download", return_value=None),
             ):
-                result = manager.download(
+                result = download.download_url(
+                    Path(root),
                     "https://example.test/paper.pdf",
                     "raw/papers/paper.pdf",
+                    timeout=10,
                     referer="https://example.test/article",
                 )
 
@@ -68,13 +69,13 @@ class DownloadExpectedTitleTests(unittest.TestCase):
         self.assertEqual(request.get_header("Referer"), "https://example.test/article")
 
     def test_invalid_expected_title_is_rejected(self):
-        result = AttachmentManager._invalid_pdf_title(b"%PDF-1.7", "   ")
+        result = download._invalid_pdf_title(b"%PDF-1.7", "   ")
         self.assertEqual(result["code"], "invalid-expected-title")
 
     def test_title_is_accepted_when_pdf_extraction_reorders_title_fragments(self):
         extracted = "SOCIAL FACTORS AND PSYCHOPATHOLOGY: Stress, Support, and Coping Processes Social"
         with self._mock_pdf_extractors(extracted):
-            result = AttachmentManager._invalid_pdf_title(
+            result = download._invalid_pdf_title(
                 b"%PDF-1.7", "Social Factors and Psychopathology: Stress, Social Support, and Coping Processes"
             )
         self.assertIsNone(result)
@@ -82,7 +83,7 @@ class DownloadExpectedTitleTests(unittest.TestCase):
     def test_title_mismatch_is_not_accepted_from_scattered_common_words(self):
         extracted = "Social factors in modern networks; stress and support programs for work processes."
         with self._mock_pdf_extractors(extracted):
-            result = AttachmentManager._invalid_pdf_title(
+            result = download._invalid_pdf_title(
                 b"%PDF-1.7", "Social Factors and Psychopathology: Stress, Social Support, and Coping Processes"
             )
         self.assertEqual(result["code"], "pdf-title-mismatch")
@@ -90,7 +91,7 @@ class DownloadExpectedTitleTests(unittest.TestCase):
     def test_title_mismatch_is_not_accepted_when_content_words_are_out_of_order(self):
         extracted = "Processes and support; coping factors, social stress; psychopathology."
         with self._mock_pdf_extractors(extracted):
-            result = AttachmentManager._invalid_pdf_title(
+            result = download._invalid_pdf_title(
                 b"%PDF-1.7", "Social Factors and Psychopathology: Stress, Social Support, and Coping Processes"
             )
         self.assertEqual(result["code"], "pdf-title-mismatch")
@@ -101,7 +102,7 @@ class DownloadExpectedTitleTests(unittest.TestCase):
             "March 21, 2013. Supplement to Kenny and Hoyt (2009), Multiple levels of analysis in psychotherapy research."
         )
         with self._mock_pdf_extractors(extracted):
-            result = AttachmentManager._invalid_pdf_title(
+            result = download._invalid_pdf_title(
                 b"%PDF-1.7", "Multiple levels of analysis in psychotherapy research"
             )
         self.assertEqual(result["code"], "pdf-title-mismatch")
@@ -112,7 +113,7 @@ class DownloadExpectedTitleTests(unittest.TestCase):
             "Multiple levels of analysis article in psychotherapy research."
         )
         with self._mock_pdf_extractors(extracted):
-            result = AttachmentManager._invalid_pdf_title(
+            result = download._invalid_pdf_title(
                 b"%PDF-1.7", "Multiple levels of analysis in psychotherapy research"
             )
         self.assertEqual(result["code"], "pdf-title-mismatch")
@@ -120,7 +121,7 @@ class DownloadExpectedTitleTests(unittest.TestCase):
     def test_document_title_may_itself_begin_with_supplement_to(self):
         extracted = "Supplement to a model of memory and attention"
         with self._mock_pdf_extractors(extracted):
-            result = AttachmentManager._invalid_pdf_title(
+            result = download._invalid_pdf_title(
                 b"%PDF-1.7", "Supplement to a model of memory and attention"
             )
         self.assertIsNone(result)
