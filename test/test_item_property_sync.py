@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
 from researcher.manage.manager import WikiSourceManager
-from researcher.utils import frontmatter
+from researcher.wiki.frontmatter import frontmatter
 
 
 class ItemPropertySyncTests(unittest.TestCase):

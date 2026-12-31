@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
-from researcher import utils
+from researcher import configuration
 
 
 class EnvConfigTests(unittest.TestCase):
@@ -33,7 +33,7 @@ class EnvConfigTests(unittest.TestCase):
                 "ZOTERO_PULL_EXCLUDED_PARENT_TITLES": "Addon Item,Other",
             }
             with patch.dict(os.environ, environ, clear=True):
-                settings = utils.config()
+                settings = configuration.config()
 
         self.assertEqual(settings["manage"]["zotero"]["library_id"], "12345")
         self.assertEqual(settings["manage"]["zotero"]["api_key"], "process-secret")
@@ -53,7 +53,7 @@ class EnvConfigTests(unittest.TestCase):
                 encoding="utf-8",
             )
             with patch.dict(os.environ, {"USERPROFILE": temp, "HOME": temp}, clear=True):
-                settings = utils.config()
+                settings = configuration.config()
 
                 self.assertNotIn("ZOTERO_API_KEY", os.environ)
                 self.assertNotIn("SUMMARIZE_API_KEY", os.environ)
@@ -63,9 +63,9 @@ class EnvConfigTests(unittest.TestCase):
 
     def test_defaults_work_without_environment_overrides(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {}, clear=True), patch.object(
-            utils.Path, "home", return_value=Path(temp)
+            Path, "home", return_value=Path(temp)
         ):
-            settings = utils.config()
+            settings = configuration.config()
 
         self.assertEqual(settings["manage"]["zotero"]["web_api_url"], "https://api.zotero.org")
         self.assertEqual(settings["manage"]["webdav"]["url"], "https://dav.jianguoyun.com/dav/zotero")
@@ -86,7 +86,7 @@ class EnvConfigTests(unittest.TestCase):
             },
             clear=True,
         ):
-            settings = utils.config()
+            settings = configuration.config()
 
         webdav = settings["manage"]["webdav"]
         self.assertEqual(webdav["url"], "https://dav.example.test/dav/user/zotero")

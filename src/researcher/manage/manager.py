@@ -1,77 +1,34 @@
-"""管理本地 wiki、查询和新建笔记，并按需与 Zotero 交换数据。"""
+"""处理 Zotero 条目、笔记与来源页之间的数据交换。"""
 
 from __future__ import annotations
 
-import os
 import re
 import json
 import urllib.parse
 import urllib.request
 import urllib.error
-import tempfile
 from html import escape
 from html.parser import HTMLParser
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
-import yaml
 
-from researcher._redaction import redact_note_blocks
-from researcher.paths import checked_wiki_root, create_new_file, wiki_files, wiki_path
-from researcher.transport import ServiceConfigurationError, open_service, zotero_base, zotero_url
 from researcher._settings import DEFAULTS
-from researcher.utils import config, frontmatter, wiki_root
-
-
-PAGE_TYPES = {
-    "concepts": "concept", "entities": "entity", "raw": "raw", "reports": "report",
-    "sources": "source", "syntheses": "synthesis",
-}
-
-
-class DuplicateYamlKeyError(ValueError):
-    def __init__(self, key: object, line: int):
-        self.key = key
-        self.line = line
-        super().__init__(f"duplicate YAML key: {key}")
-
-
-class _UniqueKeySafeLoader(yaml.SafeLoader):
-    pass
-
-
-def _construct_unique_mapping(loader, node, deep=False):
-    mapping = {}
-    for key_node, value_node in node.value:
-        key = loader.construct_object(key_node, deep=deep)
-        try:
-            duplicate = key in mapping
-        except TypeError:
-            duplicate = False
-        if duplicate:
-            raise DuplicateYamlKeyError(key, key_node.start_mark.line)
-        mapping[key] = loader.construct_object(value_node, deep=deep)
-    return mapping
-
-
-_UniqueKeySafeLoader.add_constructor(
-    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
-    _construct_unique_mapping,
-)
+from researcher.configuration import config
+from researcher.paths import wiki_files, wiki_path, wiki_root
+from researcher.transport import ServiceConfigurationError, open_service, zotero_base, zotero_url
+from researcher.wiki.frontmatter import clean, frontmatter
+from researcher.wiki.notes import slug as note_slug
+from researcher.wiki.query import list_sources
 
 
 class WikiSourceManager:
-    """Codex wiki workbench: source list, validation, lint, cross-search."""
-
     def __init__(self, cfg: dict | None = None):
         self.cfg = cfg or config()
         manage_cfg = self.cfg.get("manage", self.cfg)
         self.wiki_root = wiki_root(manage_cfg)
         self.sources_dir = self.wiki_root / "sources"
         self.syntheses_dir = self.wiki_root / "syntheses"
-        self.concepts_dir = self.wiki_root / "concepts"
-        self.entities_dir = self.wiki_root / "entities"
         self.reports_dir = self.wiki_root / "reports"
-        self.raw_papers_dir = self.wiki_root / "raw" / "papers"
         zotero_cfg = DEFAULTS["manage"]["zotero"] | manage_cfg.get("zotero", {})
         self.zotero_web_api_url = zotero_cfg["web_api_url"].rstrip("/")
         self.zotero_library_type = zotero_cfg["library_type"].strip("/")
@@ -82,145 +39,6 @@ class WikiSourceManager:
             for title in zotero_cfg["pull_excluded_parent_titles"]
             if str(title).strip()
         }
-        self.required_dirs = list(PAGE_TYPES)
-        self.required_files = ["AGENTS.md"]
-        self.forbidden_root_items = list(manage_cfg.get("validation", {}).get(
-            "forbidden_root_items", DEFAULTS["manage"]["validation"]["forbidden_root_items"],
-        ))
-
-    def _scan(self) -> list[dict]:
-        """扫描 wiki sources/ 返回所有 source 摘要"""
-        result = []
-        for f in wiki_files(self.wiki_root, self.sources_dir, recursive=False):
-            if f.name.startswith("_") or f.name == "index.md":
-                continue
-            content = f.read_text(encoding="utf-8")
-            meta, _ = frontmatter(content)
-            if not meta.get("id"):
-                continue
-            zotero_item_key = clean(meta.get("zotero_item_key"))
-            zotero_doi = clean(meta.get("zotero_doi"))
-            result.append({
-                "id": meta.get("id"),
-                "file": f.name,
-                "title": meta.get("title", ""),
-                "zotero_item_key": zotero_item_key,
-                "zotero_doi": zotero_doi,
-                "pageType": meta.get("pageType", "source"),
-            })
-        return result
-
-    def pages(self) -> list[Path]:
-        pages: list[Path] = []
-        for dirname in self.required_dirs:
-            root = self.wiki_root / dirname
-            pages.extend(wiki_files(self.wiki_root, root))
-        return pages
-
-    @staticmethod
-    def _is_note(parts: list[str]) -> bool:
-        return (len(parts) >= 2 and parts[0] in PAGE_TYPES
-                and all(part and not part.startswith(".") for part in parts)
-                and parts[-1].lower() not in {"agents.md", "agents.override.md"})
-
-    def _note_path(self, name: str) -> Path:
-        """本地读写只接受六个内容目录中的相对路径。"""
-        parts = name.replace("\\", "/").split("/")
-        if not self._is_note(parts):
-            raise ValueError("请指定内容目录内的 Markdown 笔记路径")
-        return wiki_path(checked_wiki_root(self.wiki_root), name, suffixes={".md"})
-
-    def write(self, name: str, content: str, *, yes: bool = False) -> dict:
-        """从完整 Markdown 或普通原始笔记新建一页，不覆盖已有文件。"""
-        target = self._note_path(name)
-        if not target.parent.is_dir():
-            raise ValueError("目标目录不存在，请先核对 wiki 或执行 manage init")
-        if target.exists():
-            raise ValueError("目标文件已存在，已保留原文件")
-        rel = self.rel(target)
-        text = content.removeprefix("\ufeff").replace("\r\n", "\n")
-        if not text.strip() or "\0" in text:
-            raise ValueError("笔记内容为空或含有空字符")
-        if text.partition("\n")[0].rstrip() != "---" and rel.startswith("raw/notes/"):
-            now = datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds")
-            meta = {"title": target.stem, "pageType": "raw", "id": "raw." + self.slug(target.stem),
-                    "createdAt": now, "updatedAt": now, "rawType": "note", "path": rel}
-            front = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True)
-            text = f"---\n{front}---\n\n{text}"
-        else:
-            match = re.match(r"^---[ \t]*\n(.*?)\n---[ \t]*\n", text, re.DOTALL)
-            if not match or not text[match.end():].strip():
-                raise ValueError("请提供包含 YAML 属性和正文的完整 Markdown")
-            try:
-                meta = yaml.load(match[1], Loader=_UniqueKeySafeLoader)
-            except (yaml.YAMLError, ValueError, TypeError) as exc:
-                raise ValueError("笔记的 YAML 无效或包含重复字段") from exc
-        area = rel.split("/", 1)[0]
-        if not isinstance(meta, dict) or meta.get("pageType") != PAGE_TYPES[area]:
-            raise ValueError("页面类型与目标目录不一致")
-        issues = []
-        self.lint_schema(rel, meta, issues)
-        if issues:
-            raise ValueError("笔记缺少必要字段或格式无效，请核对 " + issues[0].get("field", "id"))
-        if meta["id"] != meta["id"].strip():
-            raise ValueError("页面标识符不能含首尾空白")
-        if area == "raw" and (meta["path"] != rel or
-                              rel.startswith("raw/notes/") and meta["rawType"] != "note"):
-            raise ValueError("原始材料的路径或类型与文件位置不一致")
-        for page in self.pages():
-            existing = page.read_text(encoding="utf-8-sig", errors="replace")
-            if frontmatter(existing)[0].get("id") == meta["id"]:
-                raise ValueError("页面标识符已存在")
-        if yes:
-            create_new_file(self._note_path(name), text.encode("utf-8"))
-        item = {"path": rel, "id": meta["id"], "title": meta["title"], "action": "created" if yes else "create"}
-        return {"success": True, "dry_run": not yes, "items": [item], "stats": {"created": int(yes)}}
-
-    def query_notes(self, *, path: str | None, keyword: str | None, limit: int | None) -> dict:
-        """按相对路径读取内容，或在本地标题、正文中做字面检索。"""
-        if path is not None:
-            if limit is not None:
-                raise ValueError("--limit 仅用于关键词查询")
-            target = self._note_path(path)
-            if not target.is_file():
-                raise ValueError("未找到对应的 Markdown 笔记")
-            text = target.read_text(encoding="utf-8-sig")
-            items = [{"path": self.rel(target), "content": redact_note_blocks(text)}]
-        else:
-            if not keyword or not keyword.strip() or (limit is not None and limit < 1):
-                raise ValueError("关键词不能为空，返回条数须为正整数")
-            checked_wiki_root(self.wiki_root)
-            pattern = re.compile(re.escape(keyword.strip()), re.IGNORECASE)
-            items = []
-            for page in self.pages():
-                rel = self.rel(page)
-                if not self._is_note(rel.split("/")):
-                    continue
-                text = page.read_text(encoding="utf-8-sig", errors="replace")
-                meta, body = frontmatter(redact_note_blocks(text))
-                title = str(meta.get("title") or page.stem)
-                line = next((s.strip() for s in [title, *body.splitlines()] if pattern.search(s)), None)
-                if line is not None:
-                    items.append({"path": rel, "title": title, "snippet": line})
-                    if len(items) == limit:
-                        break
-        return {"success": True, "items": items, "stats": {"count": len(items)}}
-
-    def select_pages(self, paths: list[str] | None = None, allowed_dirs: set[str] | None = None) -> list[Path]:
-        """按 wiki 相对路径选择文件或目录，拒绝越界与空匹配。"""
-        pages = [p for p in self.pages() if not allowed_dirs or self.rel(p).split("/", 1)[0] in allowed_dirs]
-        if not paths:
-            return pages
-        selected: set[Path] = set()
-        for raw in paths:
-            value = raw.replace("\\", "/").rstrip("/")
-            if not value or value.startswith("/") or ":" in value or any(part in {"", ".", ".."} for part in value.split("/")):
-                raise ValueError("invalid wiki path")
-            matches = [p for p in pages if self.rel(p) == value or self.rel(p).startswith(value + "/")]
-            if not matches:
-                raise ValueError("wiki path has no matching Markdown page")
-            selected.update(matches)
-        return sorted(selected)
 
     def rel(self, path: Path) -> str:
         return path.relative_to(self.wiki_root).as_posix()
@@ -264,57 +82,9 @@ class WikiSourceManager:
             return m.group(1)
         return "wiki-general"
 
-    def list(self) -> list[dict]:
-        """列出所有 wiki source"""
-        return self._scan()
-
-    def get(self, source_id: str) -> dict:
-        """单篇详情（含完整 frontmatter）"""
-        sources = self._scan()
-        match = next((s for s in sources if s["id"] == source_id), None)
-        if not match:
-            return {"success": False, "error": f"未找到 source: {source_id}"}
-        fpath = wiki_path(self.wiki_root, self.sources_dir / match["file"], "sources", suffixes={".md"})
-        content = fpath.read_text(encoding="utf-8")
-        meta, body = frontmatter(content)
-        return {
-            "success": True,
-            "source": {
-                **match,
-                "frontmatter": meta,
-                "body_preview": body[:500],
-                "file_path": str(fpath),
-            },
-        }
-
-    def filter(self, conditions: dict) -> list[dict]:
-        """按条件筛选
-
-        conditions 支持的 key:
-        - has_zotero_key: bool
-        - has_doi: bool
-        - pageType: str
-        """
-        sources = self._scan()
-        result = []
-        for s in sources:
-            ok = True
-            if "has_zotero_key" in conditions:
-                if bool(conditions["has_zotero_key"]) != bool(s.get("zotero_item_key")):
-                    ok = False
-            if "has_doi" in conditions:
-                if bool(conditions["has_doi"]) != bool(s.get("zotero_doi")):
-                    ok = False
-            if "pageType" in conditions:
-                if s.get("pageType") != conditions["pageType"]:
-                    ok = False
-            if ok:
-                result.append(s)
-        return result
-
     def merge(self, source_ids: list[str]) -> list[dict]:
         """按 zotero_item_key 去重合并"""
-        sources = self._scan()
+        sources = list_sources(self.wiki_root)
         by_id = {s["id"]: s for s in sources}
         by_zk: dict[str, dict] = {}
         result = []
@@ -329,29 +99,6 @@ class WikiSourceManager:
                 by_zk[zk] = s
             result.append(s)
         return result
-
-    def stats(self) -> dict:
-        """统计 wiki 现状"""
-        sources = self._scan()
-        with_zk = sum(1 for s in sources if s.get("zotero_item_key"))
-        with_doi = sum(1 for s in sources if s.get("zotero_doi"))
-        page_types: dict[str, int] = {}
-        for s in sources:
-            pt = s.get("pageType", "unknown")
-            page_types[pt] = page_types.get(pt, 0) + 1
-        return {
-            "wiki_root": str(self.wiki_root),
-            "total_sources": len(sources),
-            "sources_with_zotero_key": with_zk,
-            "sources_with_doi": with_doi,
-            "sources_by_pageType": page_types,
-            "total_syntheses": len(wiki_files(self.wiki_root, self.syntheses_dir, recursive=False, suffix=".md")),
-            "total_concepts": len(wiki_files(self.wiki_root, self.concepts_dir, recursive=False, suffix=".md")),
-            "total_entities": len(wiki_files(self.wiki_root, self.entities_dir, recursive=False, suffix=".md")),
-            "total_reports": len(wiki_files(self.wiki_root, self.reports_dir, recursive=False, suffix=".md")),
-            "raw_papers": len(wiki_files(self.wiki_root, self.raw_papers_dir, recursive=False, suffix=".pdf")),
-            "computed_at": datetime.now().isoformat(timespec="seconds"),
-        }
 
     def index(self) -> dict:
         """保留历史 API，但当前 wiki 规则禁止生成 index.md。"""
@@ -395,7 +142,7 @@ class WikiSourceManager:
 
     def search(self, keyword: str) -> list[dict]:
         """按 title 模糊搜索"""
-        sources = self._scan()
+        sources = list_sources(self.wiki_root)
         kw = keyword.lower()
         return [s for s in sources if kw in s.get("title", "").lower()]
 
@@ -425,7 +172,7 @@ class WikiSourceManager:
             }
 
         zotero_key = item.get("key") or data.get("key") or item_key
-        existing = next((s for s in self._scan() if s.get("zotero_item_key") == zotero_key), None)
+        existing = next((s for s in list_sources(self.wiki_root) if s.get("zotero_item_key") == zotero_key), None)
         if existing and not overwrite:
             return {
                 "success": False,
@@ -438,7 +185,7 @@ class WikiSourceManager:
         year = self.year(data.get("date"))
         creators = self.names(data.get("creators", []))
         first_creator = self.family(creators[0]) if creators else "source"
-        page_slug = slug or self.slug(f"{first_creator}-{year or 'n-d'}-{paper_title}")
+        page_slug = slug or note_slug(f"{first_creator}-{year or 'n-d'}-{paper_title}")
         source_id = f"source.{page_slug}"
         if not page_slug or "/" in page_slug or "\\" in page_slug:
             raise ValueError("来源页文件名必须为单一名称")
@@ -540,7 +287,7 @@ class WikiSourceManager:
                 continue
             title = self.html_title(data.get("note", "")) or f"Zotero Note {key}"
             if as_synthesis:
-                slug = self.slug(f"{title}-{key}")
+                slug = note_slug(f"{title}-{key}")
                 existing = self.find_synthesis_by_note(key)
                 path = wiki_path(self.wiki_root, existing or (self.syntheses_dir / f"{slug}.md"), "syntheses")
                 if path.exists() and not overwrite and not existing:
@@ -583,7 +330,7 @@ class WikiSourceManager:
     def find_source_by_zotero_item(self, item_key: str | None) -> Path | None:
         if not item_key:
             return None
-        for source in self._scan():
+        for source in list_sources(self.wiki_root):
             if source.get("zotero_item_key") == item_key:
                 return self.sources_dir / source["file"]
         return None
@@ -701,280 +448,6 @@ class WikiSourceManager:
         from researcher.manage.property_sync import ItemPropertySync
         return ItemPropertySync(self).push(source_file=source_file, item_key=item_key, dry_run=dry_run, yes=yes, clear_fields=clear_fields, replace_issn=replace_issn)
 
-    def init(self, path: str | None = None, *, yes: bool = False) -> dict:
-        """预检整个 wiki，确认后只补齐缺少的目录和指南。"""
-        root = checked_wiki_root(self.wiki_root if path is None else path)
-        raw_dirs = [f"raw/{name}" for name in ("articles", "papers", "books", "notes", "assets")]
-        items, conflicts, errors = [], [], []
-        for name in [*self.required_dirs, *raw_dirs, *self.required_files]:
-            directory = name not in self.required_files
-            try:
-                target = wiki_path(root, name)
-                if name in self.forbidden_root_items:
-                    raise ValueError("必需项被配置列为禁用项")
-                exists = target.exists()
-                if exists and not (target.is_dir() if directory else target.is_file()):
-                    raise ValueError("文件与目录类型冲突")
-                action = "keep" if exists else "create"
-            except ValueError as exc:
-                conflicts.append({"path": name, "message": str(exc)})
-                action = "conflict"
-            items.append({"path": name, "kind": "directory" if directory else "file", "action": action})
-
-        pending = [item for item in items if item["action"] == "create"]
-        if conflicts:
-            errors.append({"code": "wiki-init-conflict", "message": "目标存在冲突，未创建任何内容"})
-        elif any(item["kind"] == "file" for item in pending):
-            try:
-                # 安装工具可以把只读包资源硬链接到缓存。wiki 中的目标仍须独立。
-                template = Path(__file__).with_name("wiki-guide.md")
-                if template.is_symlink() or not template.is_file():
-                    raise ValueError("缺少包内指南")
-                guide = template.read_bytes()
-                if not guide.decode("utf-8").strip():
-                    raise ValueError("包内指南为空")
-            except (ValueError, OSError):
-                errors.append({"code": "invalid-template", "message": "包内 wiki 指南缺失或无效，请检查安装"})
-
-        if yes and pending and not errors:
-            try:
-                checked_wiki_root(root, create=True)
-                for item in pending:
-                    target = wiki_path(checked_wiki_root(root), item["path"])
-                    if item["kind"] == "directory":
-                        target.mkdir()
-                    else:
-                        create_new_file(target, guide)
-                    item["action"] = "created"
-            except (ValueError, OSError):
-                errors.append({"code": "wiki-init-failed", "message": "无法创建缺失项，请检查目标目录后重新预览"})
-
-        actions = [item["action"] for item in items]
-        return {
-            "success": not errors, "dry_run": not yes, "wiki_root": str(root),
-            "items": items, "conflicts": conflicts, "errors": errors,
-            "stats": {"existing": actions.count("keep"), "pending": actions.count("create"),
-                      "created": actions.count("created"), "conflicts": len(conflicts)},
-        }
-
-    def validate(self, source_wiki: str | None = None) -> dict:
-        """Validate six-directory Codex wiki structure and forbidden root items."""
-        missing_dirs = [d for d in self.required_dirs if not wiki_path(self.wiki_root, d).is_dir()]
-        missing_files = [f for f in self.required_files if not wiki_path(self.wiki_root, f).is_file()]
-        forbidden_present = [item for item in self.forbidden_root_items if wiki_path(self.wiki_root, item).exists()]
-
-        source_missing: list[str] = []
-        if source_wiki:
-            src = Path(source_wiki).expanduser().absolute()
-            for p in wiki_files(src, suffix=None):
-                rel = p.relative_to(src).as_posix()
-                if rel in {"WIKI.md", "inbox.md"} or rel.startswith(".openclaw-wiki/"):
-                    continue
-                if not wiki_path(self.wiki_root, rel).is_file():
-                    source_missing.append(rel)
-
-        ok = not missing_dirs and not missing_files and not forbidden_present and not source_missing
-        return {
-            "success": True,
-            "consistent": ok,
-            "wiki_root": str(self.wiki_root),
-            "missing_dirs": missing_dirs,
-            "missing_files": missing_files,
-            "forbidden_present": forbidden_present,
-            "source_file_missing_count": len(source_missing),
-            "source_file_missing": source_missing,
-        }
-
-    def lint(self, paths: list[str] | None = None) -> dict:
-        """只检查 YAML 字段及链接语法，不核验目标或正文事实。"""
-        try:
-            selected = self.select_pages(paths)
-        except ValueError as exc:
-            return {"success": False, "consistent": None, "errors": [{"code": "invalid-path", "message": str(exc)}]}
-        issues: list[dict] = []
-        wiki_names = {path.stem for path in self.pages()}
-        for path in self.wiki_root.glob("*.md"):
-            try:
-                if wiki_path(self.wiki_root, path).is_file():
-                    wiki_names.add(path.stem)
-            except ValueError:
-                continue
-        for path in selected:
-            rel = self.rel(path)
-            text = path.read_text(encoding="utf-8-sig", errors="ignore")
-            if not text.startswith("---"):
-                issues.append({"file": rel, "issue": "missing-frontmatter", "line": 1})
-                continue
-            end = text.find("\n---", 3)
-            if end < 0:
-                issues.append({"file": rel, "issue": "unclosed-frontmatter", "line": 1})
-                continue
-            front = text[3:end]
-            try:
-                metadata = yaml.load(front, Loader=_UniqueKeySafeLoader)
-                if not isinstance(metadata, dict):
-                    raise ValueError("frontmatter must be a YAML mapping")
-            except DuplicateYamlKeyError as exc:
-                issues.append({
-                    "file": rel,
-                    "issue": "duplicate-frontmatter-key",
-                    "field": str(exc.key),
-                    "line": exc.line + 2,
-                })
-                continue
-            except (yaml.YAMLError, ValueError):
-                issues.append({"file": rel, "issue": "invalid-frontmatter-yaml", "line": 1, "message": "无效的 YAML 元数据"})
-                continue
-            _, body = frontmatter(text)
-            self.lint_schema(rel, metadata, issues)
-            body_offset = text.find(body, end + 4) if body else len(text)
-            self.lint_links(rel, body, text[:body_offset].count("\n"), wiki_names, issues)
-        counts: dict[str, int] = {}
-        for issue in issues:
-            counts[issue["issue"]] = counts.get(issue["issue"], 0) + 1
-        return {"success": True, "consistent": not issues, "scope": paths or ["all"], "pages_scanned": len(selected), "issue_count": len(issues), "issue_counts": counts, "issues": issues}
-
-    def lint_schema(self, rel: str, metadata: dict, issues: list[dict]) -> None:
-        """只检查 AGENTS.md 必要字段的存在与字段值格式。"""
-        expected = PAGE_TYPES[rel.split("/", 1)[0]]
-        page_type = clean(metadata.get("pageType"))
-        common = ("title", "pageType", "id", "createdAt", "updatedAt")
-        for key in common:
-            if not clean(metadata.get(key)):
-                issues.append({"file": rel, "issue": "missing-required-field", "field": key})
-        for key in ("title", "pageType", "id"):
-            if metadata.get(key) is not None and not isinstance(metadata[key], str):
-                issues.append({"file": rel, "issue": "invalid-field-type", "field": key})
-        if page_type and page_type not in PAGE_TYPES.values():
-            issues.append({"file": rel, "issue": "invalid-field-value", "field": "pageType", "value": page_type})
-        page_id = clean(metadata.get("id"))
-        if page_id and isinstance(metadata.get("id"), str) and (not page_type or not page_id.startswith(page_type + ".") or not page_id[len(page_type) + 1:].strip() or re.search(r"\s", page_id)):
-            issues.append({"file": rel, "issue": "invalid-page-id", "id": page_id})
-        for key in ("createdAt", "updatedAt"):
-            value = metadata.get(key)
-            if value is not None:
-                stamp = value.isoformat() if isinstance(value, datetime) else str(value)
-                valid = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+08:00", stamp))
-                try:
-                    datetime.fromisoformat(stamp)
-                except ValueError:
-                    valid = False
-                if not valid:
-                    issues.append({"file": rel, "issue": "invalid-timestamp", "field": key})
-        required = {"raw": ("rawType", "path"), "entity": ("entityType",), "report": ("scope",)}.get(expected, ())
-        for key in required:
-            if not clean(metadata.get(key)):
-                issues.append({"file": rel, "issue": "missing-required-field", "field": key})
-        if expected == "source":
-            # 未声明 Zotero 信息的页面可能是技术 source，不能仅凭正文猜测其性质。
-            if clean(metadata.get("zotero_item_key")) or clean(metadata.get("zotero_type")):
-                for key in ("zotero_item_key", "zotero_type"):
-                    if not clean(metadata.get(key)):
-                        issues.append({"file": rel, "issue": "missing-required-field", "field": key})
-        enums = {"rawType": {"article", "paper", "book", "note", "asset"}, "entityType": {"person", "organization", "project", "tool", "dataset", "place", "other"}, "zotero_type": {"paper", "review", "meta-analysis", "preprint", "lecture-notes", "report", "book-chapter", "book", "thesis", "software", "dataset"}}
-        for key, allowed in enums.items():
-            if key in metadata and clean(metadata[key]) and clean(metadata[key]) not in allowed:
-                issues.append({"file": rel, "issue": "invalid-field-value", "field": key, "value": str(metadata[key])})
-
-    def lint_links(self, rel: str, body: str, line_offset: int, wiki_names: set[str], issues: list[dict]) -> None:
-        """检查链接记法和目标是否存在，不核验目标的语义或内容。"""
-        searchable = self._mask_code(body)
-
-        def flag(issue: str, offset: int) -> None:
-            issues.append({"file": rel, "issue": issue, "line": line_offset + searchable.count("\n", 0, offset) + 1})
-
-        cursor = 0
-        while match := re.search(r"\\?\[\[", searchable[cursor:]):
-            start = cursor + match.start()
-            opener_end = cursor + match.end()
-            escaped = searchable[start] == "\\"
-            if escaped:
-                flag("escaped-wikilink", start)
-            close = searchable.find("]]", opener_end)
-            newline = searchable.find("\n", opener_end)
-            if close < 0 or (newline >= 0 and newline < close):
-                flag("malformed-wikilink", start)
-                cursor = opener_end
-                continue
-            target = searchable[opener_end:close].split("|", 1)[0].strip()
-            if not target or "[[" in target:
-                flag("malformed-wikilink", start)
-            elif not escaped and not self._link_target_exists(rel, target, wiki_names, wikilink=True):
-                flag("broken-wikilink", start)
-            cursor = close + 2
-
-        for match in re.finditer(r"(?<!\\)!?\[(?:\\.|[^\]\\\n])*\]\(", searchable):
-            start = match.start()
-            depth = 1
-            pos = match.end()
-            while pos < len(searchable) and depth:
-                if searchable[pos] == "\\":
-                    pos += 2
-                    continue
-                if searchable[pos] == "(":
-                    depth += 1
-                elif searchable[pos] == ")":
-                    depth -= 1
-                pos += 1
-            destination = searchable[match.end():pos - 1].strip() if not depth else ""
-            if not destination:
-                flag("malformed-markdown-link", start)
-            elif not self._link_target_exists(rel, destination, wiki_names, wikilink=False):
-                flag("broken-markdown-link", start)
-
-    def _link_target_exists(self, rel: str, target: str, wiki_names: set[str], *, wikilink: bool) -> bool:
-        if not wikilink:
-            if target.startswith("<") and ">" in target:
-                target = target[1:target.index(">")]
-            else:
-                target = re.split(r"(?<!\\)\s+", target, maxsplit=1)[0]
-        target = urllib.parse.unquote(re.sub(r"\\([ ()])", r"\1", target)).replace("\\", "/")
-        if target.startswith("//") or re.match(r"^(?:[A-Za-z]:|file:)", target, re.I):
-            return False
-        if not target or target.startswith("#") or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", target):
-            return True
-        target = target.split("#", 1)[0].split("?", 1)[0]
-        if not target:
-            return True
-        if wikilink and "/" not in target and Path(target).stem in wiki_names:
-            return True
-        # 先按词法消解库内的 ../ 引用，范围外目标不得触发文件系统访问。
-        root = self.wiki_root
-        candidates = [root / target.lstrip("/")]
-        if not wikilink and not target.startswith("/"):
-            candidates.insert(0, root / Path(rel).parent / target)
-        for candidate in candidates:
-            try:
-                candidate = wiki_path(root, os.path.normpath(candidate))
-                if candidate.is_file():
-                    return True
-                if not candidate.suffix and wiki_path(root, candidate.with_suffix(".md")).is_file():
-                    return True
-            except ValueError:
-                continue
-        return False
-
-    @staticmethod
-    def _mask_code(text: str) -> str:
-        """遮盖代码但保留字符和换行位置，用于报告准确行号。"""
-        def mask(value: str) -> str:
-            return "".join("\n" if char == "\n" else " " for char in value)
-
-        lines: list[str] = []
-        fence: tuple[str, int] | None = None
-        for line in text.splitlines(keepends=True):
-            marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
-            if fence:
-                lines.append(mask(line))
-                if re.match(r"^ {0,3}" + re.escape(fence[0]) + "{" + str(fence[1]) + r",}\s*$", line):
-                    fence = None
-            elif marker:
-                fence = (marker.group(1)[0], len(marker.group(1)))
-                lines.append(mask(line))
-            else:
-                lines.append(re.sub(r"(?<!\\)`[^`\n]*`", lambda m: mask(m.group()), line))
-        return "".join(lines)
-
     def query(
         self,
         query: str,
@@ -1091,15 +564,6 @@ class WikiSourceManager:
             lines.append(f"| {row['project']} | {row['pageType']} | [[{page}|{row['title']}]] | {hits} | {line_no} | {safe_text} |")
         path.write_text("\n".join(lines), encoding="utf-8")
         return str(path)
-
-    def atomic_write(self, path: Path, content: str) -> None:
-        """以临时文件替换方式写入，避免中途中断损坏 source 页面。"""
-        path = wiki_path(self.wiki_root, path, "sources", suffixes={".md"})
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False, dir=path.parent, suffix=".tmp") as handle:
-            handle.write(content)
-            temporary = Path(handle.name)
-        temporary.replace(path)
 
     def zotero_item(self, item_key: str, strict: bool = False) -> dict | None:
         """通过 Zotero Web API 读取单个顶层条目。"""
@@ -1295,12 +759,6 @@ class WikiSourceManager:
         match = re.search(r"\d{4}", str(raw or ""))
         return match.group(0) if match else None
 
-    def slug(self, text: str) -> str:
-        text = text.lower()
-        text = re.sub(r"[^a-z0-9\u4e00-\u9fff]+", "-", text)
-        text = re.sub(r"-+", "-", text).strip("-")
-        return text[:120].strip("-") or "source"
-
     def kind(self, item_type: str | None) -> str | None:
         mapping = {
             "journalArticle": "paper",
@@ -1471,11 +929,11 @@ class WikiSourceManager:
         parent_key = parent_item.get("key") or parent.get("key") or data.get("parentItem")
         doi = clean(parent.get("DOI"))
         arxiv = self.arxiv_id(parent.get("url") or "", doi)
-        source_path = f"knowledge/notes/{self.slug(title)}-{note_key}.md"
+        source_path = f"knowledge/notes/{note_slug(title)}-{note_key}.md"
         lines = [
             "---",
             "pageType: synthesis",
-            f"id: synthesis.{self.slug(title + '-' + note_key)}",
+            f"id: synthesis.{note_slug(title + '-' + note_key)}",
             f"title: {quote(title)}",
             f'createdAt: "{data.get("dateAdded", "")}"',
             f'updatedAt: "{data.get("dateModified", "")}"',
@@ -1643,15 +1101,6 @@ def regex_safe_search(term: str, text: str) -> bool:
         return re.search(re.escape(term), text, re.I) is not None
     except re.error:
         return term.lower() in text.lower()
-
-
-def clean(value: object) -> str | None:
-    if value is None:
-        return None
-    text = str(value).strip().strip('"').strip("'")
-    if not text or text.lower() in {"null", "none", "pending", "n/a", "na"}:
-        return None
-    return text
 
 
 def quote(value: object) -> str:

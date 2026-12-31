@@ -10,8 +10,12 @@ from datetime import date, datetime
 
 from researcher import __version__
 from researcher._redaction import redact
-from researcher.configuration import configure
-from researcher.utils import config
+from researcher._settings import DEFAULTS
+from researcher.configuration import config, configure
+from researcher.paths import checked_wiki_root, wiki_root
+
+
+_LOCAL_COMMANDS = {"init", "write", "query", "validate", "lint", "list", "get", "filter", "stats"}
 
 
 class _UsageError(Exception):
@@ -95,33 +99,45 @@ def cmd_search(args, cfg):
 
 
 def cmd_manage(args, cfg):
+    if args.manage_cmd in _LOCAL_COMMANDS:
+        from researcher.wiki import initialize, notes, query, validation
+
+        root = wiki_root(cfg)
+        if args.manage_cmd in {"init", "validate"}:
+            settings = cfg.get("manage", cfg).get("validation", {})
+            forbidden = tuple(settings.get(
+                "forbidden_root_items", DEFAULTS["manage"]["validation"]["forbidden_root_items"],
+            ))
+            if args.manage_cmd == "init":
+                if args.path is not None:
+                    root = checked_wiki_root(args.path)
+                return initialize.init(root, yes=args.yes, forbidden=forbidden)
+            return validation.validate(root, args.source_wiki, forbidden=forbidden)
+        if args.manage_cmd == "write":
+            return notes.write(root, args.path, args.content, yes=args.yes)
+        if args.manage_cmd == "query":
+            return query.query_notes(root, path=args.path, keyword=args.keyword, limit=args.limit)
+        if args.manage_cmd == "lint":
+            return validation.lint(root, args.path)
+        if args.manage_cmd == "get":
+            return query.get(root, args.source_id)
+        if args.manage_cmd == "stats":
+            return {"success": True, "stats": query.stats(root)}
+        if args.manage_cmd == "list":
+            sources = query.list_sources(root)
+        else:
+            conditions = {}
+            if args.has_zotero_key is not None:
+                conditions["has_zotero_key"] = args.has_zotero_key
+            if args.has_doi is not None:
+                conditions["has_doi"] = args.has_doi
+            if args.page_type:
+                conditions["pageType"] = args.page_type
+            sources = query.filter_sources(root, conditions)
+        return {"success": True, "count": len(sources), "sources": sources}
+
     from researcher.manage import WikiSourceManager
     m = WikiSourceManager(cfg)
-    if args.manage_cmd == "init":
-        return m.init(args.path, yes=args.yes)
-    if args.manage_cmd == "write":
-        return m.write(args.path, args.content, yes=args.yes)
-    if args.manage_cmd == "query":
-        return m.query_notes(path=args.path, keyword=args.keyword, limit=args.limit)
-    if args.manage_cmd == "validate":
-        return m.validate(source_wiki=args.source_wiki)
-    if args.manage_cmd == "lint":
-        return m.lint(paths=args.path)
-    if args.manage_cmd == "list":
-        return {"success": True, "count": len(m.list()), "sources": m.list()}
-    if args.manage_cmd == "get":
-        return m.get(args.source_id)
-    if args.manage_cmd == "filter":
-        conds = {}
-        if args.has_zotero_key is not None:
-            conds["has_zotero_key"] = args.has_zotero_key
-        if args.has_doi is not None:
-            conds["has_doi"] = args.has_doi
-        if args.page_type:
-            conds["pageType"] = args.page_type
-        return {"success": True, "count": len(m.filter(conds)), "sources": m.filter(conds)}
-    if args.manage_cmd == "stats":
-        return {"success": True, "stats": m.stats()}
     if args.manage_cmd == "add":
         return m.add(
             item_key=args.item_key,
@@ -398,9 +414,7 @@ def execute(argv: list[str], cfg=None) -> tuple[int, dict]:
         if args.module == "config":
             result = configure(args.config_cmd, write=write)
         else:
-            basic = cfg is None and (args.module == "search" or args.manage_cmd in {
-                "init", "write", "query", "list", "get", "filter", "validate", "lint", "stats",
-            })
+            basic = cfg is None and (args.module == "search" or args.manage_cmd in _LOCAL_COMMANDS)
             if cfg is None:
                 cfg = config(basic=args.module if basic else None)
             active = cfg

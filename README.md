@@ -45,12 +45,12 @@ researcher manage write --path "raw/notes/阅读记录.md" --content "核对论�
 researcher manage query --keyword "评价指标"
 ```
 
-初始化只补齐缺失的 `AGENTS.md` 和目录。原始材料进入 `raw/`，单篇笔记进入 `sources/`，综合论证进入 `syntheses/`。概念、实体与检查报告分别保存在 `concepts/`、`entities/` 和 `reports/`。新建笔记不会覆盖已有文件。
+初始化按[包内指南](src/researcher/wiki/wiki-guide.md)补齐缺失的 `AGENTS.md` 和目录。原始材料进入 `raw/`，单篇笔记进入 `sources/`，综合论证进入 `syntheses/`。概念、实体与检查报告分别保存在 `concepts/`、`entities/` 和 `reports/`。新建笔记不会覆盖已有文件。
 
 ## 组件与文档
 
 - [插件与 Skill](plugins/researcher/skills/researcher/SKILL.md) 负责研究流程、证据核验和写作指南。[GitHub 市场清单](.agents/plugins/marketplace.json) 指向 `plugins/researcher/`。
 - [本地 MCP](docs/mcp.md) 提供 11 个只读工具。[独立 CLI](docs/cli.md) 支持检索、初始化、笔记读写和同步，可[单独安装](docs/installation.md#只安装-cli)。两者共用 [Python 实现](src/researcher/)。
-- [分层迁移目标](docs/roadmap.md#分层迁移目标)是让检索、文献解析和本地笔记分别独立运行。Zotero、WebDAV 和在线摘要按需启用，现有命令和工具名称保持不变。
+- [检索、文献解析与本地笔记](docs/roadmap.md#分层迁移目标)已分为独立模块。Zotero、WebDAV 和在线摘要按需启用，现有命令和工具名称保持不变。
 - [配置与迁移](docs/configuration.md) · [服务与文件安全](docs/service-safety.md) · [安全政策](SECURITY.md)
 - [架构与展望](docs/roadmap.md) · [工程规则](AGENTS.md) · [构建与验收](docs/researcher-distribution.md)

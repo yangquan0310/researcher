@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -28,10 +29,27 @@ RULES = {
 }
 
 
-def check_bytes(name: str, data: bytes) -> list[str]:
+_WIKI_MODULE = re.compile(r"src/researcher/wiki/[A-Za-z_][A-Za-z_0-9]*\.py")
+_WIKI_GUIDE = "src/researcher/wiki/wiki-guide.md"
+
+
+def wiki_sources(manifest: dict) -> frozenset[str]:
+    """仅放行登记在正确类别下的直属模块和唯一指南。"""
+    modules, data = manifest["python"], manifest["data"]
+    if not isinstance(modules, list) or not isinstance(data, dict):
+        raise ValueError("发布清单格式无效")
+    names = {name for name in modules if _WIKI_MODULE.fullmatch(name)}
+    if data.get(_WIKI_GUIDE) == _WIKI_GUIDE.removeprefix("src/"):
+        names.add(_WIKI_GUIDE)
+    return frozenset(names)
+
+
+def check_bytes(name: str, data: bytes, *, wiki_files: frozenset[str] = frozenset()) -> list[str]:
     path = PurePosixPath(name)
+    source = name if name.startswith("src/") else "src/" + name
+    allowed = name in wiki_files and (source == _WIKI_GUIDE or _WIKI_MODULE.fullmatch(source) is not None)
     if (not name or "\\" in name or ":" in name or path.is_absolute() or ".." in path.parts
-            or path.as_posix() != name or any(p.lower() in PRIVATE_DIRS for p in path.parts)
+            or path.as_posix() != name or (not allowed and any(p.lower() in PRIVATE_DIRS for p in path.parts))
             or path.name.lower().startswith(".env") or path.suffix.lower() in PRIVATE_SUFFIXES
             or path.name.lower().endswith((".credentials.json", ".local"))
             or name.lower() == ".codex/config.toml"):
@@ -87,8 +105,15 @@ def index_files() -> tuple[dict[str, bytes], list[str]]:
             raise RuntimeError("读取 Git 文件失败")
         size = int(fields[2])
         contents[name] = data[:size]
-        errors.extend(check_bytes(name, contents[name]))
         data = data[size + 1:]
+    # 只信任本次检查的索引，不能从工作树读取未暂存的例外。
+    try:
+        wiki_files = wiki_sources(json.loads(contents["tools/release-files.json"]))
+    except (KeyError, TypeError, ValueError):
+        errors.append("tools/release-files.json：发布清单缺失或无效")
+        wiki_files = frozenset()
+    for name, content in contents.items():
+        errors.extend(check_bytes(name, content, wiki_files=wiki_files))
     return contents, errors
 
 

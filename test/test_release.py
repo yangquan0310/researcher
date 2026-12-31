@@ -11,7 +11,7 @@ import zipfile
 import pytest
 import yaml
 
-from tools import build_release as build, release_common as release, stage_plugin
+from tools import build_release as build, check_public, release_common as release, stage_plugin
 from tools.check_public import check_bytes
 
 PLUGIN = release.ROOT / "plugins/researcher"
@@ -150,6 +150,53 @@ def test_icon_is_static(files, tag):
 ))
 def test_reject_non_public_files(name):
     assert check_bytes(name, b"x")
+
+
+@pytest.mark.parametrize("prefix", ["src/researcher/wiki", "researcher/wiki"])
+def test_wiki_package_only(prefix):
+    src = f"{prefix}/notes.py"
+    allowed = frozenset({src, f"{prefix}/wiki-guide.md"})
+    assert not check_bytes(src, b"pass", wiki_files=allowed)
+    assert not check_bytes(f"{prefix}/wiki-guide.md", b"# Guide", wiki_files=allowed)
+    assert check_bytes(src, b"pass")
+    for name in ("wiki/sources/x.md", f"{prefix}/note.md", f"{prefix}/private.py", f"{prefix}/.env"):
+        assert check_bytes(name, b"x", wiki_files=allowed)
+    assert check_bytes(src, b"\0", wiki_files=allowed)
+    assert check_bytes(src, b"sk-" + b"x" * 40, wiki_files=allowed)
+    for name in ("wiki/personal.py", f"{prefix}/raw/x.py", f"{prefix}/x/y.py", f"{prefix}/other.md"):
+        assert check_bytes(name, b"x", wiki_files=allowed | {name})
+
+
+def test_only_indexed_manifest_allows_wiki_sources(monkeypatch):
+    code = "src/researcher/wiki/example.py"
+    guide = "src/researcher/wiki/wiki-guide.md"
+    manifest = {"python": [code], "data": {guide: guide.removeprefix("src/")}}
+    names = ["tools/release-files.json", code, guide, "src/researcher/wiki/notes.py", "researcher/wiki/example.py"]
+    entries = b"".join(f"100644 {i} 0\t{name}\0".encode() for i, name in enumerate(names))
+
+    def git(argv, **kwargs):
+        if argv[1] == "ls-files":
+            return entries
+        assert argv[1] == "cat-file"
+        data = [json.dumps(manifest).encode(), b"pass", b"# Guide", b"pass", b"pass"]
+        return b"".join(f"{i} blob {len(blob)}\n".encode() + blob + b"\n" for i, blob in enumerate(data))
+
+    monkeypatch.setattr(check_public.subprocess, "check_output", git)
+    assert [msg.split("：")[0] for msg in check_public.check_index()] == names[3:]
+    manifest["data"][guide] = "researcher/wiki/other.md"
+    assert [msg.split("：")[0] for msg in check_public.check_index()] == names[2:]
+
+
+def test_wiki_wheel_members_require_explicit_permission():
+    files = {"researcher/wiki/notes.py": b"pass", "researcher/wiki/wiki-guide.md": b"# Guide"}
+    archive = build.archive(files)
+    names = frozenset(files)
+    with pytest.raises(ValueError, match="受限或异常路径"):
+        release.read_files(archive, names)
+    assert release.read_files(archive, names, wiki_files=names) == files
+    files["researcher/wiki/private.py"] = b"pass"
+    with pytest.raises(ValueError, match="受限或异常路径"):
+        release.read_files(build.archive(files), set(files), wiki_files=names)
 
 
 @pytest.mark.parametrize("text", (

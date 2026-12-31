@@ -6,6 +6,7 @@ import io
 import json
 import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -14,7 +15,7 @@ import requests
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
-from researcher import utils
+from researcher import configuration
 from researcher.main import main
 from researcher.search import Paper, SearchManager, WanfangSearcher
 
@@ -41,9 +42,10 @@ def sentence(identifier):
 
 class WanfangTests(unittest.TestCase):
     def setUp(self):
-        with patch.dict(os.environ, {"WFDATA_APP_KEY": "fake-key"}, clear=True), \
-                patch.object(utils, "load_local_env"), patch.object(Path, "home", return_value=Path.cwd()):
-            self.cfg = utils.config()
+        with tempfile.TemporaryDirectory() as home, patch.dict(
+            os.environ, {"WFDATA_APP_KEY": "fake-key", "HOME": home, "USERPROFILE": home}, clear=True,
+        ):
+            self.cfg = configuration.config()
         self.post = self.enter_patch(patch("requests.Session.post"))
         self.get = self.enter_patch(patch("requests.Session.get", side_effect=AssertionError("意外的 GET 请求")))
         self.enter_patch(patch("urllib.request.urlopen", side_effect=AssertionError("意外的 arXiv 请求")))

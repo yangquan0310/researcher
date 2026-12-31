@@ -13,10 +13,11 @@ import pytest
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
 from researcher.main import execute, main
-from researcher.manage import manager
 from researcher.paths import checked_wiki_root, create_new_file
+from researcher.wiki import initialize
+from researcher.wiki.validation import PAGE_TYPES
 
-GUIDE = Path(manager.__file__).with_name("wiki-guide.md")
+GUIDE = Path(initialize.__file__).with_name("wiki-guide.md")
 RAW = {"raw/articles", "raw/papers", "raw/books", "raw/notes", "raw/assets"}
 
 
@@ -52,7 +53,7 @@ def test_empty_preview_apply_validate_and_repeat(wiki, capsys):
     result = json.loads(capsys.readouterr().out)
     assert result["stats"]["created"] == 12
     assert {row["action"] for row in result["items"]} == {"created"}
-    required = manager.WikiSourceManager().required_dirs
+    required = PAGE_TYPES
     assert {item.relative_to(wiki).as_posix() for item in wiki.rglob("*")} == set(required) | RAW | {"AGENTS.md"}
     assert (wiki / "AGENTS.md").read_bytes() == GUIDE.read_bytes()
     assert execute(["manage", "validate", "--strict"])[0] == 0
@@ -204,7 +205,7 @@ def test_installed_template_can_be_a_cached_package_resource(wiki, monkeypatch):
     package.mkdir()
     cached = Path.home() / "guide-cache"
     cached.write_bytes(GUIDE.read_bytes())
-    monkeypatch.setattr(manager, "__file__", str(package / "manager.py"))
+    monkeypatch.setattr(initialize, "__file__", str(package / "initialize.py"))
     run("--yes", expected=1)
     assert not wiki.parent.exists()
     (package / "wiki-guide.md").hardlink_to(cached)
@@ -212,6 +213,20 @@ def test_installed_template_can_be_a_cached_package_resource(wiki, monkeypatch):
     guide = wiki / "AGENTS.md"
     assert guide.read_bytes() == cached.read_bytes()
     assert not guide.samefile(cached)
+
+
+def test_empty_config_uses_declared_forbidden_items(wiki, monkeypatch):
+    from researcher._settings import DEFAULTS
+
+    monkeypatch.setitem(DEFAULTS["manage"]["validation"], "forbidden_root_items", ["sources"])
+    status, preview = execute(["manage", "init", "--yes"], cfg={})
+    assert status == 1 and preview["conflicts"][0]["path"] == "sources"
+    assert not wiki.exists()
+    (wiki / "sources").mkdir(parents=True)
+    status, result = execute(["manage", "validate", "--strict"], cfg={})
+    assert status == 1 and result["forbidden_present"] == ["sources"]
+    _, result = execute(["manage", "validate"], cfg={"validation": {"forbidden_root_items": []}})
+    assert result["forbidden_present"] == []
 
 
 def test_conflicting_validation_setting_stops_before_creation(wiki, monkeypatch):
@@ -225,7 +240,7 @@ def test_racing_writer_keeps_complete_guide_and_can_resume(wiki):
         path.write_bytes(b"another writer")
         create_new_file(path, content)
 
-    with patch.object(manager, "create_new_file", side_effect=other_writer):
+    with patch.object(initialize, "create_new_file", side_effect=other_writer):
         result = run("--yes", expected=1)
     assert result["stats"]["created"] == 11
     assert (wiki / "AGENTS.md").read_bytes() == b"another writer"

@@ -32,8 +32,18 @@
     "src/researcher/summarize/__init__.py",
     "src/researcher/summarize/summarizer.py",
     "src/researcher/transport.py",
-    "src/researcher/utils.py"
+    "src/researcher/wiki/__init__.py",
+    "src/researcher/wiki/frontmatter.py",
+    "src/researcher/wiki/initialize.py",
+    "src/researcher/wiki/notes.py",
+    "src/researcher/wiki/query.py",
+    "src/researcher/wiki/validation.py"
   ],
+  "data": {
+    "src/config.json": "researcher/config.json",
+    "src/VERSION.json": "researcher/VERSION.json",
+    "src/researcher/wiki/wiki-guide.md": "researcher/wiki/wiki-guide.md"
+  },
   "plugin": [
     ".codex-plugin/plugin.json",
     ".mcp.json",

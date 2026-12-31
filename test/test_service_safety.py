@@ -19,11 +19,12 @@ sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).
 from researcher.manage.attachments import AttachmentManager, _OriginScopedRefererRedirectHandler
 from researcher.manage.interoperability import InteroperabilityManager
 from researcher.manage.manager import WikiSourceManager
-from researcher.paths import wiki_path
+from researcher.paths import wiki_path, wiki_root
 from researcher.search.arxiv import ArxivSearcher
 from researcher.search.semantic_scholar import SemanticScholarSearcher
 from researcher.summarize.summarizer import Summarizer
 from researcher.transport import ServiceConfigurationError, open_service
+from researcher.wiki import query, validation
 
 
 @pytest.fixture
@@ -180,9 +181,9 @@ def test_hardlinked_source_blocks_reads_previews_and_full_scan(cfg, tmp_path):
     outside = tmp_path / "outside.md"
     outside.write_text("private", encoding="utf-8")
     (manager.sources_dir / "page.md").hardlink_to(outside)
-    lint = manager.lint()
+    lint = validation.lint(manager.wiki_root)
     assert lint["success"] is False and lint["errors"][0]["code"] == "invalid-path"
-    for invoke in (manager.list, lambda: manager.get("source.page"),
+    for invoke in (lambda: query.list_sources(manager.wiki_root), lambda: query.get(manager.wiki_root, "source.page"),
                    lambda: manager.pull(source_file="sources/page.md"),
                    lambda: manager.push(source_file="sources/page.md"),
                    lambda: InteroperabilityManager(manager).audit()):
@@ -192,7 +193,7 @@ def test_hardlinked_source_blocks_reads_previews_and_full_scan(cfg, tmp_path):
 
 
 def test_block_linked_ancestors_without_following_them(cfg, monkeypatch):
-    manager = WikiSourceManager(cfg)
+    root = wiki_root(cfg)
     original = Path.lstat
 
     def junction(path, *args, **kwargs):
@@ -203,7 +204,7 @@ def test_block_linked_ancestors_without_following_them(cfg, monkeypatch):
 
     monkeypatch.setattr(Path, "lstat", junction)
     assert AttachmentManager(cfg)._destination("raw/file.pdf") is None
-    assert not manager._link_target_exists("sources/page.md", "../raw/file.pdf", set(), wikilink=False)
+    assert not validation._link_target_exists(root, "sources/page.md", "../raw/file.pdf", set(), wikilink=False)
 
 
 def test_raw_reference_and_markdown_links(cfg, tmp_path):
@@ -212,10 +213,10 @@ def test_raw_reference_and_markdown_links(cfg, tmp_path):
     page.write_text("---\nid: source.page\nzotero_item_key: ABCDEFGH\nraw_path: raw/file.txt\n---\n", encoding="utf-8")
     file = manager.wiki_root / "raw" / "file.txt"
     file.write_text("private", encoding="utf-8")
-    assert manager._link_target_exists("sources/page.md", "../raw/file.txt", set(), wikilink=False)
+    assert validation._link_target_exists(manager.wiki_root, "sources/page.md", "../raw/file.txt", set(), wikilink=False)
     (tmp_path / "outside.txt").hardlink_to(file)
     for link in ("../../outside.txt", "..%2F..%2Foutside.txt", "../raw/file.txt", "file:///outside.txt"):
-        assert not manager._link_target_exists("sources/page.md", link, set(), wikilink=False)
+        assert not validation._link_target_exists(manager.wiki_root, "sources/page.md", link, set(), wikilink=False)
     with pytest.raises(ValueError, match="硬链接"):
         Summarizer(cfg)._bound_source_abstract(manager, "ABCDEFGH")
 
@@ -225,11 +226,11 @@ def test_validate_checks_root_and_comparison_wiki(cfg, tmp_path):
     source.mkdir()
     page = source / "demo.md"
     page.write_text("demo", encoding="utf-8")
-    manager = WikiSourceManager(cfg)
-    assert manager.validate(str(source))["source_file_missing"] == ["demo.md"]
+    root = wiki_root(cfg)
+    assert validation.validate(root, str(source))["source_file_missing"] == ["demo.md"]
     (tmp_path / "other.md").hardlink_to(page)
     with pytest.raises(ValueError, match="硬链接"):
-        manager.validate(str(source))
+        validation.validate(root, str(source))
 
 
 def test_oversized_file_transfer_leaves_targets_untouched(cfg, tmp_path):

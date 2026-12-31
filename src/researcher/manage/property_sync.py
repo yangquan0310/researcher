@@ -10,7 +10,8 @@ from pathlib import Path
 
 from researcher.manage.interoperability import InteroperabilityManager, KEY_RE, clean, normalize_doi, normalize_key
 from researcher.paths import wiki_path
-from researcher.utils import frontmatter
+from researcher.wiki.frontmatter import frontmatter
+from researcher.wiki.notes import atomic_write
 
 
 SOURCE_TO_ITEM = {
@@ -494,4 +495,4 @@ class ItemPropertySync:
         checked, _ = frontmatter(output)
         if any(not self._same_value(checked.get(key), value) for key, value in updates.items()):
             raise RuntimeError("source YAML update verification failed")
-        self.m.atomic_write(path, output)
+        atomic_write(self.m.wiki_root, path, output)

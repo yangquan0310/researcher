@@ -122,12 +122,12 @@ class SummarizerOcrCorruptionTests(unittest.TestCase):
             (root / "sources").mkdir()
             (root / "raw" / "papers").mkdir(parents=True)
             (root / "sources" / "example.md").write_text(
-                "---\ntitle: Example study\nraw_path: raw/papers/example.pdf\n---\n", encoding="utf-8"
+                "---\ntitle: Example study\npageType: source\nid: source.example\n"
+                "zotero_item_key: ABCDEFGH\nraw_path: raw/papers/example.pdf\n---\n", encoding="utf-8"
             )
             pdf_path = root / "raw" / "papers" / "example.pdf"
             pdf_path.write_bytes(b"%PDF-test")
             manager = SimpleNamespace(
-                list=lambda: [{"zotero_item_key": "ABCDEFGH", "file": "example.md", "title": "Example study"}],
                 sources_dir=root / "sources",
                 wiki_root=root,
             )

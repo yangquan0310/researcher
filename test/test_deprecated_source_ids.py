@@ -1144,7 +1144,6 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "layout_page_texts": [],
         }
         manager = SimpleNamespace(
-            list=lambda: [{"zotero_item_key": "ABCDEFGH", "file": "test.md"}],
             sources_dir=sources_dir,
             wiki_root=Path(self.temp_dir.name),
         )
@@ -1183,7 +1182,6 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "image_ocr": [],
         }
         manager = SimpleNamespace(
-            list=lambda: [{"zotero_item_key": "ABCDEFGH", "file": "test.md"}],
             sources_dir=sources_dir,
             wiki_root=Path(self.temp_dir.name),
         )
@@ -1262,7 +1260,6 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "layout_page_texts": [],
         }
         manager = SimpleNamespace(
-            list=lambda: [{"zotero_item_key": "ABCDEFGH", "file": "thesis.md"}],
             sources_dir=sources_dir,
             wiki_root=Path(self.temp_dir.name),
         )
@@ -1462,7 +1459,6 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             encoding="utf-8",
         )
         manager = SimpleNamespace(
-            list=lambda: [{"zotero_item_key": "ABCDEFGH", "file": "scan.md"}],
             sources_dir=sources_dir,
             wiki_root=Path(self.temp_dir.name),
         )
@@ -1502,7 +1498,6 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             encoding="utf-8",
         )
         manager = SimpleNamespace(
-            list=lambda: [{"zotero_item_key": "ABCDEFGH", "file": "searchable.md"}],
             sources_dir=sources_dir,
             wiki_root=Path(self.temp_dir.name),
         )
