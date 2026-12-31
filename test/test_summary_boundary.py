@@ -174,6 +174,29 @@ def test_empty_companion_preserves_scan_error(tmp_path, ocr, code, corrupted):
     assert result["errors"][-1]["code"] == code
 
 
+def test_unreadable_companion_keeps_its_error_and_still_allows_fallback(tmp_path, monkeypatch):
+    _bind_pdf(tmp_path)
+    unreadable = tmp_path / _COMPANION
+    unreadable.touch()
+    open_file = Path.open
+
+    def deny_companion(path, *args, **kwargs):
+        if path == unreadable:
+            raise PermissionError("无法读取伴随文件")
+        return open_file(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", deny_companion)
+    with patch.object(pdf, "extract_pdf", return_value=_READABLE):
+        result, model = _run(tmp_path)
+        assert not result["success"] and result["abstract_evidence_path"] == _COMPANION
+        assert result["errors"][-1]["code"] == "source-text-extraction-failed"
+        model.assert_not_called()
+        _text(tmp_path, "raw/papers/study-zotero-fulltext.txt", _TEXT)
+        fallback, model = _run(tmp_path)
+    assert fallback["success"] and fallback["abstract_evidence_path"] == "raw/papers/study-zotero-fulltext.txt"
+    model.assert_called_once_with(_TEXT, _SETTINGS)
+
+
 @pytest.mark.parametrize("layers", [
     {"page_texts": [_page(_TEXT)], "pdfplumber_page_texts": [_page(_SPACED)], "column_page_abstracts": [_SPACED]},
     {"page_texts": [_page(_SPACED)], "pdfplumber_page_texts": [_page(_TEXT)], "column_page_abstracts": [_SPACED]},
@@ -217,6 +240,9 @@ def test_pdf_unusable_text_never_reaches_model(tmp_path, candidate):
     "Contents\n1. Motivation\n2. Results",
     "https://example.test/first\nhttps://example.test/second",
     "[Full text](https://example.test/article)\nhttps://example.test/appendix",
+    "- https://example.test/first\n- https://example.test/second",
+    "1. https://example.test/first\n2. https://example.test/second",
+    "https://example.test/first | https://example.test/second",
 ])
 def test_automatic_evidence_skips_multiline_listings(tmp_path, listing):
     _bind_pdf(tmp_path)

@@ -98,7 +98,9 @@ def is_non_substantive_abstract(text: str, title: str | None = None) -> bool:
         r"\[[^\]]{1,300}\]\((?:https?://|www\.)[^)\s]+\)",
         r"<a\b[^>]*>.*?</a>",
     )
-    if normalized and not re.sub("|".join(link_only_patterns), "", normalized, flags=re.IGNORECASE).strip():
+    # 列表序号、项目符号和分隔符本身不能提供摘要证据。
+    remainder, links = re.subn("|".join(link_only_patterns), "", normalized, flags=re.IGNORECASE)
+    if links and not any(char.isalpha() for char in remainder):
         return True
     # 提取后换行可能已被合并。保留以 Contents of 或“目录结构”等词开头的正文。
     if re.match(
