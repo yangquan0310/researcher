@@ -111,13 +111,19 @@ class CliEnvelopeTests(unittest.TestCase):
         for name, (argv, method, arguments) in commands.items():
             with self.subTest(command=name):
                 stdout = io.StringIO()
-                with patch("researcher.main.config", return_value={}):
-                    with patch("researcher.manage.WikiSourceManager"):
-                        with patch("researcher.manage.interoperability.InteroperabilityManager") as cls:
-                            getattr(cls.return_value, method).return_value = {"success": True, "dry_run": True}
-                            with contextlib.redirect_stdout(stdout):
-                                exit_code = main(argv)
-                            getattr(cls.return_value, method).assert_called_once_with(*arguments)
+                with (
+                    patch("researcher.main.config", return_value={}),
+                    patch("researcher.extensions.zotero.items.ZoteroItems") as items,
+                    patch("researcher.extensions.zotero.bindings.Bindings") as bindings,
+                ):
+                    target = items.return_value if method == "publish" else bindings.return_value
+                    kwargs = {"bindings": bindings.return_value} if method == "publish" else {}
+                    operation = getattr(target, method)
+                    operation.return_value = {"success": True, "dry_run": True}
+                    with contextlib.redirect_stdout(stdout):
+                        exit_code = main(argv)
+                    bindings.assert_called_once_with(items.return_value)
+                    operation.assert_called_once_with(*arguments, **kwargs)
                 self.assertEqual(exit_code, 0)
                 self.assertTrue(json.loads(stdout.getvalue())["dry_run"])
 
@@ -129,11 +135,10 @@ class CliEnvelopeTests(unittest.TestCase):
     def test_manage_push_defaults_to_preview(self):
         stdout = io.StringIO()
         with patch("researcher.main.config", return_value={}):
-            with patch("researcher.manage.WikiSourceManager") as cls:
+            with patch("researcher.extensions.zotero.property_sync.ItemPropertySync") as cls:
                 cls.return_value.push.return_value = {"success": True, "dry_run": True, "items": [{"changes": {}}]}
-                with patch("researcher.manage.interoperability.InteroperabilityManager"):
-                    with contextlib.redirect_stdout(stdout):
-                        exit_code = main(["manage", "push", "--source-file", "sources/example.md"])
+                with contextlib.redirect_stdout(stdout):
+                    exit_code = main(["manage", "push", "--source-file", "sources/example.md"])
                 cls.return_value.push.assert_called_once_with(source_file="sources/example.md", item_key=None, yes=False, dry_run=True, clear_fields=[], replace_issn=False)
 
         self.assertEqual(exit_code, 0)
@@ -142,11 +147,10 @@ class CliEnvelopeTests(unittest.TestCase):
     def test_manage_pull_defaults_to_preview(self):
         stdout = io.StringIO()
         with patch("researcher.main.config", return_value={}):
-            with patch("researcher.manage.WikiSourceManager") as cls:
+            with patch("researcher.extensions.zotero.property_sync.ItemPropertySync") as cls:
                 cls.return_value.pull.return_value = {"success": True, "dry_run": True, "items": [{"changes": {}}]}
-                with patch("researcher.manage.interoperability.InteroperabilityManager"):
-                    with contextlib.redirect_stdout(stdout):
-                        exit_code = main(["manage", "pull", "--item-key", "ABCDEFGH"])
+                with contextlib.redirect_stdout(stdout):
+                    exit_code = main(["manage", "pull", "--item-key", "ABCDEFGH"])
                 cls.return_value.pull.assert_called_once_with(source_file=None, item_key="ABCDEFGH", yes=False, dry_run=True)
         self.assertEqual(exit_code, 0)
         self.assertTrue(json.loads(stdout.getvalue())["dry_run"])
@@ -154,15 +158,14 @@ class CliEnvelopeTests(unittest.TestCase):
     def test_manage_push_passes_explicit_clear_fields(self):
         stdout = io.StringIO()
         with patch("researcher.main.config", return_value={}):
-            with patch("researcher.manage.WikiSourceManager") as cls:
+            with patch("researcher.extensions.zotero.property_sync.ItemPropertySync") as cls:
                 cls.return_value.push.return_value = {"success": True, "dry_run": True, "items": [{"changes": {}}]}
-                with patch("researcher.manage.interoperability.InteroperabilityManager"):
-                    with contextlib.redirect_stdout(stdout):
-                        exit_code = main([
-                            "manage", "push", "--source-file", "sources/example.md",
-                            "--clear-field", "zotero_volume", "--clear-field", "zotero_issue",
-                            "--replace-issn",
-                        ])
+                with contextlib.redirect_stdout(stdout):
+                    exit_code = main([
+                        "manage", "push", "--source-file", "sources/example.md",
+                        "--clear-field", "zotero_volume", "--clear-field", "zotero_issue",
+                        "--replace-issn",
+                    ])
                 cls.return_value.push.assert_called_once_with(
                     source_file="sources/example.md", item_key=None, yes=False, dry_run=True,
                     clear_fields=["zotero_volume", "zotero_issue"], replace_issn=True,

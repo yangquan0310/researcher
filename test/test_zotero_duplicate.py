@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -7,21 +8,23 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(ROOT / "src")))
 
+from researcher.extensions.zotero.bindings import Bindings
 from researcher.extensions.zotero.client import ZoteroClient
-from researcher.manage.interoperability import InteroperabilityManager
+from researcher.extensions.zotero.items import ZoteroItems
 
 
-class FakeManager:
+class FakeItems(ZoteroItems):
     def __init__(self):
         client = SimpleNamespace(
             zotero_web_get=self._get,
             zotero_web_delete=self._delete,
         )
-        self.zotero_items = SimpleNamespace(client=client, zotero_item=self._lookup)
-        self.sources_dir = Path("sources")
-        self.items = {
+        super().__init__(Path("unused"), client)
+        self.bindings = Bindings(self)
+        self.bindings.binding_sources = lambda: list(self.bound)
+        self.records = {
             "KEEP0001": self.record("KEEP0001"),
             "REMOVE01": self.record("REMOVE01"),
         }
@@ -45,8 +48,8 @@ class FakeManager:
         data.update(changes)
         return {"key": key, "version": 7, "data": data}
 
-    def _lookup(self, key, strict=False):
-        row = self.items.get(key)
+    def zotero_item(self, key, strict=False):
+        row = self.records.get(key)
         if not row:
             return None
         data = row["data"]
@@ -61,60 +64,48 @@ class FakeManager:
             return self.active
         raise AssertionError(path)
 
-    def binding_sources(self):
-        return self.bound
-
     def _delete(self, path, version):
         self.deleted.append((path, version))
         self.deleted_items = ["REMOVE01"]
 
-    def files(self, _directory):
-        return []
-
-    def rel(self, path):
-        return str(path)
-
 
 class ZoteroDuplicateTests(unittest.TestCase):
     def test_preview_requires_identical_metadata_and_shared_strong_id(self):
-        manager = FakeManager()
-        tool = InteroperabilityManager(manager)
-        result = tool.remove("KEEP0001", "REMOVE01")
+        items = FakeItems()
+        result = items.remove("KEEP0001", "REMOVE01", bindings=items.bindings)
         self.assertTrue(result["success"])
         self.assertTrue(result["dry_run"])
-        self.assertEqual(manager.deleted, [])
+        self.assertEqual(items.deleted, [])
 
     def test_different_metadata_blocks(self):
-        manager = FakeManager()
-        manager.items["REMOVE01"] = manager.record("REMOVE01", title="Different title")
-        result = InteroperabilityManager(manager).remove("KEEP0001", "REMOVE01")
+        items = FakeItems()
+        items.records["REMOVE01"] = items.record("REMOVE01", title="Different title")
+        result = items.remove("KEEP0001", "REMOVE01", bindings=items.bindings)
         self.assertFalse(result["success"])
         self.assertEqual(result["conflicts"][0]["issue"], "editable-fields-differ")
 
     def test_child_or_source_binding_blocks(self):
-        manager = FakeManager()
-        manager.children = [{"key": "CHILD000"}]
-        result = InteroperabilityManager(manager).remove("KEEP0001", "REMOVE01")
+        items = FakeItems()
+        items.children = [{"key": "CHILD000"}]
+        result = items.remove("KEEP0001", "REMOVE01", bindings=items.bindings)
         self.assertEqual(result["conflicts"][0]["issue"], "remove-item-has-children")
 
-        manager = FakeManager()
-        manager.bound = [{"zotero_item_key": "REMOVE01", "file": "sources/duplicate.md"}]
-        tool = InteroperabilityManager(manager)
-        tool.binding_sources = lambda: manager.bound
-        result = tool.remove("KEEP0001", "REMOVE01")
+        items = FakeItems()
+        items.bound = [{"zotero_item_key": "REMOVE01", "file": "sources/duplicate.md"}]
+        result = items.remove("KEEP0001", "REMOVE01", bindings=items.bindings)
         self.assertEqual(result["conflicts"][0]["issue"], "remove-item-still-source-bound")
 
     def test_explicit_write_uses_version_and_verifies_trash(self):
-        manager = FakeManager()
-        result = InteroperabilityManager(manager).remove("KEEP0001", "REMOVE01", dry_run=False, yes=True)
+        items = FakeItems()
+        result = items.remove("KEEP0001", "REMOVE01", bindings=items.bindings, dry_run=False, yes=True)
         self.assertTrue(result["success"])
-        self.assertEqual(manager.deleted, [("/items/REMOVE01", 7)])
+        self.assertEqual(items.deleted, [("/items/REMOVE01", 7)])
         self.assertTrue(result["items"][0]["verified_deleted"])
 
     def test_missing_shared_identifier_blocks(self):
-        manager = FakeManager()
-        manager.items["REMOVE01"] = manager.record("REMOVE01", DOI="10.9999/other")
-        result = InteroperabilityManager(manager).remove("KEEP0001", "REMOVE01")
+        items = FakeItems()
+        items.records["REMOVE01"] = items.record("REMOVE01", DOI="10.9999/other")
+        result = items.remove("KEEP0001", "REMOVE01", bindings=items.bindings)
         self.assertFalse(result["success"])
         self.assertEqual(result["conflicts"][0]["issue"], "no-shared-strong-identifier")
 

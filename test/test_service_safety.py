@@ -16,11 +16,11 @@ import pytest
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
+from researcher.extensions.zotero.bindings import Bindings
 from researcher.extensions.zotero.client import ZoteroClient
 from researcher.extensions.zotero.items import ZoteroItems
+from researcher.extensions.zotero.property_sync import ItemPropertySync
 from researcher.manage.attachments import AttachmentManager, _OriginScopedRefererRedirectHandler
-from researcher.manage.interoperability import InteroperabilityManager
-from researcher.manage.manager import WikiSourceManager
 from researcher.paths import wiki_path, wiki_root
 from researcher.search.arxiv import ArxivSearcher
 from researcher.search.semantic_scholar import SemanticScholarSearcher
@@ -169,26 +169,30 @@ def test_reject_ambiguous_names(cfg, name):
 
 
 def test_reports_and_source_previews_reject_other_directories_before_request(cfg):
-    manager = WikiSourceManager(cfg)
+    root = wiki_root(cfg)
+    bindings = Bindings(ZoteroItems(root, ZoteroClient(cfg["zotero"])))
+    sync = ItemPropertySync(bindings)
     with patch("researcher.extensions.zotero.client.open_service") as request:
-        assert not InteroperabilityManager(manager).audit(report="sources/wrong.md")["success"]
-        assert not manager.pull(source_file="reports/wrong.md")["success"]
-        assert not manager.push(source_file="../wrong.md")["success"]
+        assert not bindings.audit(report="sources/wrong.md")["success"]
+        assert not sync.pull(source_file="reports/wrong.md")["success"]
+        assert not sync.push(source_file="../wrong.md")["success"]
         request.assert_not_called()
     assert AttachmentManager(cfg)._destination("raw/../sources/wrong.md") is None
 
 
 def test_hardlinked_source_blocks_reads_previews_and_full_scan(cfg, tmp_path):
-    manager = WikiSourceManager(cfg)
+    root = wiki_root(cfg)
+    bindings = Bindings(ZoteroItems(root, ZoteroClient(cfg["zotero"])))
+    sync = ItemPropertySync(bindings)
     outside = tmp_path / "outside.md"
     outside.write_text("private", encoding="utf-8")
-    (manager.sources_dir / "page.md").hardlink_to(outside)
-    lint = validation.lint(manager.wiki_root)
+    (root / "sources" / "page.md").hardlink_to(outside)
+    lint = validation.lint(root)
     assert lint["success"] is False and lint["errors"][0]["code"] == "invalid-path"
-    for invoke in (lambda: query.list_sources(manager.wiki_root), lambda: query.get(manager.wiki_root, "source.page"),
-                   lambda: manager.pull(source_file="sources/page.md"),
-                   lambda: manager.push(source_file="sources/page.md"),
-                   lambda: InteroperabilityManager(manager).audit()):
+    for invoke in (lambda: query.list_sources(root), lambda: query.get(root, "source.page"),
+                   lambda: sync.pull(source_file="sources/page.md"),
+                   lambda: sync.push(source_file="sources/page.md"),
+                   lambda: bindings.audit()):
         with pytest.raises(ValueError, match="硬链接"):
             invoke()
     assert outside.read_text(encoding="utf-8") == "private"
@@ -210,15 +214,15 @@ def test_block_linked_ancestors_without_following_them(cfg, monkeypatch):
 
 
 def test_raw_reference_and_markdown_links(cfg, tmp_path):
-    manager = WikiSourceManager(cfg)
-    page = manager.sources_dir / "page.md"
+    root = wiki_root(cfg)
+    page = root / "sources" / "page.md"
     page.write_text("---\nid: source.page\nzotero_item_key: ABCDEFGH\nraw_path: raw/file.txt\n---\n", encoding="utf-8")
-    file = manager.wiki_root / "raw" / "file.txt"
+    file = root / "raw" / "file.txt"
     file.write_text("private", encoding="utf-8")
-    assert validation._link_target_exists(manager.wiki_root, "sources/page.md", "../raw/file.txt", set(), wikilink=False)
+    assert validation._link_target_exists(root, "sources/page.md", "../raw/file.txt", set(), wikilink=False)
     (tmp_path / "outside.txt").hardlink_to(file)
     for link in ("../../outside.txt", "..%2F..%2Foutside.txt", "../raw/file.txt", "file:///outside.txt"):
-        assert not validation._link_target_exists(manager.wiki_root, "sources/page.md", link, set(), wikilink=False)
+        assert not validation._link_target_exists(root, "sources/page.md", link, set(), wikilink=False)
     with pytest.raises(ValueError, match="硬链接"):
         Summarizer(cfg)._bound_source_abstract("ABCDEFGH")
 

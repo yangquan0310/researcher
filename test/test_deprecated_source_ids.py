@@ -9,12 +9,11 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
+from researcher.extensions.zotero.bindings import Bindings
 from researcher.extensions.zotero.client import ZoteroClient
 from researcher.extensions.zotero.items import ZoteroItems, item_kind
 from researcher.extensions.zotero.notes import ZoteroNotes
 from researcher.main import json_default
-from researcher.manage.manager import WikiSourceManager
-from researcher.manage.interoperability import InteroperabilityManager
 from researcher.reading import layout, pdf
 from researcher.reading.abstract import abstract_section
 from researcher.reading.quality import abstract_appears_truncated, is_non_substantive_abstract
@@ -1973,7 +1972,7 @@ heoretical structures within cognitive science come in different forms and intro
         self.assertIn("key: ABCDEFGH", result)
 
     def test_interoperability_updates_do_not_propose_source_ids(self):
-        manager = InteroperabilityManager(WikiSourceManager(self.cfg))
+        bindings = Bindings(ZoteroItems(Path(self.temp_dir.name), ZoteroClient({})))
         item = {
             "key": "ABCDEFGH",
             "title": "Test article",
@@ -1982,13 +1981,13 @@ heoretical structures within cognitive science come in different forms and intro
             "identifiers": {"doi": "10.1234/example"},
         }
 
-        result = manager._zotero_fields(item)
+        result = bindings._zotero_fields(item)
 
         self.assertNotIn("sourceIds", result)
         self.assertEqual(result["zotero_doi"], "10.1234/example")
 
     def test_refresh_keeps_verified_subtype_for_broad_zotero_item_type(self):
-        manager = InteroperabilityManager(WikiSourceManager(self.cfg))
+        bindings = Bindings(ZoteroItems(Path(self.temp_dir.name), ZoteroClient({})))
         item = {
             "key": "ABCDEFGH",
             "title": "R methods notes",
@@ -1998,22 +1997,21 @@ heoretical structures within cognitive science come in different forms and intro
         }
         source = {"metadata": {"zotero_type": "lecture-notes"}}
 
-        result = manager._zotero_fields(item, source)
+        result = bindings._zotero_fields(item, source)
 
         self.assertEqual(result["zotero_type"], "lecture-notes")
         item["data"]["itemType"] = "journalArticle"
         source["metadata"]["zotero_type"] = "review"
-        self.assertEqual(manager._zotero_fields(item, source)["zotero_type"], "review")
+        self.assertEqual(bindings._zotero_fields(item, source)["zotero_type"], "review")
         item["data"]["itemType"] = "manuscript"
         source["metadata"]["zotero_type"] = "thesis"
-        self.assertEqual(manager._zotero_fields(item, source)["zotero_type"], "thesis")
+        self.assertEqual(bindings._zotero_fields(item, source)["zotero_type"], "thesis")
         item["data"]["itemType"] = "report"
         source["metadata"]["zotero_type"] = "dataset"
-        self.assertEqual(manager._zotero_fields(item, source)["zotero_type"], "dataset")
+        self.assertEqual(bindings._zotero_fields(item, source)["zotero_type"], "dataset")
 
     def test_book_section_and_report_are_not_classified_as_papers(self):
-        wiki = WikiSourceManager(self.cfg)
-        manager = InteroperabilityManager(wiki)
+        bindings = Bindings(ZoteroItems(Path(self.temp_dir.name), ZoteroClient({})))
         self.assertEqual(item_kind("bookSection"), "book-chapter")
         self.assertEqual(item_kind("report"), "report")
         self.assertEqual(item_kind("thesis"), "thesis")
@@ -2024,11 +2022,10 @@ heoretical structures within cognitive science come in different forms and intro
             "data": {"itemType": "bookSection"},
             "identifiers": {"doi": ""},
         }
-        self.assertEqual(manager._zotero_fields(item)["zotero_type"], "book-chapter")
+        self.assertEqual(bindings._zotero_fields(item)["zotero_type"], "book-chapter")
 
     def test_unknown_zotero_types_are_not_classified_as_papers(self):
-        wiki = WikiSourceManager(self.cfg)
-        manager = InteroperabilityManager(wiki)
+        bindings = Bindings(ZoteroItems(Path(self.temp_dir.name), ZoteroClient({})))
         item = {
             "key": "ABCDEFGH",
             "title": "ACT-R software",
@@ -2038,7 +2035,7 @@ heoretical structures within cognitive science come in different forms and intro
         }
 
         self.assertIsNone(item_kind("blogPost"))
-        self.assertNotIn("zotero_type", manager._zotero_fields(item))
+        self.assertNotIn("zotero_type", bindings._zotero_fields(item))
         self.assertIsNone(Summarizer._source_type("blogPost"))
 
     def test_summarize_keeps_creator_roles_separate(self):

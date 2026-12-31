@@ -9,7 +9,7 @@ from types import SimpleNamespace
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
 from researcher.main import build_parser, standard_manage_result
-from researcher.manage.interoperability import InteroperabilityManager
+from researcher.extensions.zotero.items import ZoteroItems
 
 
 ATTACHMENT_KEY = "YQ8ARD3C"
@@ -17,13 +17,13 @@ OLD_PARENT_KEY = "M5F7BPXU"
 NEW_PARENT_KEY = "ABCD1234"
 
 
-class FakeManager:
+class FakeItems(ZoteroItems):
     def __init__(self):
         client = SimpleNamespace(
             zotero_web_get=self._get,
             zotero_web_patch=self._patch,
         )
-        self.zotero_items = SimpleNamespace(client=client, zotero_item=self._lookup)
+        super().__init__(Path("unused"), client)
         self.attachment = {
             "key": ATTACHMENT_KEY,
             "version": 7,
@@ -41,7 +41,7 @@ class FakeManager:
             return self.attachment
         raise AssertionError(f"unexpected direct lookup: {path}")
 
-    def _lookup(self, key, strict=False):
+    def zotero_item(self, key, strict=False):
         return self.parents.get(key)
 
     def _patch(self, path, payload, version=None):
@@ -53,43 +53,49 @@ class FakeManager:
 
 class ZoteroAttachmentReparentTests(unittest.TestCase):
     def setUp(self):
-        self.manager = FakeManager()
-        self.interop = InteroperabilityManager(self.manager)
+        self.items = FakeItems()
 
     def test_dry_run_previews_verified_parent_change_without_writing(self):
-        result = self.interop.reparent(ATTACHMENT_KEY, OLD_PARENT_KEY, NEW_PARENT_KEY)
+        result = self.items.reparent(ATTACHMENT_KEY, OLD_PARENT_KEY, NEW_PARENT_KEY)
 
         self.assertTrue(result["success"])
         self.assertTrue(result["dry_run"])
         self.assertEqual(result["items"][0]["from_parent_item_key"], OLD_PARENT_KEY)
         self.assertEqual(result["items"][0]["parent_item_key"], NEW_PARENT_KEY)
-        self.assertEqual(self.manager.patch_calls, [])
+        self.assertEqual(self.items.patch_calls, [])
 
     def test_write_uses_attachment_version_and_verifies_readback(self):
-        result = self.interop.reparent(ATTACHMENT_KEY, OLD_PARENT_KEY, NEW_PARENT_KEY, dry_run=False, yes=True)
+        result = self.items.reparent(ATTACHMENT_KEY, OLD_PARENT_KEY, NEW_PARENT_KEY, dry_run=False, yes=True)
 
         self.assertTrue(result["success"])
         self.assertTrue(result["consistent"])
-        self.assertEqual(self.manager.patch_calls, [(f"/items/{ATTACHMENT_KEY}", {"parentItem": NEW_PARENT_KEY}, 7)])
-        self.assertEqual(self.manager.attachment["data"]["parentItem"], NEW_PARENT_KEY)
+        self.assertEqual(self.items.patch_calls, [(f"/items/{ATTACHMENT_KEY}", {"parentItem": NEW_PARENT_KEY}, 7)])
+        self.assertEqual(self.items.attachment["data"]["parentItem"], NEW_PARENT_KEY)
         self.assertEqual(result["items"][0]["verified_parent_item_key"], NEW_PARENT_KEY)
 
+    def test_invalid_attachment_version_blocks_patch(self):
+        self.items.attachment["version"] = 0
+        result = self.items.reparent(ATTACHMENT_KEY, OLD_PARENT_KEY, NEW_PARENT_KEY, dry_run=False, yes=True)
+        self.assertEqual(self.items.patch_calls, [])
+        self.assertFalse(result["success"])
+        self.assertEqual(result["errors"][0]["code"], "attachment-version-missing")
+
     def test_wrong_current_parent_blocks_write(self):
-        result = self.interop.reparent(ATTACHMENT_KEY, NEW_PARENT_KEY, OLD_PARENT_KEY)
+        result = self.items.reparent(ATTACHMENT_KEY, NEW_PARENT_KEY, OLD_PARENT_KEY)
 
         self.assertFalse(result["success"])
         self.assertEqual(result["conflicts"][0]["issue"], "attachment-parent-mismatch")
-        self.assertEqual(self.manager.patch_calls, [])
+        self.assertEqual(self.items.patch_calls, [])
 
     def test_requires_explicit_confirmation_for_write(self):
-        result = self.interop.reparent(ATTACHMENT_KEY, OLD_PARENT_KEY, NEW_PARENT_KEY, dry_run=False, yes=False)
+        result = self.items.reparent(ATTACHMENT_KEY, OLD_PARENT_KEY, NEW_PARENT_KEY, dry_run=False, yes=False)
 
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "confirmation-required")
-        self.assertEqual(self.manager.patch_calls, [])
+        self.assertEqual(self.items.patch_calls, [])
 
     def test_rejects_non_distinct_or_invalid_keys(self):
-        result = self.interop.reparent(ATTACHMENT_KEY, OLD_PARENT_KEY, OLD_PARENT_KEY)
+        result = self.items.reparent(ATTACHMENT_KEY, OLD_PARENT_KEY, OLD_PARENT_KEY)
 
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "invalid-item-keys")

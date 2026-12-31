@@ -8,9 +8,10 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(ROOT / "src")))
 
+from researcher.extensions.zotero.bindings import Bindings
 from researcher.extensions.zotero.client import ZoteroClient
-from researcher.manage.interoperability import InteroperabilityManager
-from researcher.manage.manager import WikiSourceManager
+from researcher.extensions.zotero.items import ZoteroItems
+from researcher.main import execute
 
 
 def item(key, *, title="Example paper", doi="10.1234/example", authors=None, tags=None, collections=None, version=7):
@@ -42,23 +43,23 @@ class ManageRemoveTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.manager = WikiSourceManager({"wiki_root": str(self.root)})
-        self.client = self.manager.zotero_items.client
+        self.client = Mock(spec=ZoteroClient)
+        self.items = ZoteroItems(self.root, self.client)
         for name in ("sources", "syntheses", "concepts", "entities", "reports", "raw"):
             (self.root / name).mkdir(exist_ok=True)
         (self.root / "AGENTS.md").write_text("# Wiki\n", encoding="utf-8")
-        self.interop = InteroperabilityManager(self.manager)
+        self.bindings = Bindings(self.items)
         self.keep_key = "ABCDEFGH"
         self.remove_key = "IJKLMNOP"
         self.keep = item(self.keep_key)
         self.remove = item(self.remove_key)
         records = {self.keep_key: self.keep, self.remove_key: self.remove}
-        self.manager.zotero_items.zotero_item = Mock(side_effect=lambda key, strict=False: records.get(key))
+        self.items.zotero_item = Mock(side_effect=lambda key, strict=False: records.get(key))
         self.client.zotero_web_get = Mock(side_effect=lambda endpoint: {"items": [self.remove_key]} if endpoint.startswith("/deleted?") else [])
         self.client.zotero_web_delete = Mock(return_value={"status": 204})
 
     def test_dry_run_previews_duplicate_without_deleting(self):
-        result = self.interop.remove(self.keep_key, self.remove_key, dry_run=True)
+        result = self.items.remove(self.keep_key, self.remove_key, bindings=self.bindings, dry_run=True)
 
         self.assertTrue(result["success"])
         self.assertTrue(result["dry_run"])
@@ -68,7 +69,7 @@ class ManageRemoveTests(unittest.TestCase):
     def test_requires_exact_strong_identity(self):
         self.remove["data"]["DOI"] = "10.1234/different"
 
-        result = self.interop.remove(self.keep_key, self.remove_key, dry_run=True)
+        result = self.items.remove(self.keep_key, self.remove_key, bindings=self.bindings, dry_run=True)
 
         self.assertFalse(result["success"])
         self.assertEqual(result["conflicts"][0]["issue"], "no-shared-strong-identifier")
@@ -77,7 +78,7 @@ class ManageRemoveTests(unittest.TestCase):
     def test_blocks_author_identity_mismatch(self):
         self.remove["data"]["creators"][0]["lastName"] = "Other"
 
-        result = self.interop.remove(self.keep_key, self.remove_key, dry_run=True)
+        result = self.items.remove(self.keep_key, self.remove_key, bindings=self.bindings, dry_run=True)
 
         self.assertFalse(result["success"])
         self.assertIn("creators", result["conflicts"][0]["evidence"]["fields"])
@@ -86,7 +87,7 @@ class ManageRemoveTests(unittest.TestCase):
         self.keep["data"]["creators"][0]["firstName"] = "G. T."
         self.remove["data"]["creators"][0]["firstName"] = "Gerd T."
 
-        result = self.interop.remove(self.keep_key, self.remove_key, dry_run=True)
+        result = self.items.remove(self.keep_key, self.remove_key, bindings=self.bindings, dry_run=True)
 
         self.assertFalse(result["success"])
         self.assertEqual(result["conflicts"][0]["issue"], "editable-fields-differ")
@@ -97,16 +98,42 @@ class ManageRemoveTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        result = self.interop.remove(self.keep_key, self.remove_key, dry_run=True)
+        result = self.items.remove(self.keep_key, self.remove_key, bindings=self.bindings, dry_run=True)
 
         self.assertFalse(result["success"])
         self.assertEqual(result["conflicts"][0]["issue"], "remove-item-still-source-bound")
+
+    def test_cli_remove_and_merge_reject_nested_binding_before_writes(self):
+        page = self.root / "sources" / "nested" / "duplicate.md"
+        page.parent.mkdir()
+        original = b"---\npageType: source\nid: source.duplicate\nzotero_item_key: IJKLMNOP\n---\n"
+        page.write_bytes(original)
+        for action in ("remove", "merge"):
+            with (
+                self.subTest(action=action),
+                patch.object(ZoteroClient, "zotero_web_get", side_effect=[self.keep, self.remove, []]) as fetch,
+                patch.object(ZoteroClient, "zotero_web_delete") as delete,
+                patch.object(ZoteroClient, "zotero_web_patch") as update,
+            ):
+                code, result = execute([
+                    "manage", action, "--keep-item-key", self.keep_key,
+                    "--remove-item-key", self.remove_key, "--yes",
+                ], cfg={"wiki_root": str(self.root)})
+                self.assertEqual(code, 1)
+                self.assertFalse(result["success"])
+                conflict = result["conflicts"][0]
+                self.assertEqual(conflict["issue"], f"{action}-item-still-source-bound")
+                self.assertEqual(conflict["evidence"]["sources"], ["sources/nested/duplicate.md"])
+                self.assertEqual(fetch.call_count, 3)
+                delete.assert_not_called()
+                update.assert_not_called()
+                self.assertEqual(page.read_bytes(), original)
 
     def test_blocks_item_with_children(self):
         self.client.zotero_web_get.side_effect = None
         self.client.zotero_web_get.return_value = [{"key": "CHILD123", "data": {"itemType": "attachment"}}]
 
-        result = self.interop.remove(self.keep_key, self.remove_key, dry_run=True)
+        result = self.items.remove(self.keep_key, self.remove_key, bindings=self.bindings, dry_run=True)
 
         self.assertFalse(result["success"])
         self.assertEqual(result["conflicts"][0]["issue"], "remove-item-has-children")
@@ -114,13 +141,32 @@ class ManageRemoveTests(unittest.TestCase):
     def test_blocks_unique_tags_or_collections(self):
         self.remove["data"]["tags"] = [{"tag": "keep-this"}]
 
-        result = self.interop.remove(self.keep_key, self.remove_key, dry_run=True)
+        result = self.items.remove(self.keep_key, self.remove_key, bindings=self.bindings, dry_run=True)
 
         self.assertFalse(result["success"])
         self.assertEqual(result["conflicts"][0]["issue"], "editable-fields-differ")
 
+    def test_duplicate_operations_verify_both_records_when_no_patch_is_needed(self):
+        for operation in (self.items.remove, self.items.merge):
+            for record in (self.keep, self.remove):
+                with self.subTest(action=operation.__name__, record=record["key"]):
+                    self.client.reset_mock()
+                    with patch.dict(record, key="OTHER234"):
+                        result = operation(
+                            self.keep_key, self.remove_key, bindings=self.bindings, dry_run=False, yes=True,
+                        )
+                    self.client.zotero_web_delete.assert_not_called()
+                    self.client.zotero_web_patch.assert_not_called()
+                    self.assertFalse(result["success"])
+
+    def test_remove_rejects_invalid_version_before_delete(self):
+        self.remove["version"] = 0
+        result = self.items.remove(self.keep_key, self.remove_key, bindings=self.bindings, dry_run=False, yes=True)
+        self.client.zotero_web_delete.assert_not_called()
+        self.assertFalse(result["success"])
+
     def test_delete_requires_confirmation_and_verifies_result(self):
-        result = self.interop.remove(self.keep_key, self.remove_key, dry_run=False, yes=True)
+        result = self.items.remove(self.keep_key, self.remove_key, bindings=self.bindings, dry_run=False, yes=True)
 
         self.assertTrue(result["success"], result)
         self.assertFalse(result["dry_run"])
@@ -130,7 +176,7 @@ class ManageRemoveTests(unittest.TestCase):
     def test_delete_fails_if_removed_item_still_resolves(self):
         self.client.zotero_web_get = Mock(side_effect=lambda endpoint: [{"key": self.remove_key}] if endpoint.startswith("/items?itemKey=") else ({"items": []} if endpoint.startswith("/deleted?") else []))
 
-        result = self.interop.remove(self.keep_key, self.remove_key, dry_run=False, yes=True)
+        result = self.items.remove(self.keep_key, self.remove_key, bindings=self.bindings, dry_run=False, yes=True)
 
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "duplicate-preflight-failed")
