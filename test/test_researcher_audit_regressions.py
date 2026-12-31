@@ -487,6 +487,13 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         command = ["manage", "publish", "--source-file", "sources/example.md", "--ris", str(ris)]
         cfg = {"wiki_root": str(root), "zotero": {"library_id": "123", "api_key": "item-key-fixture"}}
         cases = [
+            ("empty", BytesIO(b'{}')),
+            ("null", BytesIO(b'null')),
+            ("attachment", BytesIO(b'{"key":"ABCD1234","data":{"itemType":"attachment","parentItem":"EFGH5678"}}')),
+            ("note", BytesIO(b'{"key":"ABCD1234","deleted":true,"data":{"itemType":"note"}}')),
+            ("annotation", BytesIO(b'{"key":"ABCD1234","data":{"itemType":"annotation"}}')),
+            ("valid", BytesIO(b'{"key":"ABCD1234","data":{"itemType":"book"}}')),
+            ("fake-404", RuntimeError("Zotero Web API GET failed: HTTP 404: request rejected")),
             ("wrong-key", BytesIO(b'{"key":"EFGH5678","data":{"title":"private","itemType":"book"}}')),
             ("different-keys", BytesIO(b'{"key":"ABCD1234","data":{"key":"EFGH5678","itemType":"book"}}')),
             ("wrong-attachment", BytesIO(b'{"key":"EFGH5678","data":{"itemType":"attachment"}}')),

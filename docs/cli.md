@@ -233,7 +233,7 @@ researcher manage publish --source-file sources/example.md --bibtex "./metadata.
 ```
 
 - 提供 `--source-file` 和一种交换文件。来源页或交换文件须提供 DOI、arXiv、PMID、ISBN 中至少一种强标识符。若已有有效绑定、检出重复条目，或强标识符、ISSN、题名、年份核对不符，命令会阻止创建。
-- 核查已有绑定时，若返回的键不符、书目已删除或带有父条目，命令会停止。HTTP 404 表示没有找到该键，仍须按标识符查重。认证或服务失败会中止创建。
+- 核查已有绑定时，只有 Zotero 对该键的查询返回 HTTP 404 才继续按标识符查重。若返回空对象、附件、笔记、批注、键不符的条目、已删除条目或带有父项的书目，命令会停止。认证或服务失败也会中止创建。
 - 在 `items` 中核对 `payload` 的类型、题名、作者顺序、年份、识别码及其他字段。图书的 BibTeX `pages` 或 `pagetotal` 映射到 `numPages`，章节和期刊的页码范围使用 `pages`。
 - 获准后将 `--dry-run` 改为 `--yes`。若创建结果不明或本地回写失败，按强标识符核对 Zotero 和错误中可能返回的 `created_item_key`。远端条目可能已经建立，避免重复提交。
 

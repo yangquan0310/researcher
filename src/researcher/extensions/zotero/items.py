@@ -10,7 +10,7 @@ import re
 from typing import TYPE_CHECKING, Any
 import urllib.parse
 
-from researcher.extensions.zotero.client import ZoteroClient
+from researcher.extensions.zotero.client import ZoteroClient, ZoteroNotFoundError
 from researcher.paths import local_input, wiki_path
 from researcher.transport import ServiceConfigurationError
 from researcher.wiki.frontmatter import clean as clean_wiki_value
@@ -232,28 +232,30 @@ class ZoteroItems:
         self.client = client
         self.sources_dir = root / "sources"
 
-    def zotero_item(self, item_key: str, strict: bool = False) -> dict | None:
-        """通过 Zotero Web API 读取单个顶层条目。"""
+    def zotero_item(self, item_key: str, strict: bool = False, *, verify_binding: bool = False) -> dict | None:
+        """读取顶层书目。发布前核对已有绑定时，只有 GET 404 能证明条目缺失。"""
         if not re.fullmatch(r"[A-Za-z0-9]{8}", item_key):
             raise ValueError("Zotero item key 必须为 8 位字母或数字")
         path = f"/items/{item_key}"
         try:
             item = self.client.zotero_web_get(path)
-            if item == {}:
-                return None
-            # 规范化只保留书目字段，先检查响应外层和 data 内的键、归属及删除标记。
-            data, issues = check_item(item, item_key.upper())
-            if not issues:
-                return zotero_record(item)
-            # 只有键匹配的附件、笔记和批注可以按非书目项忽略。
-            if strict and ("key" in issues or data.get("itemType") not in ("attachment", "note", "annotation")):
-                raise RuntimeError("Zotero 响应未能确认同一顶层书目条目")
+        except ZoteroNotFoundError:
+            return None
         except ServiceConfigurationError:
             raise
         except RuntimeError as exc:
-            if strict and not str(exc).startswith("Zotero Web API GET failed: HTTP 404:"):
+            if verify_binding or (strict and not str(exc).startswith("Zotero Web API GET failed: HTTP 404:")):
                 raise
             return None
+        if item == {} and not verify_binding:
+            return None
+        # 规范化只保留书目字段，先检查响应外层和 data 内的键、归属及删除标记。
+        data, issues = check_item(item, item_key.upper())
+        if not issues:
+            return zotero_record(item)
+        ignored_child = "key" not in issues and data.get("itemType") in ("attachment", "note", "annotation")
+        if verify_binding or (strict and not ignored_child):
+            raise RuntimeError("Zotero 响应未能确认同一顶层书目条目")
         return None
 
     def zotero_inventory(self, collection_key: str | None = None) -> tuple[list[dict], dict]:
@@ -971,7 +973,7 @@ class ZoteroItems:
         source = bindings.source_file(source_file)
         if source.get("success") is False:
             return source | {"action": "publish", "dry_run": dry_run}
-        if source["zotero_item_key"] and self.zotero_item(source["zotero_item_key"], strict=True):
+        if source["zotero_item_key"] and self.zotero_item(source["zotero_item_key"], verify_binding=True):
             return operation_result("publish", "source", False, dry_run=dry_run, conflicts=[issue_row("duplicate", "source-already-has-valid-zotero-item", source=source, key=source["zotero_item_key"], recommendation="无需重复创建；如需修复请使用 refresh 或 bind")])
         if not (ris or bibtex):
             return operation_result("publish", "source", False, dry_run=dry_run, errors=[{"code": "verified-metadata-required", "message": "publish 需要经核验的 RIS 或 BibTeX；正文候选标识符不能创建 Zotero 条目"}])
