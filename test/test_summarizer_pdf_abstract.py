@@ -898,7 +898,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         body = "This body paragraph has enough words to accumulate during scanning.\n" * 1200
         text = f"{title}\n{body}"
 
-        with patch("researcher.summarize.summarizer.re.findall", wraps=re.findall) as findall:
+        with patch("researcher.reading.text.re.findall", wraps=re.findall) as findall:
             self.assertIsNone(unlabelled_text_front_page_abstract(text, title))
 
         scanned_lengths = [len(call.args[1]) for call in findall.call_args_list if len(call.args) > 1]
