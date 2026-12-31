@@ -157,6 +157,23 @@ def test_pdf_spacing_failure_preserves_diagnostic(tmp_path, ocr):
         assert note in result["errors"][-1]["message"]
 
 
+@pytest.mark.parametrize(("ocr", "code", "corrupted"), [
+    ({"success": False, "error": "无法识别扫描件"}, "source-pdf-ocr-failed", False),
+    ({"success": True, "image_ocr": [{"text": _page(_SPACED)}]}, "source-pdf-text-spacing-corrupted", True),
+])
+def test_empty_companion_preserves_scan_error(tmp_path, ocr, code, corrupted):
+    _bind_pdf(tmp_path)
+    (tmp_path / _COMPANION).touch()
+    scan = {"success": True, "page_texts": [""]}
+    with patch.object(pdf, "extract_pdf", side_effect=[scan, ocr]) as extract:
+        result, model = _run(tmp_path)
+    assert extract.call_count == 2
+    model.assert_not_called()
+    assert not result["success"] and result["abstract_evidence_path"] == _PDF
+    assert result["source_abstract_ocr_corrupted"] is corrupted
+    assert result["errors"][-1]["code"] == code
+
+
 @pytest.mark.parametrize("layers", [
     {"page_texts": [_page(_TEXT)], "pdfplumber_page_texts": [_page(_SPACED)], "column_page_abstracts": [_SPACED]},
     {"page_texts": [_page(_SPACED)], "pdfplumber_page_texts": [_page(_TEXT)], "column_page_abstracts": [_SPACED]},
@@ -192,6 +209,38 @@ def test_pdf_unusable_text_never_reaches_model(tmp_path, candidate):
     assert result["abstract_evidence_path"] == _PDF
     assert result["errors"][-1]["code"] == "source-pdf-abstract-not-found"
     assert not result["source_abstract_ocr_corrupted"]
+
+
+@pytest.mark.parametrize("listing", [
+    "Table of Contents\nChapter 1. Memory\nChapter 2. Methods",
+    "目录\n第一章 记忆\n第二章 方法",
+    "Contents\n1. Motivation\n2. Results",
+    "https://example.test/first\nhttps://example.test/second",
+    "[Full text](https://example.test/article)\nhttps://example.test/appendix",
+])
+def test_automatic_evidence_skips_multiline_listings(tmp_path, listing):
+    _bind_pdf(tmp_path)
+    pages = [_page(listing), *_READABLE["page_texts"]]
+    with patch.object(pdf, "extract_pdf", return_value={"success": True, "page_texts": pages}):
+        missing, unused = _run(tmp_path, zotero=listing)
+        assert not missing["success"] and missing["zotero_abstract_non_substantive"]
+        assert missing["abstract_evidence_path"] == _PDF
+        unused.assert_not_called()
+        pages.append(_page(_TEXT))
+        result, model = _run(tmp_path, zotero=listing)
+    assert result["success"] and result["abstract_source"] == "source_pdf_abstract"
+    model.assert_called_once_with(_TEXT, _SETTINGS)
+
+
+@pytest.mark.parametrize("text", [
+    "Contents of working memory varied with reading time.",
+    "目录结构影响了检索效率。",
+    "https://example.test/data provides the data used to replicate the findings.",
+])
+def test_automatic_evidence_keeps_substantive_text(tmp_path, text):
+    result, model = _run(tmp_path, zotero=text)
+    assert result["success"] and result["abstract_source"] == "zotero_abstract"
+    model.assert_called_once_with(text, _SETTINGS)
 
 
 @pytest.mark.parametrize("layers", [

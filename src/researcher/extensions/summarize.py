@@ -396,6 +396,8 @@ class Summarizer:
             if not path.is_file():
                 continue
             result = text_file_abstract(path, raw_path, titles, allow_unlabelled=allow_unlabelled)
+            if not result.get("abstract"):
+                continue
             checked = _checked_source(result, titles[0] if titles else None)
             if checked["abstract"]:
                 return checked
