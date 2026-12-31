@@ -146,6 +146,25 @@ class ManageRemoveTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertEqual(result["conflicts"][0]["issue"], "editable-fields-differ")
 
+    def test_duplicate_operations_verify_both_records_when_no_patch_is_needed(self):
+        for operation in (self.items.remove, self.items.merge):
+            for record in (self.keep, self.remove):
+                with self.subTest(action=operation.__name__, record=record["key"]):
+                    self.client.reset_mock()
+                    with patch.dict(record, key="OTHER234"):
+                        result = operation(
+                            self.keep_key, self.remove_key, bindings=self.bindings, dry_run=False, yes=True,
+                        )
+                    self.client.zotero_web_delete.assert_not_called()
+                    self.client.zotero_web_patch.assert_not_called()
+                    self.assertFalse(result["success"])
+
+    def test_remove_rejects_invalid_version_before_delete(self):
+        self.remove["version"] = 0
+        result = self.items.remove(self.keep_key, self.remove_key, bindings=self.bindings, dry_run=False, yes=True)
+        self.client.zotero_web_delete.assert_not_called()
+        self.assertFalse(result["success"])
+
     def test_delete_requires_confirmation_and_verifies_result(self):
         result = self.items.remove(self.keep_key, self.remove_key, bindings=self.bindings, dry_run=False, yes=True)
 

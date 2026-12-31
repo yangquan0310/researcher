@@ -89,6 +89,55 @@ def test_writes_preserve_body_bytes(tmp_path, command, eol, body):
     assert path.read_bytes().split(b"---", 2)[2] == body
 
 
+@pytest.mark.parametrize("command", ["pull", "refresh", "push"])
+@pytest.mark.parametrize("marker", [b"--- # end YAML", b"----", b"---text"])
+@pytest.mark.parametrize("eol", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_ambiguous_yaml_end_rejects_later_horizontal_rule(tmp_path, command, marker, eol):
+    path = tmp_path / "sources" / "example.md"
+    path.parent.mkdir()
+    original = eol.join([
+        b"---", b"title: Before", b"pageType: source", b"id: source.demo", b"zotero_item_key: ABCD1234",
+        marker, b"", b"  First paragraph", b"", b"---", b"", b"Second paragraph", b"",
+    ])
+    path.write_bytes(original)
+    remote = {"key": "ABCD1234", "version": 1, "data": {"title": "After", "itemType": "journalArticle"}}
+    with (
+        patch.object(ZoteroClient, "zotero_web_get", return_value=remote) as fetch,
+        patch.object(ZoteroClient, "zotero_web_patch") as update,
+    ):
+        code, result = execute(
+            ["manage", command, "--source-file", "sources/example.md", "--yes"],
+            cfg={"wiki_root": str(tmp_path)},
+        )
+        assert path.read_bytes() == original
+        assert code == 1 and not result["success"], result
+        assert result["errors"][0]["code"] == "invalid-source-yaml"
+        fetch.assert_not_called()
+        update.assert_not_called()
+
+
+@pytest.mark.parametrize("command", ["pull", "refresh"])
+@pytest.mark.parametrize("eol", [b"\n", b"\r\n"], ids=["lf", "crlf"])
+def test_yaml_delimiter_whitespace_and_body_survive_updates(tmp_path, command, eol):
+    path = tmp_path / "sources" / "example.md"
+    path.parent.mkdir()
+    prefix = b"\xef\xbb\xbf--- \t" + eol
+    suffix = eol.join([b"--- \t", b"", b"  First paragraph", b"---", b"Second paragraph"])
+    path.write_bytes(prefix + eol.join([
+        b"title: Before", b"pageType: source", b"id: source.demo", b"zotero_item_key: ABCD1234", suffix,
+    ]))
+    remote = {"key": "ABCD1234", "version": 1, "data": {"title": "After", "itemType": "journalArticle"}}
+    with patch.object(ZoteroClient, "zotero_web_get", return_value=remote) as fetch:
+        code, result = execute(
+            ["manage", command, "--source-file", "sources/example.md", "--yes"],
+            cfg={"wiki_root": str(tmp_path)},
+        )
+    assert code == 0 and result["success"], result
+    assert path.read_bytes().startswith(prefix) and path.read_bytes().endswith(suffix)
+    assert frontmatter(path.read_text(encoding="utf-8-sig"))[0]["title"] == "After"
+    fetch.assert_called_once_with("/items/ABCD1234")
+
+
 def test_publish_previews_then_binds_the_readback_to_nested_source(tmp_path):
     source = "sources/nested/paper.md"
     path = tmp_path / source

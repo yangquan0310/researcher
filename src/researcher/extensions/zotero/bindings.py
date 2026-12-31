@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 import json
 from pathlib import Path
@@ -43,21 +44,44 @@ def identifiers(metadata: dict) -> dict[str, str]:
     return {"doi": doi, "arxiv": arxiv, "pmid": pmid, "isbn": isbn, "citekey": zotero_text(metadata.get("zotero_citekey"))}
 
 
-def write_source_yaml(root: Path, path: Path, original: str, front: str) -> None:
-    """只替换 YAML，保留原始 BOM、正文空白、混合换行及文件末尾。"""
-    bom = "\ufeff" if original.startswith("\ufeff") else ""
-    text = original.removeprefix(bom)
-    header = re.match(r"^---[ \t]*(\r?\n).*?^---(?=[ \t]*\r?$)", text, re.S | re.M)
-    if header:
-        eol = header[1]
-        suffix = text[header.end():]
-    else:
-        if text.startswith("---"):
-            raise ValueError("来源页的 YAML 分隔符无效")
-        eol = "\r\n" if "\r\n" in text else "\n"
-        suffix = eol + text
-    output = bom + eol.join(("---", front.replace("\n", eol), "---")) + suffix
-    atomic_write(root, path, output, newline="")
+@dataclass(frozen=True)
+class SourceYaml:
+    """按原始分隔行划分来源页。渲染时沿用同一次读取的边界和正文。"""
+
+    opening: str
+    front: str
+    suffix: str
+
+    @classmethod
+    def read(cls, path: Path) -> SourceYaml:
+        text = path.read_bytes().decode("utf-8")
+        opening = re.match(r"\A\ufeff?---[ \t]*\r?\n", text)
+        if not opening:
+            body = text.removeprefix("\ufeff")
+            if body.startswith("---"):
+                raise ValueError("来源页的 YAML 起始分隔符无效")
+            # 绑定原本没有 YAML 的页面时，保留完整正文。
+            bom = "\ufeff" if text.startswith("\ufeff") else ""
+            eol = "\r\n" if "\r\n" in text else "\n"
+            return cls(bom + "---" + eol, "", "---" + eol + body)
+
+        # 只检查首个以 --- 开头的候选行，不能跳过歧义行继续搜索正文水平线。
+        closing = re.compile(r"^---[^\n]*", re.M).search(text, opening.end())
+        if not closing or not re.fullmatch(r"---[ \t]*\r?", closing[0]):
+            raise ValueError("来源页的 YAML 结束分隔符缺失或不明确")
+        front = text[opening.end():closing.start()].replace("\r\n", "\n").removesuffix("\n")
+        return cls(opening[0], front, text[closing.start():])
+
+    def metadata(self) -> dict:
+        meta, _ = frontmatter(f"---\n{self.front}\n---\n")
+        if self.front.strip() and not meta:
+            raise ValueError("来源页的 YAML 属性无效")
+        return meta
+
+    def write(self, root: Path, path: Path, front: str) -> None:
+        eol = "\r\n" if self.opening.endswith("\r\n") else "\n"
+        output = self.opening + front.replace("\n", eol) + eol + self.suffix
+        atomic_write(root, path, output, newline="")
 
 
 class Bindings:
@@ -107,12 +131,12 @@ class Bindings:
         return sorted(tag for tag in tags if tag.startswith("wiki:source."))
 
     def _read_source(self, path: Path) -> dict:
-        text = path.read_text(encoding="utf-8-sig", errors="ignore")
-        meta, body = frontmatter(text)
+        document = SourceYaml.read(path)
+        meta = document.metadata()
         return {
             "file": path.relative_to(self.root).as_posix(), "path": path, "id": zotero_text(meta.get("id")),
             "title": zotero_text(meta.get("title")), "zotero_item_key": normalize_key(meta.get("zotero_item_key")),
-            "metadata": meta, "body": body, "identifiers": identifiers(meta),
+            "metadata": meta, "identifiers": identifiers(meta),
             "year": item_year(meta.get("year") or meta.get("date")),
         }
 
@@ -302,11 +326,16 @@ class Bindings:
         return operation_result("bind", "source", True, dry_run=dry_run, items=[{"file": source["file"], "changes": changes}])
 
     def refresh(self, source_file: str | None = None, item_key: str | None = None, from_report: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
-        targets = [self.source_file(source_file)] if source_file else [row for row in self.sources() if not item_key or row["zotero_item_key"] == normalize_key(item_key)]
         if from_report:
             wanted = self._keys_from_report(from_report)
             targets = [row for row in self.sources() if row["zotero_item_key"] in wanted]
-        targets = [row for row in targets if not isinstance(row, dict) or "success" not in row]
+        elif source_file:
+            source = self.source_file(source_file)
+            if source.get("success") is False:
+                return source | {"action": "refresh", "dry_run": dry_run}
+            targets = [source]
+        else:
+            targets = [row for row in self.sources() if not item_key or row["zotero_item_key"] == normalize_key(item_key)]
         if not targets:
             return operation_result("refresh", "source", False, dry_run=dry_run, errors=[{"code": "source-not-found", "message": "未找到待刷新 source"}])
         if not dry_run and not yes:
@@ -358,7 +387,10 @@ class Bindings:
                 raise ValueError("来源页不存在")
         except ValueError:
             return operation_result("source", "source", False, errors=[{"code": "source-not-found", "message": "需要 sources/ 中的普通 Markdown 文件"}])
-        return self._read_source(path)
+        try:
+            return self._read_source(path)
+        except ValueError as exc:
+            return operation_result("source", "source", False, errors=[{"code": "invalid-source-yaml", "message": str(exc)}])
 
     def apply_binding(self, source: dict, item: dict, *, dry_run: bool) -> dict:
         """绑定、刷新与创建条目后统一维护同一组来源页属性。"""
@@ -369,8 +401,8 @@ class Bindings:
 
     def _update_source(self, path: Path, changes: dict) -> None:
         path = wiki_path(self.root, path, "sources", suffixes={".md"})
-        original = path.read_bytes().decode("utf-8")
-        meta, _ = frontmatter(original.removeprefix("\ufeff").replace("\r\n", "\n"))
+        document = SourceYaml.read(path)
+        meta = document.metadata()
         meta.update({key: value for key, value in changes.items() if value not in (None, "", [])})
         meta["updatedAt"] = now()
         ordered_meta = {}
@@ -379,8 +411,8 @@ class Bindings:
                 ordered_meta[key] = meta[key]
         ordered_meta.update({key: value for key, value in meta.items() if key not in ordered_meta})
         front = yaml.safe_dump(ordered_meta, allow_unicode=True, sort_keys=False, default_flow_style=False).strip()
-        write_source_yaml(self.root, path, original, front)
-        verified, _ = frontmatter(Path(path).read_text(encoding="utf-8-sig"))
+        document.write(self.root, path, front)
+        verified = SourceYaml.read(path).metadata()
         if verified.get("zotero_item_key") != meta.get("zotero_item_key"):
             raise RuntimeError("source frontmatter write verification failed")
 

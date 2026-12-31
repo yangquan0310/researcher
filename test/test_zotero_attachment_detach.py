@@ -74,6 +74,13 @@ class ZoteroAttachmentDetachTests(unittest.TestCase):
         self.assertIs(self.items.attachment["data"]["parentItem"], False)
         self.assertIsNone(result["items"][0]["verified_parent_item_key"])
 
+    def test_invalid_attachment_version_blocks_patch(self):
+        self.items.attachment["version"] = 0
+        result = self.items.detach(ATTACHMENT_KEY, PARENT_KEY, dry_run=False, yes=True)
+        self.assertEqual(self.items.patch_calls, [])
+        self.assertFalse(result["success"])
+        self.assertEqual(result["errors"][0]["code"], "attachment-version-missing")
+
     def test_wrong_current_parent_blocks_write(self):
         result = self.items.detach(ATTACHMENT_KEY, "ABCD1234")
 

@@ -146,6 +146,47 @@ def item_year(raw: object) -> str | None:
     return match.group(0) if match else None
 
 
+def bibliographic_type(value: object) -> bool:
+    """只接受符合 Zotero 类型命名的书目项，排除附件、笔记与批注。"""
+    return (
+        isinstance(value, str)
+        and re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", value) is not None
+        and value.casefold() not in {"attachment", "note", "annotation"}
+    )
+
+
+def item_version(item: dict) -> int | None:
+    """只使用明确的正整数版本。内外层同时提供时必须一致。"""
+    versions = [
+        row["version"] for row in (item, item.get("data"))
+        if isinstance(row, dict) and "version" in row
+    ]
+    if not versions or any(type(v) is not int or v <= 0 or v != versions[0] for v in versions):
+        return None
+    return versions[0]
+
+
+def check_item(item: object, key: str) -> tuple[dict, list[str]]:
+    """首次读取和写后回读均核对外层键、数据键和顶层书目身份。"""
+    if not isinstance(item, dict):
+        return {}, ["key"]
+    data = item.get("data", item)
+    if not isinstance(data, dict):
+        return {}, ["data"]
+    issues = []
+    keys = [normalize_key(obj["key"]) for obj in (item, data) if "key" in obj]
+    if not keys or any(value != key for value in keys):
+        issues.append("key")
+    item_type = data.get("itemType")
+    if not bibliographic_type(item_type):
+        issues.append("itemType")
+    if item.get("parentItem") or data.get("parentItem"):
+        issues.append("parentItem")
+    if item.get("deleted") or data.get("deleted"):
+        issues.append("deleted")
+    return data, issues
+
+
 def is_top_level(item: dict) -> bool:
     data = item.get("data", item) if isinstance(item, dict) else {}
     return bool(data) and data.get("itemType") not in {"attachment", "note", "annotation"} and not data.get("deleted")
@@ -156,7 +197,7 @@ def zotero_record(item: dict) -> dict:
     doi = re.sub(r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)", "", str(data.get("DOI") or "").strip(), flags=re.I).lower().rstrip(".,;:)]}")
     return {
         "key": str(item.get("key") or data.get("key") or "").upper(),
-        "version": item.get("version") or data.get("version"),
+        "version": item.get("version", data.get("version")),
         "data": data,
         "title": str(data.get("title") or "").strip(),
         "citekey": str(data.get("citationKey") or data.get("citekey") or "").strip(),
@@ -531,9 +572,9 @@ class ZoteroItems:
             new_parent = self.zotero_item(parent_key, strict=True)
             if not old_parent or not new_parent:
                 return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "parent-item-not-found", "message": "当前父项或目标父项不存在、已删除或不是顶层书目"}])
-            version = attachment.get("version") if isinstance(attachment, dict) else None
+            version = item_version(attachment)
             if version is None:
-                return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "attachment-version-missing", "message": "附件缺少版本号，无法执行并发安全更新"}])
+                return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "attachment-version-missing", "message": "附件版本号缺失、无效或不一致，无法执行并发安全更新"}])
 
             preview = {
                 "attachment_key": attachment_key,
@@ -597,9 +638,9 @@ class ZoteroItems:
             old_parent = self.zotero_item(from_key, strict=True)
             if not old_parent:
                 return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "parent-item-not-found", "message": "当前父项不存在、已删除或不是顶层书目"}])
-            version = attachment.get("version") if isinstance(attachment, dict) else None
+            version = item_version(attachment)
             if version is None:
-                return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "attachment-version-missing", "message": "附件缺少版本号，无法执行并发安全更新"}])
+                return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "attachment-version-missing", "message": "附件版本号缺失、无效或不一致，无法执行并发安全更新"}])
 
             preview = {
                 "attachment_key": attachment_key,
@@ -628,7 +669,19 @@ class ZoteroItems:
         except Exception as exc:
             return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "detach-failed", "message": str(exc)}])
 
-    def _delete_and_verify(self, key: str, version: int | None) -> bool:
+    def _duplicate_items(self, keep_key: str, remove_key: str) -> tuple[dict, dict]:
+        """合并或删除前核对两条书目，即使保留项无需补充字段。"""
+        keep = self.zotero_item(keep_key, strict=True)
+        remove = self.zotero_item(remove_key, strict=True)
+        if not keep or not remove:
+            raise RuntimeError("一条或两条 item 不存在、已删除或不是顶层书目")
+        for item, key in ((keep, keep_key), (remove, remove_key)):
+            _, issues = check_item(item, key)
+            if issues:
+                raise RuntimeError("重复项核查未能确认同一顶层书目，已阻止写入")
+        return keep, remove
+
+    def _delete_and_verify(self, key: str, version: int) -> bool:
         """仅删除给定版本，并从活动项及删除记录双向核对结果。"""
         self.client.zotero_web_delete(f"/items/{urllib.parse.quote(key)}", version)
         active = self.client.zotero_web_get(f"/items?itemKey={urllib.parse.quote(key)}")
@@ -656,10 +709,7 @@ class ZoteroItems:
             return operation_result("remove", "zotero-items", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "删除前必须显式使用 --yes"}])
 
         try:
-            keep = self.zotero_item(keep_key, strict=True)
-            remove = self.zotero_item(remove_key, strict=True)
-            if not keep or not remove:
-                raise RuntimeError("一条或两条 item 不存在、已删除或不是顶层书目")
+            keep, remove = self._duplicate_items(keep_key, remove_key)
             keep_data, remove_data = keep["data"], remove["data"]
             keep_ids = self._record_identifiers(keep_data)
             remove_ids = self._record_identifiers(remove_data)
@@ -687,7 +737,10 @@ class ZoteroItems:
             plan = {"keep_item_key": keep_key, "remove_item_key": remove_key, "shared_identifiers": shared, "version": remove.get("version"), "operation": "delete"}
             if dry_run:
                 return operation_result("remove", "zotero-items", True, dry_run=True, items=[plan])
-            if not self._delete_and_verify(remove_key, remove.get("version")):
+            version = item_version(remove)
+            if version is None:
+                raise RuntimeError("移除 item 版本号缺失、无效或不一致，禁止删除")
+            if not self._delete_and_verify(remove_key, version):
                 raise RuntimeError("Zotero 删除回读未能确认活动项已移除且删除记录已登记")
             return operation_result("remove", "zotero-items", True, dry_run=False, items=[plan | {"verified_deleted": True}])
         except Exception as exc:
@@ -717,10 +770,7 @@ class ZoteroItems:
             return operation_result("merge", "zotero-items", False, dry_run=dry_run, errors=[{"code": "field-resolution-conflict", "message": "同一字段不能同时选择保留项和移除项"}])
 
         try:
-            keep = self.zotero_item(keep_key, strict=True)
-            remove = self.zotero_item(remove_key, strict=True)
-            if not keep or not remove:
-                raise RuntimeError("一条或两条 item 不存在、已删除或不是顶层书目")
+            keep, remove = self._duplicate_items(keep_key, remove_key)
             keep_data, remove_data = keep["data"], remove["data"]
             if keep_data.get("itemType") != remove_data.get("itemType"):
                 return operation_result("merge", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "item-type-mismatch", "keep_item_key": keep_key, "remove_item_key": remove_key, "evidence": {"keep": keep_data.get("itemType"), "remove": remove_data.get("itemType")}}])
@@ -778,20 +828,29 @@ class ZoteroItems:
             }
             if dry_run:
                 return operation_result("merge", "zotero-items", True, dry_run=True, items=[plan], stats={"fields_merged": len(patch), "written": False})
+            remove_version = item_version(remove)
+            if remove_version is None:
+                return operation_result("merge", "zotero-items", False, dry_run=True, items=[plan], errors=[{
+                    "code": "missing-remove-version", "message": "移除 item 版本号缺失、无效或不一致，禁止合并写入",
+                }])
             if patch:
-                keep_version = keep.get("version") or keep_data.get("version")
+                keep_version = item_version(keep)
                 if keep_version is None:
-                    return operation_result("merge", "zotero-items", False, dry_run=True, errors=[{"code": "missing-keep-version", "message": "保留 item 缺少版本号，禁止合并写入"}], items=[plan])
+                    return operation_result("merge", "zotero-items", False, dry_run=True, items=[plan], errors=[{
+                        "code": "missing-keep-version", "message": "保留 item 版本号缺失、无效或不一致，禁止合并写入",
+                    }])
                 self.client.zotero_web_patch(f"/items/{urllib.parse.quote(keep_key)}", patch, version=keep_version)
                 kept_after = self.client.zotero_web_get(f"/items/{urllib.parse.quote(keep_key)}")
-                kept_data = kept_after.get("data", kept_after) if isinstance(kept_after, dict) else {}
-                mismatches = [field for field, value in patch.items() if kept_data.get(field) != value]
+                kept_data, mismatches = check_item(kept_after, keep_key)
+                if not mismatches and kept_data.get("itemType") != keep_data.get("itemType"):
+                    mismatches.append("itemType")
+                if not mismatches:
+                    mismatches = [field for field, value in patch.items() if kept_data.get(field) != value]
                 if mismatches:
-                    return operation_result("merge", "zotero-items", False, dry_run=False, items=[plan | {"keep_updated": True, "verified_merged": False, "mismatch_fields": mismatches, "remove_deleted": False}], errors=[{"code": "merge-readback-mismatch", "message": "保留项字段回读不一致；重复项未删除"}])
+                    return operation_result("merge", "zotero-items", False, dry_run=False, items=[plan | {
+                        "keep_updated": True, "verified_merged": False, "mismatch_fields": mismatches, "remove_deleted": False,
+                    }], errors=[{"code": "merge-readback-mismatch", "message": "保留项身份或字段回读不一致；重复项未删除"}])
 
-            remove_version = remove.get("version") or remove_data.get("version")
-            if remove_version is None:
-                return operation_result("merge", "zotero-items", False, dry_run=False, items=[plan | {"keep_updated": bool(patch), "verified_merged": True, "remove_deleted": False}], errors=[{"code": "missing-remove-version", "message": "移除 item 缺少版本号；保留项已合并，重复项未删除"}])
             if not self._delete_and_verify(remove_key, remove_version):
                 return operation_result("merge", "zotero-items", False, dry_run=False, items=[plan | {"keep_updated": bool(patch), "verified_merged": True, "remove_deleted": False}], errors=[{"code": "merge-delete-readback-failed", "message": "主项合并已回读，重复项删除状态未能验证"}])
             return operation_result("merge", "zotero-items", True, dry_run=False, items=[plan | {"keep_updated": bool(patch), "verified_merged": True, "verified_deleted": True}], stats={"fields_merged": len(patch), "written": bool(patch)})

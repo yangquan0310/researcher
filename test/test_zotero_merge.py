@@ -139,6 +139,57 @@ class ZoteroMergeTests(unittest.TestCase):
         self.assertTrue(result["items"][0]["verified_merged"])
         self.assertTrue(result["items"][0]["verified_deleted"])
 
+    def test_merge_readback_requires_same_top_level_item_before_deletion(self):
+        for field, outer, inner in (
+            ("key", {"key": "OTHER234"}, {"key": "OTHER234", "itemType": "note"}),
+            ("key", {"key": "OTHER234"}, {}),
+            ("key", {}, {"key": "OTHER234"}),
+            ("itemType", {}, {"itemType": "note"}),
+            ("itemType", {}, {"itemType": "book"}),
+            ("parentItem", {}, {"parentItem": "OTHER234"}),
+            ("deleted", {}, {"deleted": True}),
+        ):
+            with self.subTest(outer=outer, inner=inner):
+                items = FakeItems()
+                calls = []
+
+                def fetch(path):
+                    calls.append(path)
+                    record = items._get(path)
+                    if path == "/items/KEEP0001":
+                        record.update(outer)
+                        record["data"].update(inner)
+                    return record
+
+                items.client.zotero_web_get = fetch
+                result = items.merge(
+                    "KEEP0001", "REMOVE01", bindings=items.bindings, prefer_keep_fields=["url"],
+                    dry_run=False, yes=True,
+                )
+                self.assertEqual(items.deleted, [])
+                self.assertIn("REMOVE01", items.records)
+                self.assertEqual(calls, ["/items/REMOVE01/children", "/items/KEEP0001"])
+                self.assertEqual(len(items.patches), 1)
+                self.assertFalse(result["success"])
+                self.assertEqual(result["errors"][0]["code"], "merge-readback-mismatch")
+                self.assertIn(field, result["items"][0]["mismatch_fields"])
+                self.assertFalse(result["items"][0]["remove_deleted"])
+
+    def test_merge_requires_both_valid_versions_before_writes(self):
+        for key in ("KEEP0001", "REMOVE01"):
+            with self.subTest(key=key):
+                items = FakeItems()
+                items.records[key]["version"] = 0
+                result = items.merge(
+                    "KEEP0001", "REMOVE01", bindings=items.bindings, prefer_keep_fields=["url"],
+                    dry_run=False, yes=True,
+                )
+                self.assertEqual(items.patches, [])
+                self.assertEqual(items.deleted, [])
+                self.assertFalse(result["success"])
+                expected = "missing-keep-version" if key == "KEEP0001" else "missing-remove-version"
+                self.assertEqual(result["errors"][0]["code"], expected)
+
     def test_identifier_conflict_blocks(self):
         items = FakeItems()
         items.records["REMOVE01"]["data"]["DOI"] = "10.9999/other"

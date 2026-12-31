@@ -8,8 +8,10 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from researcher.extensions.zotero.bindings import Bindings, write_source_yaml
-from researcher.extensions.zotero.items import KEY_RE, item_kind, normalize_doi, normalize_key, zotero_text
+from researcher.extensions.zotero.bindings import Bindings, SourceYaml
+from researcher.extensions.zotero.items import (
+    KEY_RE, bibliographic_type, check_item, item_kind, item_version, normalize_doi, normalize_key, zotero_text,
+)
 from researcher.paths import wiki_path
 from researcher.wiki.frontmatter import frontmatter
 
@@ -193,54 +195,35 @@ class ItemPropertySync:
             return self._error(action, "item-key-mismatch", "--item-key 与 source 的 zotero_item_key 不一致")
         if sum(other["zotero_item_key"] == key for other in rows) != 1:
             return self._error(action, "source-binding-not-unique", f"item key {key} 被多个 source 绑定")
-        original = path.read_bytes().decode("utf-8")
-        text = original.removeprefix("\ufeff").replace("\r\n", "\n")
-        meta, _ = frontmatter(text)
-        if not text.startswith("---\n") or not meta:
+        try:
+            document = SourceYaml.read(path)
+            meta = document.metadata()
+        except ValueError as exc:
+            return self._error(action, "invalid-source-yaml", str(exc))
+        if not meta:
             return self._error(action, "invalid-source-yaml", "source 缺少有效 YAML frontmatter")
         if meta.get("pageType") != "source" or not zotero_text(meta.get("id")):
             return self._error(action, "invalid-source-identity", "source 的 pageType 或 id 不符合来源页身份")
         if zotero_text(meta.get("zotero_item_key")) != key:
             return self._error(action, "item-key-mismatch", "读取期间来源页绑定已变化，请重新预览")
-        return path, row, meta, original
+        return path, row, meta, document
 
-    def _recheck_source(self, action: str, row: dict, meta: dict) -> str | dict:
+    def _recheck_source(self, action: str, row: dict, meta: dict) -> SourceYaml | dict:
         """远程读取期间本地绑定或属性可能变化。仅在将要写入时重新核查。"""
         current = self._source(action, row["file"], row["zotero_item_key"])
         if isinstance(current, dict):
             return current
-        _, _, current_meta, original = current
+        _, _, current_meta, document = current
         if current_meta != meta:
             return self._error(action, "source-changed", "读取期间来源页属性已变化，请重新预览")
-        return original
-
-    @staticmethod
-    def _check_item(item: object, key: str) -> tuple[dict, list[str]]:
-        """首次读取和写后回读均核对外层键、数据键和顶层书目身份。"""
-        if not isinstance(item, dict):
-            return {}, ["key"]
-        data = item.get("data", item)
-        if not isinstance(data, dict):
-            return {}, ["data"]
-        issues = []
-        keys = [normalize_key(obj["key"]) for obj in (item, data) if "key" in obj]
-        if not keys or any(value != key for value in keys):
-            issues.append("key")
-        item_type = data.get("itemType")
-        if not isinstance(item_type, str) or not item_type or item_type in {"attachment", "note", "annotation"}:
-            issues.append("itemType")
-        if data.get("parentItem"):
-            issues.append("parentItem")
-        if data.get("deleted"):
-            issues.append("deleted")
-        return data, issues
+        return document
 
     def _item(self, action: str, key: str):
         try:
             item = self.client.zotero_web_get(f"/items/{urllib.parse.quote(key)}")
         except RuntimeError as exc:
             return self._error(action, "zotero-read-failed", str(exc))
-        data, issues = self._check_item(item, key)
+        data, issues = check_item(item, key)
         if issues:
             return self._error(action, "invalid-zotero-item", "item key 未解析为同一顶层书目条目")
         return item, data
@@ -321,10 +304,10 @@ class ItemPropertySync:
         preview = {"file": row["file"], "zotero_item_key": row["zotero_item_key"], "changes": changes}
         written = bool(changes and yes and not dry_run)
         if written:
-            original = self._recheck_source("pull", row, meta)
-            if isinstance(original, dict):
-                return original
-            self._write_source_fields(path, original, {field: change["after"] for field, change in changes.items()})
+            document = self._recheck_source("pull", row, meta)
+            if isinstance(document, dict):
+                return document
+            self._write_source_fields(path, document, {field: change["after"] for field, change in changes.items()})
         return {"success": True, "action": "pull", "dry_run": dry_run or not yes, "consistent": not conflicts and (not changes or written), "items": [preview], "conflicts": conflicts, "stats": {"fields_changed": len(changes), "written": written}}
 
     def push(
@@ -347,6 +330,9 @@ class ItemPropertySync:
         populated = [field for field in clear_fields if zotero_text(meta.get(field))]
         if populated:
             return self._error("push", "clear-field-not-empty-in-source", f"source 对应字段必须为空才能显式清除：{', '.join(populated)}")
+        type_change = zotero_text(meta.get("zotero_item_type"))
+        if type_change and not bibliographic_type(type_change):
+            return self._error("push", "invalid-zotero-item-type", "zotero_item_type 必须是顶层书目类型")
         fetched = self._item("push", row["zotero_item_key"])
         if isinstance(fetched, dict):
             return fetched
@@ -354,7 +340,6 @@ class ItemPropertySync:
         changes = {}
         unsupported = []
         conflicts = []
-        type_change = zotero_text(meta.get("zotero_item_type"))
         sync_item_type = type_change or zotero_text(data.get("itemType"))
         clear_item_fields = {self._item_field(field, sync_item_type) for field in clear_fields}
         if type_change and type_change != zotero_text(data.get("itemType")):
@@ -406,8 +391,6 @@ class ItemPropertySync:
             if not value:
                 continue
             if source_field == "zotero_item_type":
-                if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", value):
-                    return self._error("push", "invalid-zotero-item-type", "source 的 zotero_item_type 格式无效")
                 if value != zotero_text(data.get("itemType")):
                     changes[item_field] = {"before": data.get(item_field), "after": value, "source_field": source_field}
                 continue
@@ -469,9 +452,9 @@ class ItemPropertySync:
             return {"success": False, "action": "push", "dry_run": True, "items": [preview], "errors": [{"code": "unsupported-zotero-fields", "message": "该 Zotero item 类型不支持部分待写字段；未写入"}]}
         if not changes or dry_run or not yes:
             return {"success": True, "action": "push", "dry_run": True, "items": [preview], "stats": {"fields_changed": len(changes), "written": False}}
-        version = item.get("version") or data.get("version")
+        version = item_version(item)
         if version is None:
-            return self._error("push", "missing-zotero-version", "Zotero item 缺少版本号，禁止覆盖写入")
+            return self._error("push", "missing-zotero-version", "Zotero item 版本号缺失、无效或不一致，禁止覆盖写入")
         payload = {}
         for field, change in changes.items():
             if field in clear_item_fields:
@@ -486,7 +469,7 @@ class ItemPropertySync:
             updated = self.client.zotero_web_get(f"/items/{urllib.parse.quote(row['zotero_item_key'])}")
         except RuntimeError as exc:
             return self._error("push", "zotero-write-or-readback-failed", str(exc))
-        updated_data, mismatches = self._check_item(updated, row["zotero_item_key"])
+        updated_data, mismatches = check_item(updated, row["zotero_item_key"])
         if not mismatches:
             mismatches = [
                 field for field, change in changes.items()
@@ -496,13 +479,9 @@ class ItemPropertySync:
             return {"success": False, "action": "push", "dry_run": False, "items": [preview], "errors": [{"code": "zotero-readback-mismatch", "fields": mismatches, "message": "写入后回读字段不一致；请人工核查"}]}
         return {"success": True, "action": "push", "dry_run": False, "items": [preview], "stats": {"fields_changed": len(changes), "written": True}}
 
-    def _write_source_fields(self, path: Path, original: str, updates: dict[str, object]) -> None:
+    def _write_source_fields(self, path: Path, document: SourceYaml, updates: dict[str, object]) -> None:
         path = wiki_path(self.root, path, "sources", suffixes={".md"})
-        text = original.removeprefix("\ufeff").replace("\r\n", "\n")
-        end = text.find("\n---", 4)
-        if not text.startswith("---\n") or end < 0:
-            raise RuntimeError("source frontmatter is missing or unclosed")
-        lines = text[4:end].splitlines()
+        lines = document.front.splitlines()
         updates = dict(updates)
         updates["updatedAt"] = datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="seconds")
         for key, value in updates.items():
@@ -539,8 +518,8 @@ class ItemPropertySync:
             else:
                 lines.append(rendered)
         front = "\n".join(lines)
-        output = "---\n" + front + text[end:]
+        output = f"---\n{front}\n---\n"
         checked, _ = frontmatter(output)
         if any(not self._same_value(checked.get(key), value) for key, value in updates.items()):
             raise RuntimeError("source YAML update verification failed")
-        write_source_yaml(self.root, path, original, front)
+        document.write(self.root, path, front)

@@ -107,6 +107,41 @@ class ItemPropertySyncTests(unittest.TestCase):
                 self.client.zotero_web_patch.assert_called_once_with("/items/ABCDEFGH", payload, version=3)
                 self.assertEqual(self.client.zotero_web_get.call_count, 2)
 
+    def test_push_refuses_invalid_or_inconsistent_versions_before_patch(self):
+        for outer, inner in (
+            (0, 0), ("", ""), (-1, -1), (False, False), (True, True),
+            ("0", "0"), ("bad", "bad"), (1.5, 1.5), (0, 3), (3, 0), (3, 4),
+        ):
+            with self.subTest(outer=outer, inner=inner):
+                self.client.reset_mock()
+                self.client.zotero_web_get.return_value = {
+                    **self.item, "version": outer, "data": {**self.item["data"], "version": inner},
+                }
+                result = self.sync.push(item_key="ABCDEFGH", yes=True, dry_run=False)
+                self.client.zotero_web_patch.assert_not_called()
+                self.client.zotero_web_get.assert_called_once_with("/items/ABCDEFGH")
+                self.assertFalse(result["success"])
+                self.assertEqual(result["errors"][0]["code"], "missing-zotero-version")
+
+    def test_push_refuses_child_type_before_item_or_schema_requests(self):
+        original = self.source.read_text(encoding="utf-8")
+        self.client.zotero_web_get_root.return_value = [
+            {"field": name} for name in ("title", "publicationTitle", "DOI")
+        ]
+        for item_type in ("attachment", "note", "annotation", "Attachment", "note/invalid"):
+            with self.subTest(item_type=item_type):
+                self.client.reset_mock()
+                self.source.write_text(
+                    original.replace("zotero_type:", f"zotero_item_type: {item_type}\nzotero_type:"),
+                    encoding="utf-8",
+                )
+                result = self.sync.push(item_key="ABCDEFGH", yes=True, dry_run=False)
+                self.client.zotero_web_patch.assert_not_called()
+                self.client.zotero_web_get_root.assert_not_called()
+                self.client.zotero_web_get.assert_not_called()
+                self.assertFalse(result["success"])
+                self.assertEqual(result["errors"][0]["code"], "invalid-zotero-item-type")
+
     def test_zotero_web_patch_uses_version_guard_and_patch_method(self):
         client = ZoteroClient({"library_id": "123", "api_key": "test-key"})
         response = Mock()

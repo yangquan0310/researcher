@@ -73,6 +73,13 @@ class ZoteroAttachmentReparentTests(unittest.TestCase):
         self.assertEqual(self.items.attachment["data"]["parentItem"], NEW_PARENT_KEY)
         self.assertEqual(result["items"][0]["verified_parent_item_key"], NEW_PARENT_KEY)
 
+    def test_invalid_attachment_version_blocks_patch(self):
+        self.items.attachment["version"] = 0
+        result = self.items.reparent(ATTACHMENT_KEY, OLD_PARENT_KEY, NEW_PARENT_KEY, dry_run=False, yes=True)
+        self.assertEqual(self.items.patch_calls, [])
+        self.assertFalse(result["success"])
+        self.assertEqual(result["errors"][0]["code"], "attachment-version-missing")
+
     def test_wrong_current_parent_blocks_write(self):
         result = self.items.reparent(ATTACHMENT_KEY, NEW_PARENT_KEY, OLD_PARENT_KEY)
 
