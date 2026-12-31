@@ -109,3 +109,73 @@ def test_add_preserves_preview_and_overwrite_semantics(tmp_path):
     assert "Updated" not in page.read_text(encoding="utf-8")
     assert items.add("ABCD1234", slug="example", title="Updated", overwrite=True)["success"]
     assert 'title: "Updated"' in page.read_text(encoding="utf-8")
+
+
+@pytest.fixture
+def bound_notes(tmp_path):
+    from researcher.extensions.zotero.client import ZoteroClient
+    from researcher.extensions.zotero.notes import ZoteroNotes
+
+    page = tmp_path / "sources" / "example.md"
+    page.parent.mkdir()
+    page.write_text("---\nid: source.demo\nzotero_item_key: ABCD1234\n---\n\n原有正文\n", encoding="utf-8")
+    client = ZoteroClient({})
+    remote = {"/items/ABCD1234": {"key": "ABCD1234", "data": {"title": "父条目"}}}
+    client.zotero_web_get = Mock(side_effect=remote.__getitem__)
+    notes = ZoteroNotes(tmp_path, client)
+    for key, title in (("NOTE0001", "甲"), ("NOTE0002", "乙")):
+        remote[f"/items/{key}"] = {
+            "key": key,
+            "data": {"itemType": "note", "parentItem": "ABCD1234", "note": f"<h1>{title}</h1><p>原笔记{title}</p>"},
+        }
+        assert notes.pull_note(note_key=key)["written"][0]["note_key"] == key
+        if key == "NOTE0001":
+            with page.open("a", encoding="utf-8") as file:
+                file.write("\n## 人工说明\n\n保留这段文字。\n")
+    remote["/items/NOTE0002"]["data"]["note"] = "<h1>乙修订</h1><p>新版内容</p>"
+    return notes, page
+
+
+@pytest.mark.parametrize("separator", ["", "\n"], ids=["single-newline", "blank-line"])
+def test_overwrite_only_replaces_the_target_note(bound_notes, separator):
+    notes, page = bound_notes
+    before = page.read_text(encoding="utf-8")
+    prefix = before[:before.index("## Zotero 笔记：乙")]
+    suffix = "## 相关链接\n\n不得改动。\n"
+    page.write_text(before + separator + suffix, encoding="utf-8")
+    original = page.read_bytes()
+
+    refused = notes.pull_note(note_key="NOTE0002")
+    assert not refused["written"] and refused["skipped"][0]["reason"] == "note already imported"
+    assert page.read_bytes() == original
+    preview = notes.pull_note(note_key="NOTE0002", overwrite=True, dry_run=True)
+    assert preview["written"][0]["dry_run"] is True
+    assert page.read_bytes() == original
+    result = notes.pull_note(note_key="NOTE0002", overwrite=True)
+    assert result["written"][0]["note_key"] == "NOTE0002"
+    updated = page.read_text(encoding="utf-8")
+    assert updated.startswith(prefix)
+    assert updated.endswith("新版内容\n" + separator + suffix)
+    assert updated.count("<!-- researcher:zotero-note:NOTE0002 -->") == 1
+    assert "新版内容" in updated and "原笔记乙" not in updated
+
+
+@pytest.mark.parametrize("damage", ["missing-heading", "duplicate-marker", "inline-marker"])
+def test_overwrite_skips_ambiguous_note_sections(bound_notes, damage):
+    notes, page = bound_notes
+    current = page.read_text(encoding="utf-8")
+    marker = "<!-- researcher:zotero-note:NOTE0002 -->"
+    if damage == "missing-heading":
+        current = current.replace("## Zotero 笔记：乙\n\n", "")
+    elif damage == "duplicate-marker":
+        current += f"\n## Zotero 笔记：副本\n\n{marker}\n\n副本内容\n"
+    else:
+        current = current.replace(marker, marker + " 人工正文")
+    page.write_text(current, encoding="utf-8")
+    original = page.read_bytes()
+
+    for dry_run in (True, False):
+        result = notes.pull_note(note_key="NOTE0002", overwrite=True, dry_run=dry_run)
+        assert not result["written"]
+        assert result["skipped"][0]["note_key"] == "NOTE0002"
+        assert page.read_bytes() == original

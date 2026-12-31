@@ -104,20 +104,34 @@ class ZoteroNotes:
                     continue
                 current = path.read_text(encoding="utf-8-sig", errors="ignore")
                 marker = f"<!-- researcher:zotero-note:{key} -->"
-                if marker in current and not overwrite:
+                marker_count = current.count(marker)
+                if marker_count and not overwrite:
                     skipped.append({"note_key": key, "file": path.relative_to(self.root).as_posix(), "reason": "note already imported"})
                     continue
                 note_body = self.html_to_markdown(data.get("note", "")).strip()
-                addition = f"\n\n## Zotero 笔记：{title}\n\n{marker}\n\n{note_body}\n"
+                section = f"## Zotero 笔记：{title}\n\n{marker}\n\n{note_body}"
+                if marker_count:
+                    # 只允许覆盖紧邻唯一标记的笔记标题，遇到下一二级标题即停止。
+                    header = re.search(
+                        rf"^## Zotero 笔记：[^\n]+\n(?:[ \t]*\n)*{re.escape(marker)}[ \t]*$",
+                        current, re.M,
+                    )
+                    if marker_count != 1 or not header:
+                        skipped.append({
+                            "note_key": key, "file": path.relative_to(self.root).as_posix(),
+                            "reason": "note section not uniquely identified",
+                        })
+                        continue
+                    tail = current[header.end():]
+                    following = re.search(r"^ {0,3}##(?:[ \t]|$)", tail, re.M)
+                    old_body = tail[:following.start()] if following else tail
+                    # 保留下一节前原有的换行，单换行也能分隔标题。
+                    suffix = tail[len(old_body.rstrip("\n")):]
+                    updated = current[:header.start()] + section + suffix
+                else:
+                    updated = current.rstrip() + "\n\n" + section + "\n"
                 if not dry_run:
-                    if marker in current:
-                        current = re.sub(
-                            rf"\n\n## Zotero 笔记：.*?{re.escape(marker)}.*?(?=\n\n## |\Z)",
-                            "",
-                            current,
-                            flags=re.S,
-                        )
-                    atomic_write(self.root, path, current.rstrip() + addition)
+                    atomic_write(self.root, path, updated)
             written.append({
                 "note_key": key,
                 "parent_key": parent,
