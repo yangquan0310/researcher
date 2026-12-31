@@ -187,6 +187,20 @@ def check_item(item: object, key: str) -> tuple[dict, list[str]]:
     return data, issues
 
 
+def check_attachment(item: object, key: str) -> tuple[dict, str | None]:
+    """只接受键与请求一致、未删除且父项信息自洽的附件。"""
+    data = item.get("data", item) if isinstance(item, dict) else None
+    keys = [obj["key"] for obj in (item, data) if isinstance(obj, dict) and "key" in obj]
+    if not isinstance(data, dict) or not keys or any(value != key for value in keys):
+        return {}, "Zotero 返回的附件标识不符"
+    if (data.get("itemType") != "attachment" or ("itemType" in item and item["itemType"] != "attachment")
+            or item.get("deleted") or data.get("deleted")):
+        return {}, f"not a Zotero attachment: {key}"
+    if "parentItem" in item and item["parentItem"] != data.get("parentItem", False):
+        return {}, "Zotero 返回的附件父项信息不一致"
+    return data, None
+
+
 def is_top_level(item: dict) -> bool:
     data = item.get("data", item) if isinstance(item, dict) else {}
     return bool(data) and data.get("itemType") not in {"attachment", "note", "annotation"} and not data.get("deleted")
@@ -567,9 +581,9 @@ class ZoteroItems:
 
         try:
             attachment = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
-            data = attachment.get("data", attachment) if isinstance(attachment, dict) else {}
-            if not data or data.get("itemType") != "attachment":
-                return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "not-an-attachment", "message": f"{attachment_key} 不是 Zotero 附件"}])
+            data, error = check_attachment(attachment, attachment_key)
+            if error:
+                return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "not-an-attachment", "message": error}])
             current_parent = normalize_key(data.get("parentItem"))
             if current_parent != from_key:
                 return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "attachment-parent-mismatch", "attachment_key": attachment_key, "expected_parent_item_key": from_key, "actual_parent_item_key": current_parent}])
@@ -601,10 +615,10 @@ class ZoteroItems:
                 version=version,
             )
             updated = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
-            updated_data = updated.get("data", updated) if isinstance(updated, dict) else {}
+            updated_data, error = check_attachment(updated, attachment_key)
             actual_parent = normalize_key(updated_data.get("parentItem"))
-            if actual_parent != parent_key:
-                return operation_result("reparent", "zotero-attachments", False, dry_run=False, consistent=False, items=[preview | {"actual_parent_item_key": actual_parent}], errors=[{"code": "readback-mismatch", "message": "Zotero 回读的附件父项与目标不一致；请人工检查，不要重复提交"}])
+            if error or actual_parent != parent_key:
+                return operation_result("reparent", "zotero-attachments", False, dry_run=False, consistent=False, items=[preview | {"actual_parent_item_key": actual_parent}], errors=[{"code": "readback-mismatch", "message": "Zotero 回读的附件身份或父项与目标不一致，请人工检查，不要重复提交"}])
             return operation_result("reparent", "zotero-attachments", True, dry_run=False, consistent=True, items=[preview | {"verified_parent_item_key": actual_parent}])
         except Exception as exc:
             return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "reparent-failed", "message": str(exc)}])
@@ -626,9 +640,9 @@ class ZoteroItems:
 
         try:
             attachment = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
-            data = attachment.get("data", attachment) if isinstance(attachment, dict) else {}
-            if not data or data.get("itemType") != "attachment":
-                return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "not-an-attachment", "message": f"{attachment_key} 不是 Zotero 附件"}])
+            data, error = check_attachment(attachment, attachment_key)
+            if error:
+                return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "not-an-attachment", "message": error}])
 
             link_mode = data.get("linkMode")
             is_file = link_mode in {"imported_file", "linked_file"}
@@ -666,11 +680,12 @@ class ZoteroItems:
                 version=version,
             )
             updated = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
-            updated_data = updated.get("data", updated) if isinstance(updated, dict) else {}
+            updated_data, error = check_attachment(updated, attachment_key)
             parent_value = updated_data.get("parentItem")
-            actual_parent = "" if parent_value is None or parent_value is False or parent_value == "" else normalize_key(parent_value)
-            if actual_parent:
-                return operation_result("detach", "zotero-attachments", False, dry_run=False, consistent=False, items=[preview | {"actual_parent_item_key": actual_parent}], errors=[{"code": "readback-mismatch", "message": "Zotero 回读的附件仍有关联父项；请人工检查，不要重复提交"}])
+            detached = parent_value is None or parent_value is False or parent_value == ""
+            if error or not detached:
+                actual_parent = normalize_key(parent_value)
+                return operation_result("detach", "zotero-attachments", False, dry_run=False, consistent=False, items=[preview | {"actual_parent_item_key": actual_parent}], errors=[{"code": "readback-mismatch", "message": "Zotero 回读的附件身份不符或仍有关联父项，请人工检查，不要重复提交"}])
             return operation_result("detach", "zotero-attachments", True, dry_run=False, consistent=True, items=[preview | {"verified_parent_item_key": None}])
         except Exception as exc:
             return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "detach-failed", "message": str(exc)}])

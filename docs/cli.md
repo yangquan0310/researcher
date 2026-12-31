@@ -272,7 +272,7 @@ researcher manage reparent --attachment-key IJKL9012 --from-parent-item-key EFGH
 researcher manage detach --attachment-key IJKL9012 --from-parent-item-key EFGH5678 --dry-run
 ```
 
-两者均核对附件与当前父项 `--from-parent-item-key`。`reparent` 用 `--parent-item-key` 指定另一个有效的顶层书目。`detach` 将附件变为顶层附件，支持导入文件、链接文件或 PDF 导入快照。核对附件、当前父项、目标和版本后，将 `--dry-run` 改为 `--yes`，只更新 `parentItem` 并回读。附件文件内容保持不变。
+两者均核对附件与当前父项 `--from-parent-item-key`。`reparent` 用 `--parent-item-key` 指定另一个有效的顶层书目。`detach` 将附件变为顶层附件，支持导入文件、链接文件或 PDF 导入快照。核对附件、当前父项、目标和版本后，将 `--dry-run` 改为 `--yes`，只更新 `parentItem` 并回读。写入前和回读时均核对返回的键、附件类型、删除状态和父项。回读不符时先人工核查，不要重复提交。附件文件内容保持不变。
 
 ### `manage merge` 和 `manage remove`
 
