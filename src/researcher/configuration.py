@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 from ._private_files import absolute_path, check_home, create_private_file, home_path, read_text
-from ._settings import SETTING_NAMES, build_settings
+from ._settings import DEFAULTS, SETTING_NAMES, build_settings
 
 PRIVATE_NAMES = (
     "WFDATA_APP_KEY", "SEMANTIC_SCHOLAR_API_KEY", "SUMMARIZE_API_KEY",
@@ -73,16 +73,27 @@ def load_local_env(path: str | Path | None = None) -> dict[str, str]:
     return {key: value for key, value in values.items() if key not in os.environ}
 
 
-def _effective(path: str | Path | None = None, *, basic: str | None = None):
+def _effective(
+    path: str | Path | None = None, *, services: set[str] | None = None, remote_url: str | None = None,
+):
     files = _sources(path)
     process = {key: os.environ[key] for key in _KNOWN if key in os.environ}
     values, origins = _combine({"process": process, **files})
-    return build_settings(values, origins, basic=basic), values, origins, list(files)
+    if remote_url and services is not None:
+        from .download import within_directory
+
+        # 同一快照内先判定目录，再核验该目录的凭据及来源。
+        base_url = values.get("RESEARCHER_WEBDAV_URL") or DEFAULTS["manage"]["webdav"]["url"]
+        if within_directory(remote_url, base_url):
+            services = services | {"webdav"}
+    return build_settings(values, origins, services=services), values, origins, list(files)
 
 
-def config(path: str | Path | None = None, *, basic: str | None = None) -> dict:
+def config(
+    path: str | Path | None = None, *, services: set[str] | None = None, remote_url: str | None = None,
+) -> dict:
     """读取一次配置快照。基础命令保留全部私有值用于输出脱敏。"""
-    settings, _, _, _ = _effective(path, basic=basic)
+    settings, _, _, _ = _effective(path, services=services, remote_url=remote_url)
     return settings
 
 

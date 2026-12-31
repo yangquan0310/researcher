@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import sys
 import os
 import hashlib
@@ -17,12 +18,14 @@ from pypdf import PdfWriter
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(ROOT / "src")))
 
+from researcher.download import _OriginScopedRefererRedirectHandler, download_url
+from researcher.extensions.webdav import WebDAV
+from researcher.extensions.zotero.attachments import ZoteroAttachments
 from researcher.extensions.zotero.bindings import Bindings
 from researcher.extensions.zotero.client import ZoteroClient
 from researcher.extensions.zotero.items import ZoteroItems, normalize_doi, normalize_isbn
 from researcher.extensions.zotero.notes import ZoteroNotes
 from researcher.extensions.zotero.property_sync import ItemPropertySync
-from researcher.manage.attachments import AttachmentManager, _OriginScopedRefererRedirectHandler
 from researcher.search.base import Paper
 from researcher.search.manager import SearchManager
 from researcher import main as cli
@@ -685,7 +688,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "paper.pdf"
             file.write_bytes(b"pdf")
-            result = AttachmentManager({"webdav": {"url": "https://dav.example/"}}).upload(
+            manager = ZoteroAttachments(Path(temp), ZoteroClient({}), WebDAV({"url": "https://dav.example/"}))
+            result = manager.upload(
                 str(file), attachment_key="ATTACH01"
             )
 
@@ -693,7 +697,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertEqual(result["error"], "attachment upload requires --yes")
 
     def test_attachment_upload_preview_accepts_explicit_safe_filename(self):
-        class PreviewAttachmentManager(AttachmentManager):
+        class PreviewAttachments(ZoteroAttachments):
             def _zotero_attachment(self, attachment_key):
                 return {
                     "key": attachment_key,
@@ -701,13 +705,12 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                     "data": {"filename": "wrong-title.pdf", "linkMode": "imported_file"},
                 }
 
-            def _webdav_get(self, remote_path):
-                return None
-
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "friendship.pdf"
             file.write_bytes(b"%PDF-test")
-            manager = PreviewAttachmentManager({"webdav": {"url": "https://dav.example/"}})
+            dav = Mock(spec=WebDAV)
+            dav.get.return_value = None
+            manager = PreviewAttachments(Path(temp), ZoteroClient({}), dav)
             result = manager.upload(
                 str(file),
                 attachment_key="ATTACH01",
@@ -722,7 +725,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertEqual(result["attachment_key"], "ATTACH01")
 
     def test_zotero_webdav_url_is_the_attachment_package_root(self):
-        class UploadAttachmentManager(AttachmentManager):
+        class UploadAttachments(ZoteroAttachments):
             def _zotero_attachment(self, attachment_key):
                 return {
                     "key": attachment_key,
@@ -733,17 +736,18 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "paper.pdf"
             file.write_bytes(b"%PDF-test")
-            manager = UploadAttachmentManager({"webdav": {"url": "https://dav.example/dav/zotero"}})
+            dav = WebDAV({"url": "https://dav.example/dav/zotero"})
+            manager = UploadAttachments(Path(temp), ZoteroClient({}), dav)
             self.assertEqual(manager._attachment_paths("attach01"), ("ATTACH01.zip", "ATTACH01.prop"))
-            with patch.object(manager, "_webdav_get", return_value=None), patch.object(manager, "_webdav_mkcol") as mkcol:
+            with patch.object(dav, "get", return_value=None), patch.object(dav, "mkcol") as mkcol:
                 preview = manager.upload(str(file), attachment_key="ATTACH01", yes=True, dry_run=True)
             self.assertTrue(preview["success"])
             mkcol.assert_not_called()
 
             with (
-                patch.object(manager, "_webdav_get", side_effect=[None, None, b"zip", b"prop"]),
-                patch.object(manager, "_webdav_mkcol") as mkcol,
-                patch.object(manager, "_webdav_put"),
+                patch.object(dav, "get", side_effect=[None, None, b"zip", b"prop"]),
+                patch.object(dav, "mkcol") as mkcol,
+                patch.object(dav, "put"),
                 patch.object(manager, "_unpack"),
                 patch.object(manager, "_zotero_update_attachment"),
             ):
@@ -762,20 +766,21 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             def __exit__(self, *args):
                 return False
 
-        manager = AttachmentManager({"webdav": {"username": "test", "password": "fake", "url": "https://dav.example/"}})
-        with patch("researcher.manage.attachments.open_service", return_value=Response()) as open_url:
-            manager._webdav_mkcol("zotero")
+        dav = WebDAV({"username": "test", "password": "fake", "url": "https://dav.example/"})
+        with patch("researcher.extensions.webdav.open_service", return_value=Response()) as open_url:
+            dav.mkcol("zotero")
         self.assertEqual(open_url.call_args.args[0].get_method(), "MKCOL")
 
         error = HTTPError("https://dav.example/zotero", 405, "exists", {}, BytesIO(b"already exists"))
-        with patch("researcher.manage.attachments.open_service", side_effect=error):
-            manager._webdav_mkcol("zotero")
+        with patch("researcher.extensions.webdav.open_service", side_effect=error):
+            dav.mkcol("zotero")
 
     def test_attachment_upload_rejects_filename_paths(self):
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "paper.pdf"
             file.write_bytes(b"%PDF-test")
-            result = AttachmentManager({"webdav": {"url": "https://dav.example/"}}).upload(
+            manager = ZoteroAttachments(Path(temp), ZoteroClient({}), WebDAV({"url": "https://dav.example/"}))
+            result = manager.upload(
                 str(file),
                 attachment_key="ATTACH01",
                 attachment_filename="../paper.pdf",
@@ -787,7 +792,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertIn("filename", result["error"])
 
     def test_attachment_download_rejects_relative_path_outside_raw(self):
-        result = AttachmentManager({"webdav": {"url": "https://dav.example/"}}).download("https://dav.example/paper.pdf", "paper.pdf")
+        with tempfile.TemporaryDirectory() as temp:
+            result = download_url(Path(temp), "https://dav.example/paper.pdf", "paper.pdf", timeout=10)
 
         self.assertFalse(result["success"])
         self.assertEqual(result["error"], "target_path must be under wiki/raw")
@@ -795,8 +801,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
     def test_attachment_download_rejects_absolute_path_outside_wiki_raw(self):
         with tempfile.TemporaryDirectory() as temp:
             target = Path(temp) / "paper.pdf"
-            result = AttachmentManager({"webdav": {"url": "https://dav.example/"}}).download(
-                "https://dav.example/paper.pdf", str(target)
+            result = download_url(
+                Path(temp), "https://dav.example/paper.pdf", str(target), timeout=10
             )
 
         self.assertFalse(result["success"])
@@ -821,9 +827,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             target = root / "raw" / "paper.pdf"
             target.parent.mkdir()
             target.write_bytes(b"existing-user-content")
-            manager = AttachmentManager({"wiki_root": str(root)})
-            with patch("researcher.manage.attachments.open_download", return_value=Response()):
-                result = manager.download("https://example.invalid/paper.pdf", "raw/paper.pdf")
+            with patch("urllib.request.OpenerDirector.open", return_value=Response()):
+                result = download_url(root, "https://example.invalid/paper.pdf", "raw/paper.pdf", timeout=10)
 
             self.assertFalse(result["success"])
             self.assertEqual(result["code"], "invalid-download-content")
@@ -847,9 +852,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = AttachmentManager({"wiki_root": str(root)})
-            with patch("researcher.manage.attachments.open_download", return_value=Response()):
-                result = manager.download("https://example.invalid/paper", "raw/paper.pdf")
+            with patch("urllib.request.OpenerDirector.open", return_value=Response()):
+                result = download_url(root, "https://example.invalid/paper", "raw/paper.pdf", timeout=10)
 
             self.assertTrue(result["success"])
             self.assertEqual((root / "raw" / "paper.pdf").read_bytes(), content)
@@ -872,9 +876,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = AttachmentManager({"wiki_root": str(root)})
-            with patch("researcher.manage.attachments.open_download", return_value=Response()):
-                result = manager.download("https://example.invalid/paper.pdf", "raw/paper.pdf")
+            with patch("urllib.request.OpenerDirector.open", return_value=Response()):
+                result = download_url(root, "https://example.invalid/paper.pdf", "raw/paper.pdf", timeout=10)
 
             self.assertFalse(result["success"])
             self.assertEqual(result["code"], "invalid-download-content")
@@ -903,15 +906,14 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         complete = valid_pdf_bytes()
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = AttachmentManager({"wiki_root": str(root)})
             with (
                 patch(
-                    "researcher.manage.attachments.open_download",
+                    "urllib.request.OpenerDirector.open",
                     side_effect=[Response(incomplete), Response(complete)],
                 ) as open_url,
-                patch("researcher.manage.attachments.time.sleep"),
+                patch("researcher.download.time.sleep"),
             ):
-                result = manager.download("https://example.invalid/paper.pdf", "raw/paper.pdf")
+                result = download_url(root, "https://example.invalid/paper.pdf", "raw/paper.pdf", timeout=10)
 
             self.assertTrue(result["success"])
             self.assertEqual(open_url.call_count, 2)
@@ -933,9 +935,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = AttachmentManager({"wiki_root": str(root)})
-            with patch("researcher.manage.attachments.open_download", return_value=Response()):
-                result = manager.download("https://example.invalid/article.xml", "raw/article.xml")
+            with patch("urllib.request.OpenerDirector.open", return_value=Response()):
+                result = download_url(root, "https://example.invalid/article.xml", "raw/article.xml", timeout=10)
 
             target = root / "raw" / "article.xml"
             self.assertFalse(result["success"])
@@ -958,9 +959,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = AttachmentManager({"wiki_root": str(root)})
-            with patch("researcher.manage.attachments.open_download", return_value=Response()):
-                result = manager.download("https://example.invalid/article.xml", "raw/article.xml")
+            with patch("urllib.request.OpenerDirector.open", return_value=Response()):
+                result = download_url(root, "https://example.invalid/article.xml", "raw/article.xml", timeout=10)
 
             self.assertTrue(result["success"])
             self.assertIn(b"<collection>", (root / "raw" / "article.xml").read_bytes())
@@ -983,27 +983,35 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = AttachmentManager({
+            cfg = {
                 "wiki_root": str(root),
                 "webdav": {
                     "url": "https://dav.example/dav",
                     "username": "TEST-USER-NOT-REAL",
                     "password": "TEST-PASS-NOT-REAL",
                 },
-            })
+            }
             requests = []
 
             def open_url(request, timeout):
                 requests.append(request)
                 return Response()
 
-            with patch("researcher.manage.attachments.open_download", side_effect=open_url):
-                result = manager.download("https://papers.example/paper.pdf", "raw/paper.pdf")
+            with (
+                patch("urllib.request.OpenerDirector.open", side_effect=open_url),
+                patch.object(WebDAV, "auth_opener") as auth,
+            ):
+                code, result = cli.execute([
+                    "manage", "download", "--remote-url", "https://papers.example/paper.pdf",
+                    "--target-path", "raw/paper.pdf",
+                ], cfg=cfg)
+                self.assertEqual(code, 0)
+                auth.assert_not_called()
 
             self.assertTrue(result["success"])
             self.assertEqual(len(requests), 1)
             self.assertIsNone(requests[0].get_header("Authorization"))
-            self.assertIsNone(manager._remote_url_auth_opener("https://papers.example/paper.pdf"))
+            self.assertIsNone(WebDAV(cfg["webdav"]).auth_opener("https://papers.example/paper.pdf"))
 
     def test_remote_download_sends_valid_same_origin_referer(self):
         content = valid_pdf_bytes()
@@ -1032,12 +1040,11 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = AttachmentManager({"wiki_root": str(root)})
             opener = Opener()
-            with patch("researcher.manage.attachments.urllib.request.build_opener", return_value=opener):
-                result = manager.download(
-                    "https://publisher.example/files/paper.pdf",
-                    "raw/paper.pdf",
+            with patch("researcher.download.urllib.request.build_opener", return_value=opener):
+                result = download_url(
+                    Path(temp), "https://publisher.example/files/paper.pdf",
+                    "raw/paper.pdf", timeout=10,
                     referer="https://publisher.example/article/123#abstract",
                 )
 
@@ -1047,11 +1054,10 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
     def test_remote_download_rejects_cross_origin_referer_without_request(self):
         with tempfile.TemporaryDirectory() as temp:
-            manager = AttachmentManager({"wiki_root": temp})
-            with patch("researcher.manage.attachments.open_download") as open_url:
-                result = manager.download(
-                    "https://publisher.example/files/paper.pdf",
-                    "raw/paper.pdf",
+            with patch("urllib.request.OpenerDirector.open") as open_url:
+                result = download_url(
+                    Path(temp), "https://publisher.example/files/paper.pdf",
+                    "raw/paper.pdf", timeout=10,
                     referer="https://elsewhere.example/article/123",
                 )
 
@@ -1078,37 +1084,46 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
     def test_attachment_download_rejects_referer(self):
         with tempfile.TemporaryDirectory() as temp:
-            manager = AttachmentManager({"wiki_root": temp})
-            result = manager.download(
-                None, "raw/paper.pdf", attachment_key="ATTACH01", referer="https://publisher.example/article/123"
-            )
+            code, result = cli.execute([
+                "manage", "download", "--attachment-key", "ATTACH01", "--target-path", "raw/paper.pdf",
+                "--referer", "https://publisher.example/article/123",
+            ], cfg={"wiki_root": temp})
+            self.assertEqual(code, 1)
 
         self.assertFalse(result["success"])
         self.assertIn("only be used with remote_url", result["error"])
 
     def test_remote_download_webdav_auth_scope_excludes_other_hosts_and_paths(self):
-        manager = AttachmentManager({
-            "webdav": {
-                "url": "https://dav.example/dav",
-                "username": "TEST-USER-NOT-REAL",
-                "password": "TEST-PASS-NOT-REAL",
-            },
+        dav = WebDAV({
+            "url": "https://dav.example/dav",
+            "username": "TEST-USER-NOT-REAL",
+            "password": "TEST-PASS-NOT-REAL",
         })
 
-        opener = manager._remote_url_auth_opener("https://dav.example/dav/raw/paper.pdf")
+        target = "https://dav.example/dav/raw/paper.pdf"
+        opener = dav.auth_opener(target)
         self.assertIsNotNone(opener)
-        handler = next(h for h in opener.handlers if isinstance(h, urllib.request.HTTPBasicAuthHandler))
-        self.assertEqual(
-            handler.passwd.find_user_password(None, "https://dav.example/dav/raw/paper.pdf"),
-            ("TEST-USER-NOT-REAL", "TEST-PASS-NOT-REAL"),
-        )
-        self.assertEqual(handler.passwd.find_user_password(None, "https://attacker.example/paper.pdf"), (None, None))
-        self.assertIsNone(manager._remote_url_auth_opener("https://dav.example/dav-elsewhere/paper.pdf"))
+        with patch("urllib.request.OpenerDirector.open", return_value=BytesIO(b"demo")) as send:
+            request = urllib.request.Request(target)
+            opener.open(request, timeout=1)
+            token = base64.b64encode(b"TEST-USER-NOT-REAL:TEST-PASS-NOT-REAL").decode("ascii")
+            self.assertEqual(send.call_args.args[0].get_header("Authorization"), f"Basic {token}")
+            for other in (
+                "https://attacker.example/paper.pdf", "https://dav.example/dav/other.pdf",
+                "http://dav.example/dav/raw/paper.pdf", target + "?query=other",
+            ):
+                unexpected = urllib.request.Request(other)
+                with self.assertRaises(ValueError):
+                    opener.open(unexpected, timeout=1)
+                self.assertIsNone(unexpected.get_header("Authorization"))
+            send.assert_called_once()
+        self.assertIsNone(dav.auth_opener("https://dav.example/dav-elsewhere/paper.pdf"))
 
     def test_zotero_pdf_attachment_download_rejects_non_pdf_bytes(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = AttachmentManager({"wiki_root": str(root)})
+            dav = WebDAV({"url": "https://dav.example/"})
+            manager = ZoteroAttachments(root, ZoteroClient({}), dav)
             attachment = {
                 "key": "ATTACH01",
                 "data": {"filename": "paper.pdf", "contentType": "application/pdf"},
@@ -1119,9 +1134,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             with (
                 patch.object(manager, "_zotero_attachment", return_value=attachment),
                 patch.object(manager, "_attachment_paths", return_value=("ATTACH01.zip", "ATTACH01.prop")),
-                patch.object(manager, "_webdav_get", side_effect=[archive, prop]),
+                patch.object(dav, "get", side_effect=[archive, prop]),
             ):
-                result = manager.download(None, "raw/paper.pdf", attachment_key="ATTACH01")
+                result = manager.download("ATTACH01", "raw/paper.pdf")
 
             self.assertFalse(result["success"])
             self.assertEqual(result["code"], "invalid-download-content")
@@ -1130,7 +1145,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
     def test_zotero_pdf_attachment_download_rejects_malformed_pdf_structure(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = AttachmentManager({"wiki_root": str(root)})
+            dav = WebDAV({"url": "https://dav.example/"})
+            manager = ZoteroAttachments(root, ZoteroClient({}), dav)
             attachment = {
                 "key": "ATTACH01",
                 "data": {"filename": "paper.pdf", "contentType": "application/pdf"},
@@ -1141,9 +1157,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             with (
                 patch.object(manager, "_zotero_attachment", return_value=attachment),
                 patch.object(manager, "_attachment_paths", return_value=("ATTACH01.zip", "ATTACH01.prop")),
-                patch.object(manager, "_webdav_get", side_effect=[archive, prop]),
+                patch.object(dav, "get", side_effect=[archive, prop]),
             ):
-                result = manager.download(None, "raw/paper.pdf", attachment_key="ATTACH01")
+                result = manager.download("ATTACH01", "raw/paper.pdf")
 
             self.assertFalse(result["success"])
             self.assertEqual(result["code"], "invalid-download-content")
@@ -1153,7 +1169,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "paper.pdf"
             file.write_bytes(b"pdf")
-            result = AttachmentManager({"webdav": {"url": "https://dav.example/"}}).upload(
+            result = WebDAV({"url": "https://dav.example/"}).upload(
                 str(file), remote_path="ATTACH01.zip"
             )
 
@@ -1161,13 +1177,13 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertEqual(result["error"], "reserved Zotero WebDAV attachment path")
 
     def test_reserved_zotero_package_paths_are_relative_to_configured_zotero_root(self):
-        manager = AttachmentManager({"webdav": {"url": "https://dav.example/dav/user/zotero"}})
+        dav = WebDAV({"url": "https://dav.example/dav/user/zotero"})
 
-        self.assertTrue(manager._reserved_zotero_path("ATTACH01.zip"))
-        self.assertTrue(manager._reserved_zotero_path("https://dav.example/dav/user/zotero/ATTACH01.prop"))
-        self.assertTrue(manager._reserved_zotero_path("/dav/user/zotero/ATTACH01.zip"))
-        self.assertFalse(manager._reserved_zotero_path("zotero/ATTACH01.zip"))
-        self.assertFalse(manager._reserved_zotero_path("https://other.example/ATTACH01.zip"))
+        self.assertTrue(dav.reserved_path("ATTACH01.zip"))
+        self.assertTrue(dav.reserved_path("https://dav.example/dav/user/zotero/ATTACH01.prop"))
+        self.assertTrue(dav.reserved_path("/dav/user/zotero/ATTACH01.zip"))
+        self.assertFalse(dav.reserved_path("zotero/ATTACH01.zip"))
+        self.assertFalse(dav.reserved_path("https://other.example/ATTACH01.zip"))
 
     def test_jianguoyun_missing_attachment_parent_is_treated_as_missing_package(self):
         missing_parent = HTTPError(
@@ -1177,23 +1193,24 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             None,
             BytesIO(b"<s:exception>AncestorsNotFound</s:exception>"),
         )
-        manager = AttachmentManager({"webdav": {"username": "test", "password": "fake", "url": "https://dav.example/dav/zotero"}})
+        dav = WebDAV({"username": "test", "password": "fake", "url": "https://dav.example/dav/zotero"})
 
-        with patch("researcher.manage.attachments.open_service", side_effect=missing_parent):
-            self.assertIsNone(manager._webdav_get("ATTACH01.prop"))
+        with patch("researcher.extensions.webdav.open_service", side_effect=missing_parent):
+            self.assertIsNone(dav.get("ATTACH01.prop"))
 
     def test_missing_zotero_webdav_package_explains_local_storage_is_not_checked(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "raw").mkdir()
-            manager = AttachmentManager({"wiki_root": str(root), "webdav": {"url": "https://dav.example/"}})
+            dav = WebDAV({"url": "https://dav.example/"})
+            manager = ZoteroAttachments(root, ZoteroClient({}), dav)
             attachment = {"key": "ATTACH01", "data": {"filename": "paper.pdf"}}
 
             with (
                 patch.object(manager, "_zotero_attachment", return_value=attachment),
-                patch.object(manager, "_webdav_get", return_value=None),
+                patch.object(dav, "get", return_value=None),
             ):
-                result = manager.download(None, "raw/paper.pdf", attachment_key="ATTACH01")
+                result = manager.download("ATTACH01", "raw/paper.pdf")
 
             self.assertFalse(result["success"])
             self.assertEqual(result["error"], "Zotero WebDAV attachment package missing")
@@ -1201,43 +1218,40 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertFalse((root / "raw" / "paper.pdf").exists())
 
     def test_attachment_upload_restores_original_package_after_partial_failure(self):
-        class PartialFailureAttachmentManager(AttachmentManager):
+        class PartialFailureWebDAV(WebDAV):
             def __init__(self):
-                super().__init__({"webdav": {"url": "https://dav.example/dav/zotero"}})
+                super().__init__({"url": "https://dav.example/dav/zotero"})
                 self.remote = {
                     "ATTACH01.zip": b"old-archive",
                     "ATTACH01.prop": b"old-prop",
                 }
                 self.put_count = 0
 
-            def _zotero_attachment(self, attachment_key):
-                return {"key": attachment_key, "version": 4, "data": {"filename": "paper.pdf"}}
-
-            def _webdav_get(self, remote_path):
+            def get(self, remote_path):
                 return self.remote.get(remote_path)
 
-            def _webdav_ensure_parent(self, remote_path):
-                return None
-
-            def _webdav_put(self, remote_path, content):
+            def put(self, remote_path, content):
                 self.put_count += 1
                 if self.put_count == 2:
                     raise RuntimeError("模拟 PROP 写入失败")
                 self.remote[remote_path] = content
 
-            def _webdav_delete(self, remote_path):
+            def delete(self, remote_path):
                 self.remote.pop(remote_path, None)
 
         with tempfile.TemporaryDirectory() as temp:
             file = Path(temp) / "paper.pdf"
             file.write_bytes(b"new-pdf")
-            manager = PartialFailureAttachmentManager()
-            result = manager.upload(str(file), attachment_key="ATTACH01", yes=True)
+            dav = PartialFailureWebDAV()
+            manager = ZoteroAttachments(Path(temp), ZoteroClient({}), dav)
+            attachment = {"key": "ATTACH01", "version": 4, "data": {"filename": "paper.pdf"}}
+            with patch.object(manager, "_zotero_attachment", return_value=attachment):
+                result = manager.upload(str(file), attachment_key="ATTACH01", yes=True)
 
         self.assertFalse(result["success"])
         self.assertTrue(result["recovered"])
-        self.assertEqual(manager.remote["ATTACH01.zip"], b"old-archive")
-        self.assertEqual(manager.remote["ATTACH01.prop"], b"old-prop")
+        self.assertEqual(dav.remote["ATTACH01.zip"], b"old-archive")
+        self.assertEqual(dav.remote["ATTACH01.prop"], b"old-prop")
 
     def test_source_ids_extract_all_strong_identifier_kinds(self):
         temp = tempfile.TemporaryDirectory()

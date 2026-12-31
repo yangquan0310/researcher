@@ -109,11 +109,12 @@ class EnvConfigTests(unittest.TestCase):
                 self.assertEqual(searcher.default_limit, config["search"][name]["rows"])
 
     def test_attachment_destination_uses_configured_wiki_root(self):
-        from researcher.manage.attachments import AttachmentManager
+        from researcher import download
+        from researcher.paths import wiki_root
 
         with tempfile.TemporaryDirectory() as temp:
-            manager = AttachmentManager({"wiki_root": temp, "webdav": {}})
-            destination = manager._destination("raw/paper.pdf")
+            root = wiki_root({"wiki_root": temp, "webdav": {}})
+            destination = download.destination(root, "raw/paper.pdf")
 
         self.assertEqual(destination, Path(temp) / "raw" / "paper.pdf")
 

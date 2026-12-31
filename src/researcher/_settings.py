@@ -128,10 +128,14 @@ def _endpoint(raw: str, name: str, *, folder: bool = False) -> str:
     return urlunsplit(("https", address.netloc, quote(path, safe="/"), "", ""))
 
 
-def build_settings(env: dict[str, str], origins: dict[str, str], *, basic: str | None = None) -> dict:
-    skip = ("summarize.", "manage.zotero.") if basic in {"search", "manage"} else ()
-    if basic == "manage":
-        skip += ("search.",)
+def build_settings(env: dict[str, str], origins: dict[str, str], *, services: set[str] | None = None) -> dict:
+    # 配置状态和迁移检查所有服务，业务命令只验证此次使用的设置。
+    if services is None:
+        services = {"search", "summarize", "zotero", "webdav"}
+    skip = tuple(
+        prefix for name, prefix in (("search", "search."), ("summarize", "summarize."), ("zotero", "manage.zotero."))
+        if name not in services
+    )
     values = deepcopy(DEFAULTS)
     user = read_text(home_path() / "config.json")
     if user is not None:
@@ -163,19 +167,19 @@ def build_settings(env: dict[str, str], origins: dict[str, str], *, basic: str |
     fields = ("RESEARCHER_WEBDAV_URL", "RESEARCHER_WEBDAV_USER", "RESEARCHER_WEBDAV_PASSWORD")
     url, user, password = (env.get(name, "") for name in fields)
     webdav.update(username=user.strip(), password=password)
-    if skip:
-        # 基础命令不启用扩展。保留原私有值用于脱敏，调度时仅传递本次所需的配置。
+    if "summarize" in services:
+        default_api = summarize["api_base"]
+        summarize["api_base"] = _endpoint(env.get("SUMMARIZE_API_BASE", default_api), "SUMMARIZE_API_BASE")
+        if (summarize["api_base"] != default_api and summarize["api_key"]
+                and origins.get("SUMMARIZE_API_BASE") != origins.get("SUMMARIZE_API_KEY")):
+            raise ValueError("SUMMARIZE_API_BASE 和 SUMMARIZE_API_KEY 须来自同一配置源")
+
+    if "zotero" in services and env.get("ZOTERO_WEB_API_URL", zotero["web_api_url"]).rstrip("/") != zotero["web_api_url"]:
+        raise ValueError("ZOTERO_WEB_API_URL 仅支持官方 Zotero API")
+    if "webdav" not in services:
+        # 未选用的私有值只用于输出脱敏。
         webdav["url"] = url
         return values
-
-    default_api = summarize["api_base"]
-    summarize["api_base"] = _endpoint(env.get("SUMMARIZE_API_BASE", default_api), "SUMMARIZE_API_BASE")
-    if (summarize["api_base"] != default_api and summarize["api_key"]
-            and origins.get("SUMMARIZE_API_BASE") != origins.get("SUMMARIZE_API_KEY")):
-        raise ValueError("SUMMARIZE_API_BASE 和 SUMMARIZE_API_KEY 须来自同一配置源")
-
-    if env.get("ZOTERO_WEB_API_URL", zotero["web_api_url"]).rstrip("/") != zotero["web_api_url"]:
-        raise ValueError("ZOTERO_WEB_API_URL 仅支持官方 Zotero API")
     if url or user or password:
         if not (url and user.strip() and password) or len({origins.get(name) for name in fields}) > 1:
             raise ValueError("RESEARCHER_WEBDAV_URL、RESEARCHER_WEBDAV_USER 和 RESEARCHER_WEBDAV_PASSWORD 须在同一配置源中提供")

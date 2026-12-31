@@ -40,6 +40,7 @@ class ZoteroClient:
         self.zotero_library_type = zotero_cfg["library_type"].strip("/")
         self.zotero_library_id = str(zotero_cfg.get("library_id") or "").strip()
         self.zotero_api_key = str(zotero_cfg.get("api_key") or "").strip()
+        self.attachment_timeout = zotero_cfg["attachment_timeout"]
         self.pull_excluded_parent_titles = zotero_cfg["pull_excluded_parent_titles"]
 
     def zotero_web_base(self) -> str:
@@ -58,7 +59,10 @@ class ZoteroClient:
             headers.update(extra)
         return headers
 
-    def request(self, method: str, path: str, payload=None, *, version=None, root: bool = False, raw: bool = False):
+    def request(
+        self, method: str, path: str, payload=None, *,
+        version=None, root: bool = False, raw: bool = False, timeout: int | None = None,
+    ):
         library = self.zotero_web_base()
         url = zotero_url(self.zotero_web_api_url if root else library, path)
         extra = {"If-Unmodified-Since-Version": str(version)} if version else {}
@@ -67,7 +71,9 @@ class ZoteroClient:
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None,
         )
         try:
-            with open_service(req, timeout=DEFAULTS["manage"]["zotero"]["timeout"]) as response:
+            if timeout is None:
+                timeout = DEFAULTS["manage"]["zotero"]["timeout"]
+            with open_service(req, timeout=timeout) as response:
                 if method == "DELETE":
                     return {"status": response.status}
                 text = response.read().decode("utf-8")

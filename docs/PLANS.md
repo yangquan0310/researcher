@@ -24,8 +24,8 @@
 | T3 ← T2 | `feature/refactor-reading` · `refactor-reading` | PDF 执行者、版面核查人 | 页序、版面、伴随文本和 OCR 回归。签收 f52fd49b66。实现 d9441ab，集成 660e40d，独立核查及回收前后 913 项与 36 个子测试 通过。3,456 组无标签解析和双页 PDF 与原结果一致，实测渲染，模拟 OCR 命令。伴随文本中异常字母间距的处理交 T8 核对 | 已验收 |
 | T4 ← T3 | `feature/refactor-wiki` · `refactor-wiki` | Wiki 执行者、安全核查人 | 本地隔离、指南路径、源码与归档许可范围。签收 660e40d077。实现 10de8b9，集成 c3fe257，独立核查及回收前后 922 项与 36 个子测试 通过。独立进程中 39 项行为对照与原版一致，22 项暂存区检查及 5 项异常归档样本通过，指南字节不变。来源页替换拒绝新建缺失文件。额外隔离宿主校验及 arXiv 两项环境变量后，复验配置污染场景 | 已验收 |
 | T5 ← T4 | `feature/refactor-zotero-client` · `refactor-zotero-client` | 客户端执行者、传输核查人 | 条目读取与笔记转换测试，摘要调用者同步。签收 c3fe257073。实现 e68e1bc，集成 38c4130，独立核查及回收前后 934 项与 36 个子测试 通过。142 组条目与网络样例、48 组本地写入和笔记样例与原版一致，新增与摘要命令不导入旧管理器。修复跨段覆盖和无授权刷新，清除虚假来源路径，追加空笔记重复刷新复测至发版前 | 已验收 |
-| T6 ← T5 | `feature/refactor-zotero` · `refactor-zotero` | 绑定执行者、同步核查人 | 重复绑定拒绝、字段与正文保护、版本回读。签收 38c41305c0 | 进行中 |
-| T7 ← T6 | `feature/refactor-transfer` · `refactor-transfer` | 附件执行者、文件安全核查人 | 认证范围、校验和失败恢复测试 | 未启动 |
+| T6 ← T5 | `feature/refactor-zotero` · `refactor-zotero` | 绑定执行者、同步核查人 | 重复绑定拒绝、字段与正文保护、版本回读。签收 38c41305c0。实现 c1c48f3，集成 51762ca，独立核查及回收前后 997 项与 75 个子测试 通过。验证重复绑定零请求、请求期间改绑阻止写入、回读身份校验及 pull 和 refresh 保护正文原始字节，正常写入次数未变。拒绝歧义 YAML 分隔行、错误条目回读、无效写入版本和子条目转换。按条目或报告刷新、补标签时，无关坏页不阻断，空报告不扩大选区 | 已验收 |
+| T7 ← T6 | `feature/refactor-transfer` · `refactor-transfer` | 附件执行者、文件安全核查人 | 认证范围、校验和失败恢复测试。签收 51762caa72 | 进行中 |
 | T8 ← T7 | `feature/refactor-summary` · `refactor-summary` | 摘要执行者、模型结果核查人 | 证据路径、拒绝模型调用、旧导入清理 | 未启动 |
 | T9 ← T8 | `feature/refactor-delivery` · `refactor-delivery` | 交付执行者、独立发布核查人 | 两套隔离安装、两项技能、11 个工具、散列清单、清理后回归和本地 beta 复验 | 未启动 |
 

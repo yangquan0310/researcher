@@ -16,11 +16,14 @@ import pytest
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
+from researcher import download
+from researcher.download import _OriginScopedRefererRedirectHandler, download_url
+from researcher.extensions.webdav import WebDAV
+from researcher.extensions.zotero.attachments import ZoteroAttachments
 from researcher.extensions.zotero.bindings import Bindings
 from researcher.extensions.zotero.client import ZoteroClient
 from researcher.extensions.zotero.items import ZoteroItems
 from researcher.extensions.zotero.property_sync import ItemPropertySync
-from researcher.manage.attachments import AttachmentManager, _OriginScopedRefererRedirectHandler
 from researcher.paths import wiki_path, wiki_root
 from researcher.search.arxiv import ArxivSearcher
 from researcher.search.semantic_scholar import SemanticScholarSearcher
@@ -115,7 +118,7 @@ def test_zotero_rejects_untrusted_destination_and_missing_credentials(cfg, chang
 def test_private_response_never_echoed(cfg):
     cases = [
         ("researcher.extensions.zotero.client", lambda: ZoteroClient(cfg["zotero"]).zotero_web_get("/items")),
-        ("researcher.manage.attachments", lambda: AttachmentManager(cfg)._webdav_get("demo.zip")),
+        ("researcher.extensions.webdav", lambda: WebDAV(cfg["webdav"]).get("demo.zip")),
         ("researcher.summarize.summarizer", lambda: Summarizer._deepseek_completion("https://service.example", "fake", 10, {})),
     ]
     for module, invoke in cases:
@@ -133,20 +136,20 @@ def test_public_download_https_redirect_and_signed_url(cfg):
     assert not redirected.has_header("Referer")
     with pytest.raises(RuntimeError):
         handler.redirect_request(req, None, 302, "", {}, "http://publisher.example/other")
-    with patch("researcher.manage.attachments.open_download", return_value=io.BytesIO(b"text")) as download:
-        result = AttachmentManager(cfg).download("https://publisher.example/file?sig=private", "raw/download.txt")
+    with patch("urllib.request.OpenerDirector.open", return_value=io.BytesIO(b"text")) as request:
+        result = download_url(wiki_root(cfg), "https://publisher.example/file?sig=private", "raw/download.txt", timeout=10)
         assert result["success"] and "private" not in str(result)
-        assert not download.call_args.args[0].has_header("Authorization")
+        assert not request.call_args.args[0].has_header("Authorization")
 
 
 def test_dry_run_upload_and_webdav_path_validation(cfg, tmp_path):
-    attachment = AttachmentManager(cfg)
+    dav = WebDAV(cfg["webdav"])
     file = tmp_path / "file.txt"
     file.write_text("demo", encoding="utf-8")
-    with patch("researcher.manage.attachments.open_service") as request:
-        assert attachment.upload(str(file), dry_run=True)["dry_run"]
+    with patch("researcher.extensions.webdav.open_service") as request:
+        assert dav.upload(str(file), dry_run=True)["dry_run"]
         for target in ("../file", "dir/%2e%2e/file", "https://other.example/file"):
-            assert not attachment.upload(str(file), remote_path=target)["success"]
+            assert not dav.upload(str(file), remote_path=target)["success"]
         request.assert_not_called()
 
 
@@ -157,9 +160,9 @@ def test_attachment_archive_only_regular_file(name, mode):
         entry = zipfile.ZipInfo(name)
         entry.external_attr = (mode | 0o600) << 16
         package.writestr(entry, b"demo")
-    prop = AttachmentManager._prop(1, hashlib.md5(b"demo").hexdigest())
+    prop = ZoteroAttachments._prop(1, hashlib.md5(b"demo").hexdigest())
     with pytest.raises(ValueError):
-        AttachmentManager._unpack(archive.getvalue(), prop, None, None)
+        ZoteroAttachments._unpack(archive.getvalue(), prop, None, None)
 
 
 @pytest.mark.parametrize("name", ["sources/../raw/file.md", r"sources\..\file.md", "sources/file:stream.md", "sources/NUL.md"])
@@ -177,7 +180,7 @@ def test_reports_and_source_previews_reject_other_directories_before_request(cfg
         assert not sync.pull(source_file="reports/wrong.md")["success"]
         assert not sync.push(source_file="../wrong.md")["success"]
         request.assert_not_called()
-    assert AttachmentManager(cfg)._destination("raw/../sources/wrong.md") is None
+    assert download.destination(wiki_root(cfg), "raw/../sources/wrong.md") is None
 
 
 def test_hardlinked_source_blocks_reads_previews_and_full_scan(cfg, tmp_path):
@@ -209,7 +212,7 @@ def test_block_linked_ancestors_without_following_them(cfg, monkeypatch):
         return original(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "lstat", junction)
-    assert AttachmentManager(cfg)._destination("raw/file.pdf") is None
+    assert download.destination(wiki_root(cfg), "raw/file.pdf") is None
     assert not validation._link_target_exists(root, "sources/page.md", "../raw/file.pdf", set(), wikilink=False)
 
 
@@ -240,27 +243,31 @@ def test_validate_checks_root_and_comparison_wiki(cfg, tmp_path):
 
 
 def test_oversized_file_transfer_leaves_targets_untouched(cfg, tmp_path):
-    attachment = AttachmentManager(cfg)
+    dav = WebDAV(cfg["webdav"])
+    attachment = ZoteroAttachments(wiki_root(cfg), ZoteroClient(cfg["zotero"]), dav)
     upload = tmp_path / "demo.txt"
     upload.write_bytes(b"long")
     dest = Path(cfg["wiki_root"]) / "raw" / "demo.txt"
     dest.write_bytes(b"old")
-    with patch("researcher.manage.attachments._MAX_ATTACHMENT", 3):
-        with patch("researcher.manage.attachments.open_service") as request:
-            assert not attachment.upload(str(upload))["success"]
+    with patch("researcher.download.MAX_ATTACHMENT", 3):
+        with (
+            patch("researcher.extensions.webdav.open_service") as request,
+            patch("researcher.extensions.zotero.client.open_service") as zotero,
+        ):
+            assert not dav.upload(str(upload))["success"]
             assert not attachment.upload(str(upload), attachment_key="ABCDEFGH", yes=True)["success"]
             request.assert_not_called()
+            zotero.assert_not_called()
         response = io.BytesIO(b"longer")
-        with patch("researcher.manage.attachments.open_download", return_value=response):
-            assert not attachment.download("https://publisher.example/demo", "raw/demo.txt")["success"]
+        with patch("urllib.request.OpenerDirector.open", return_value=response):
+            assert not download_url(wiki_root(cfg), "https://publisher.example/demo", "raw/demo.txt", timeout=10)["success"]
         assert dest.read_bytes() == b"old"
 
 
 def test_incomplete_download_never_overwrites(cfg):
-    attachment = AttachmentManager(cfg)
     responses = [io.BytesIO(b"text") for _ in range(3)]
     for response in responses:
         response.headers = {"Content-Length": "8"}
-    with patch("researcher.manage.attachments.open_download", side_effect=responses), patch("time.sleep"):
-        assert not attachment.download("https://publisher.example/demo", "raw/demo.txt")["success"]
+    with patch("urllib.request.OpenerDirector.open", side_effect=responses), patch("time.sleep"):
+        assert not download_url(wiki_root(cfg), "https://publisher.example/demo", "raw/demo.txt", timeout=10)["success"]
     assert not (Path(cfg["wiki_root"]) / "raw" / "demo.txt").exists()

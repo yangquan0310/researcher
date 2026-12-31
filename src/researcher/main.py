@@ -98,6 +98,65 @@ def cmd_search(args, cfg):
     return mgr.search(**kwargs)
 
 
+def _services(args) -> set[str]:
+    if args.module == "search":
+        return {"search"}
+    if args.manage_cmd in _LOCAL_COMMANDS:
+        return set()
+    if args.manage_cmd in {"upload", "download"}:
+        if args.attachment_key is not None:
+            return {"zotero", "webdav"}
+        # URL 下载按配置快照中的 WebDAV 目录判定是否启用认证。
+        return {"webdav"} if args.manage_cmd == "upload" else set()
+    if args.manage_cmd == "summarize":
+        return {"zotero", "summarize"}
+    return {"zotero"}
+
+
+def _transfer(args, cfg):
+    manage = cfg.get("manage", cfg)
+    dav_cfg = manage.get("webdav", DEFAULTS["manage"]["webdav"])
+    if args.manage_cmd == "download" and args.attachment_key is None:
+        from researcher.download import download_url, public_opener, within_directory
+
+        base_url = dav_cfg.get("url") or DEFAULTS["manage"]["webdav"]["url"]
+        if within_directory(args.remote_url, base_url):
+            from researcher.extensions.webdav import WebDAV
+
+            opener = WebDAV(dav_cfg).auth_opener(args.remote_url)
+            if opener is None:
+                raise ValueError("WebDAV 下载地址与配置目录不符")
+        else:
+            opener = public_opener(base_url)
+        return download_url(
+            wiki_root(cfg), args.remote_url, args.target_path, timeout=DEFAULTS["manage"]["transfer_timeout"],
+            opener=opener, referer=args.referer, expected_title=args.expected_title,
+        )
+
+    from researcher.extensions.webdav import WebDAV
+
+    dav = WebDAV(dav_cfg)
+    if args.attachment_key is None:
+        if args.attachment_filename:
+            return {"success": False, "error": "attachment_filename requires attachment_key"}
+        return dav.upload(args.file_path, args.remote_path, dry_run=args.dry_run)
+
+    from researcher.extensions.zotero.attachments import ZoteroAttachments
+    from researcher.extensions.zotero.client import ZoteroClient
+
+    attachments = ZoteroAttachments(wiki_root(cfg), ZoteroClient(manage.get("zotero", {})), dav)
+    if args.manage_cmd == "upload":
+        if args.remote_path:
+            return {"success": False, "error": "remote_path cannot be combined with attachment_key"}
+        return attachments.upload(
+            args.file_path, args.attachment_key, attachment_filename=args.attachment_filename,
+            yes=args.yes, dry_run=args.dry_run,
+        )
+    if args.referer is not None:
+        return {"success": False, "error": "referer can only be used with remote_url"}
+    return attachments.download(args.attachment_key, args.target_path, expected_title=args.expected_title)
+
+
 def cmd_manage(args, cfg):
     if args.manage_cmd in _LOCAL_COMMANDS:
         from researcher.wiki import initialize, notes, query, validation
@@ -136,27 +195,8 @@ def cmd_manage(args, cfg):
             sources = query.filter_sources(root, conditions)
         return {"success": True, "count": len(sources), "sources": sources}
 
-    if args.manage_cmd == "upload":
-        from researcher.manage.attachments import AttachmentManager
-        manager = AttachmentManager(cfg)
-        return manager.upload(
-            args.file_path,
-            remote_path=args.remote_path,
-            attachment_key=args.attachment_key,
-            attachment_filename=args.attachment_filename,
-            yes=args.yes,
-            dry_run=args.dry_run,
-        )
-    if args.manage_cmd == "download":
-        from researcher.manage.attachments import AttachmentManager
-        manager = AttachmentManager(cfg)
-        return manager.download(
-            args.remote_url,
-            args.target_path,
-            attachment_key=args.attachment_key,
-            referer=args.referer,
-            expected_title=args.expected_title,
-        )
+    if args.manage_cmd in {"upload", "download"}:
+        return _transfer(args, cfg)
     if args.manage_cmd == "summarize":
         from researcher.summarize import Summarizer
         return Summarizer(cfg).summarize(args.item_key, abstract=args.abstract)
@@ -432,7 +472,7 @@ def execute(argv: list[str], cfg=None) -> tuple[int, dict]:
         else:
             basic = cfg is None and (args.module == "search" or args.manage_cmd in _LOCAL_COMMANDS)
             if cfg is None:
-                cfg = config(basic=args.module if basic else None)
+                cfg = config(services=_services(args), remote_url=getattr(args, "remote_url", None))
             active = cfg
             if basic:
                 section = cfg.get(args.module, {})
