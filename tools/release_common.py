@@ -127,6 +127,7 @@ def plugin_source(source: dict[str, bytes]) -> dict[str, bytes]:
 
 def check_plugin(files: dict[str, bytes], version: str) -> None:
     require(set(files) == PLUGIN_FILES, "插件文件与允许清单不一致")
+    require(files["LICENSE"] == (ROOT / "LICENSE").read_bytes(), "插件许可与仓库不一致")
     manifest = json.loads(files["plugin.json"])
     prefix = "https://agent-plugins.org/schemas/1.0.0/"
     require(set(manifest) == {"$schema", "name", "version", "description", "keywords", "extensions"}
@@ -176,13 +177,16 @@ def check_wheel(data: bytes, version_file: bytes, source: dict[str, bytes] | Non
     version, ver = versions(version_file)
     dist = f"researcher_workbench-{ver}.dist-info/"
     mapping = {k: k.removeprefix("src/") for k in PY_FILES} | PACKAGE_DATA
-    metadata = {dist + n for n in ("METADATA", "WHEEL", "entry_points.txt", "RECORD")}
+    metadata = {dist + n for n in ("METADATA", "WHEEL", "entry_points.txt", "RECORD", "licenses/LICENSE")}
     wiki_files = frozenset(name.removeprefix("src/") for name in wiki_sources(FILES))
     files = read_files(data, set(mapping.values()) | metadata, wiki_files=wiki_files)
     require(files["researcher/VERSION.json"] == version_file, "wheel 中的版本记录不符")
     if source is not None:
         require(all(files[dest] == source[src] for src, dest in mapping.items()), "wheel 与提交内容不符")
     meta = BytesParser().parsebytes(files[dist + "METADATA"])
+    require(meta.get_all("License-Expression") == ["MIT"] and meta.get_all("License-File") == ["LICENSE"]
+            and files[dist + "licenses/LICENSE"] == (ROOT / "LICENSE").read_bytes(),
+            "wheel 的许可声明或全文与仓库不一致")
     require(meta["Name"] == "researcher-workbench" and meta["Version"] in (version, ver)
             and meta["Provides-Extra"] == "mcp", "wheel 程序名、版本或扩展依赖不符")
     entries = configparser.ConfigParser()

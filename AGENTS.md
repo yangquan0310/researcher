@@ -6,7 +6,7 @@
 
 本项目维护一套科研工作流技能，覆盖文献检索、Zotero 与 wiki 管理、资料归档和科研写作流程。
 
-`src/` 维护运行代码，`plugins/researcher/` 维护可直接安装的插件。方案 C 由 Skill、独立 CLI 和本地 MCP 组成。Python 包与插件分别构建，同一套发布物供不同宿主使用。发布前须遵守 [安全与发布边界](SECURITY.md)。
+`src/` 维护运行代码，`plugins/researcher/` 维护可直接安装的插件。方案 C 由 Skill、独立 CLI 和本地 MCP 组成。Python 包与插件分别构建，同一套发布物供不同宿主使用。仓库根目录的 `LICENSE` 是 MIT 许可的权威文本。直接安装的插件须保留与它完全相同的 `plugins/researcher/LICENSE`，构建时检查插件 ZIP、wheel 与根文件一致。发布前须遵守 [安全与发布边界](SECURITY.md)。
 
 ## 核心原则
 

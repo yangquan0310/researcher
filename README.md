@@ -2,7 +2,7 @@
 
 **面向研究者的 Codex 插件。** 以论文笔记为中心，串起文献检索、原文阅读、笔记整理和论文写作。笔记是本机的 Markdown 文件，可用任意编辑器打开。
 
-[安装与更新](docs/installation.md) · [配置检索源](docs/configuration.md) · [命令手册](docs/cli.md) · [MCP 工具](docs/mcp.md) · [下载发布包](https://github.com/yangquan0310/researcher/releases)
+[安装与更新](docs/installation.md) · [配置检索源](docs/configuration.md) · [命令手册](docs/cli.md) · [MCP 工具](docs/mcp.md) · [下载发布包](https://github.com/yangquan0310/researcher/releases) · [MIT 许可证](LICENSE)
 
 ## 从 GitHub 安装到 Codex
 
@@ -54,3 +54,7 @@ researcher manage query --keyword "评价指标"
 - [基础模块](docs/roadmap.md#源码分工与依赖方向)负责检索、文献解析、本地笔记和公开下载。需要同步书目、传输附件或生成在线摘要时，再配置相应的[扩展](src/researcher/extensions/)。
 - [配置与迁移](docs/configuration.md) · [服务与文件安全](docs/service-safety.md) · [安全政策](SECURITY.md)
 - [架构与展望](docs/roadmap.md) · [工程规则](AGENTS.md) · [构建与验收](docs/researcher-distribution.md)
+
+## 许可证
+
+Researcher 的源码、插件和随附文档采用 [MIT 许可证](LICENSE)。分发副本时请保留版权声明和许可全文。

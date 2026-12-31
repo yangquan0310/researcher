@@ -52,6 +52,7 @@
   "plugin": [
     ".codex-plugin/plugin.json",
     ".mcp.json",
+    "LICENSE",
     "assets/researcher.svg",
     "mcp.json",
     "plugin.json",
