@@ -140,8 +140,19 @@ class Bindings:
             "year": item_year(meta.get("year") or meta.get("date")),
         }
 
-    def sources(self) -> list[dict]:
-        return [self._read_source(path) for path in self._pages("sources")]
+    def _selected_sources(self, selected: list[tuple[str, str, str]]) -> list[dict] | dict:
+        """筛选后仅严格解析目标页。整组选中页核对完成后才能开始写入。"""
+        targets = []
+        for file, key, source_id in selected:
+            source = self.source_file(file)
+            if source.get("success") is False:
+                return source
+            if source["zotero_item_key"] != key or source["id"] != source_id:
+                return operation_result("source", "source", False, errors=[{
+                    "code": "item-key-mismatch", "message": "筛选后来源页绑定已变化，请重新预览",
+                }])
+            targets.append(source)
+        return targets
 
     def audit(
         self,
@@ -326,16 +337,25 @@ class Bindings:
         return operation_result("bind", "source", True, dry_run=dry_run, items=[{"file": source["file"], "changes": changes}])
 
     def refresh(self, source_file: str | None = None, item_key: str | None = None, from_report: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
-        if from_report:
-            wanted = self._keys_from_report(from_report)
-            targets = [row for row in self.sources() if row["zotero_item_key"] in wanted]
-        elif source_file:
+        if source_file is not None and from_report is None:
             source = self.source_file(source_file)
             if source.get("success") is False:
                 return source | {"action": "refresh", "dry_run": dry_run}
             targets = [source]
         else:
-            targets = [row for row in self.sources() if not item_key or row["zotero_item_key"] == normalize_key(item_key)]
+            wanted = None
+            if from_report is not None:
+                wanted = self._keys_from_report(from_report)
+            elif item_key is not None:
+                wanted = {normalize_key(item_key)} - {""}
+            candidates = self.binding_sources() if wanted is None or wanted else []
+            selected = [
+                (row["file"], row["zotero_item_key"], row["id"]) for row in candidates
+                if wanted is None or row["zotero_item_key"] in wanted
+            ]
+            targets = self._selected_sources(selected)
+            if isinstance(targets, dict):
+                return targets | {"action": "refresh", "dry_run": dry_run}
         if not targets:
             return operation_result("refresh", "source", False, dry_run=dry_run, errors=[{"code": "source-not-found", "message": "未找到待刷新 source"}])
         if not dry_run and not yes:
@@ -351,20 +371,28 @@ class Bindings:
         return operation_result("refresh", "source", all(x["success"] for x in rows), dry_run=dry_run, items=rows)
 
     def tag(self, from_report: str | None = None, dry_run: bool = True, yes: bool = False) -> dict:
-        audit = self.audit(detailed=True)
-        if not audit["success"]:
-            return audit | {"action": "tag", "dry_run": dry_run}
-        keys = self._keys_from_report(from_report)
-        rows = [row for row in audit["items"] if row.get("issue") == "missing-wiki-tag" and (not keys or row.get("key") in keys)]
+        wanted = self._keys_from_report(from_report) if from_report is not None else None
+        rows = []
+        if wanted is None or wanted:
+            audit = self.audit(detailed=True)
+            if not audit["success"]:
+                return audit | {"action": "tag", "dry_run": dry_run}
+            rows = [
+                row for row in audit["items"] if row.get("issue") == "missing-wiki-tag"
+                and (wanted is None or row["key"] in wanted)
+            ]
         if not dry_run and not yes:
             return operation_result("tag", "all", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "写入前必须使用 --yes"}], items=rows)
+        targets = self._selected_sources([(row["file"], row["key"], row["source_id"]) for row in rows])
+        if isinstance(targets, dict):
+            return targets | {"action": "tag", "scope": "all", "dry_run": dry_run}
         output = []
-        for row in rows:
-            source = next((x for x in self.sources() if x["file"] == row["file"]), None)
-            tag = f"wiki:source.{source['id'].removeprefix('source.')}" if source else ""
+        for source in targets:
+            key = source["zotero_item_key"]
+            tag = f"wiki:source.{source['id'].removeprefix('source.')}"
             if not dry_run:
-                self.items.zotero_add_tag(row["key"], tag)
-            output.append({"success": True, "key": row["key"], "tag": tag})
+                self.items.zotero_add_tag(key, tag)
+            output.append({"success": True, "key": key, "tag": tag})
         return operation_result("tag", "all", True, dry_run=dry_run, items=output)
 
     def _metadata_conflicts(self, source, item):

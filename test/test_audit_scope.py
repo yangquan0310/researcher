@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import unittest
@@ -5,11 +6,13 @@ import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import pytest
+
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
 from researcher.extensions.zotero.bindings import Bindings
 from researcher.extensions.zotero.items import ZoteroItems
-from researcher.main import build_parser
+from researcher.main import build_parser, execute
 
 
 class AuditScopeTests(unittest.TestCase):
@@ -224,8 +227,9 @@ class AuditScopeTests(unittest.TestCase):
         item = dict(self.items.zotero_inventory.return_value[0][0], tags=[])
         self.items.zotero_inventory.return_value = ([item], {})
         with patch.object(self.bindings, "binding_sources", return_value=[self.source]):
-            with patch.object(self.bindings, "sources", return_value=[self.source]):
+            with patch.object(self.bindings, "source_file", return_value=self.source) as read_page:
                 result = self.bindings.tag()
+                read_page.assert_called_once_with("sources/example.md")
         self.assertTrue(result["success"])
         self.assertEqual(result["items"], [{"success": True, "key": "ABCDEFGH", "tag": "wiki:source.example"}])
 
@@ -253,6 +257,144 @@ class AuditScopeTests(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertIn("## Source item key 核对", content)
         self.assertIn("| sources/example.md | ABCDEFGH | 1 | 1 | matched |", content)
+
+
+@pytest.fixture
+def scoped_wiki(tmp_path):
+    pages = tmp_path / "sources" / "nested"
+    pages.mkdir(parents=True)
+    first, second = pages / "a.md", pages / "b.md"
+    first.write_bytes(
+        b"---\npageType: source\nid: source.a\ntitle: Before\nzotero_item_key: AAAA1234\n---\n\n  First\n"
+    )
+    second.write_bytes(
+        b"---\npageType: source\nid: source.b\ntitle: Before\nzotero_item_key: BBBB2345\n"
+        b"--- # end YAML\n\n  Second\n\n---\n\nKeep this\n"
+    )
+    report = tmp_path / "reports" / "scope.json"
+    report.parent.mkdir()
+
+    def run(action, option, keys, *, yes=True):
+        report.write_text(json.dumps({"items": [{"key": key} for key in keys]}), encoding="utf-8")
+        value = "reports/scope.json" if option == "--from-report" else keys[0]
+        args = ["manage", action, option, value]
+        return execute([*args, "--yes"] if yes else args, cfg={"wiki_root": str(tmp_path)})
+
+    records = [{
+        "key": key, "title": "After", "data": {"itemType": "journalArticle"},
+        "identifiers": {}, "tags": [],
+    } for key in ("AAAA1234", "BBBB2345")]
+    with (
+        patch.object(ZoteroItems, "zotero_inventory", return_value=(records, {})) as inventory,
+        patch.object(ZoteroItems, "zotero_item", return_value=records[0]) as lookup,
+        patch.object(ZoteroItems, "zotero_add_tag") as tag,
+    ):
+        yield first, second, run, inventory, lookup, tag
+
+
+_SCOPED_COMMANDS = [("refresh", "--item-key"), ("refresh", "--from-report"), ("tag", "--from-report")]
+
+
+@pytest.mark.parametrize("action,option", _SCOPED_COMMANDS)
+@pytest.mark.parametrize("yes", [False, True], ids=["preview", "write"])
+def test_scoped_command_ignores_unselected_ambiguous_yaml(scoped_wiki, action, option, yes):
+    first, second, run, _, lookup, tag = scoped_wiki
+    before = first.read_bytes(), second.read_bytes()
+    code, result = run(action, option, ["AAAA1234"], yes=yes)
+    assert code == 0 and result["success"] and result["dry_run"] is not yes, result
+    assert second.read_bytes() == before[1]
+    if action == "tag":
+        assert result["items"] == [{"success": True, "key": "AAAA1234", "tag": "wiki:source.a"}]
+        lookup.assert_not_called()
+        if yes:
+            tag.assert_called_once_with("AAAA1234", "wiki:source.a")
+        else:
+            tag.assert_not_called()
+    else:
+        lookup.assert_called_once_with("AAAA1234")
+        tag.assert_not_called()
+        assert [item["file"] for item in result["items"]] == ["sources/nested/a.md"]
+    if yes and action == "refresh":
+        assert b"After" in first.read_bytes() and first.read_bytes().endswith(b"---\n\n  First\n")
+    else:
+        assert first.read_bytes() == before[0]
+
+
+@pytest.mark.parametrize("action,option", _SCOPED_COMMANDS)
+def test_scoped_command_validates_all_selected_pages_before_writing(scoped_wiki, action, option):
+    first, second, run, _, lookup, tag = scoped_wiki
+    before = first.read_bytes(), second.read_bytes()
+    keys = ["BBBB2345"] if option == "--item-key" else ["AAAA1234", "BBBB2345"]
+    code, result = run(action, option, keys)
+    assert code == 1 and result["errors"][0]["code"] == "invalid-source-yaml", result
+    assert (first.read_bytes(), second.read_bytes()) == before
+    lookup.assert_not_called()
+    tag.assert_not_called()
+
+
+def test_scoped_audit_counts_duplicate_on_ambiguous_page_outside_selection(scoped_wiki):
+    first, second, run, inventory, lookup, tag = scoped_wiki
+    second.write_bytes(second.read_bytes().replace(b"BBBB2345", b"AAAA1234"))
+    before = first.read_bytes(), second.read_bytes()
+    code, result = run("audit", "--path", ["sources/nested/a.md"], yes=False)
+    assert code == 0 and result["success"] and not result["consistent"], result
+    assert result["conflicts"][0]["issue"] == "duplicate-zotero-item-key"
+    assert result["bindings"][0]["source_binding_count"] == 2
+    assert result["bindings"][0]["status"] == "duplicate-source-binding"
+    assert (first.read_bytes(), second.read_bytes()) == before
+    lookup.assert_called_once_with("AAAA1234", strict=True)
+    inventory.assert_not_called()
+    tag.assert_not_called()
+
+
+@pytest.mark.parametrize("action", ["refresh", "tag"])
+def test_empty_report_does_not_expand_to_the_whole_library(scoped_wiki, action):
+    first, second, run, inventory, lookup, tag = scoped_wiki
+    second.write_bytes(second.read_bytes().replace(b"--- # end YAML", b"---"))
+    before = first.read_bytes(), second.read_bytes()
+    code, result = run(action, "--from-report", [])
+    assert not result["items"], result
+    assert code == (1 if action == "refresh" else 0)
+    assert (first.read_bytes(), second.read_bytes()) == before
+    lookup.assert_not_called()
+    inventory.assert_not_called()
+    tag.assert_not_called()
+
+
+@pytest.mark.parametrize("action,option", [*_SCOPED_COMMANDS, ("refresh", "--source-file")])
+def test_empty_selector_does_not_scan_or_write_all_sources(scoped_wiki, tmp_path, action, option):
+    first, second, _, inventory, lookup, tag = scoped_wiki
+    second.write_bytes(second.read_bytes().replace(b"--- # end YAML", b"---"))
+    before = first.read_bytes(), second.read_bytes()
+    with patch.object(Bindings, "binding_sources", autospec=True, side_effect=Bindings.binding_sources) as scan:
+        code, result = execute(["manage", action, option, "", "--yes"], cfg={"wiki_root": str(tmp_path)})
+    assert not result["items"], result
+    assert code == (1 if action == "refresh" else 0)
+    assert (first.read_bytes(), second.read_bytes()) == before
+    scan.assert_not_called()
+    inventory.assert_not_called()
+    lookup.assert_not_called()
+    tag.assert_not_called()
+
+
+@pytest.mark.parametrize("action,option", _SCOPED_COMMANDS)
+def test_scoped_command_rechecks_key_after_selection(scoped_wiki, action, option):
+    first, second, run, _, lookup, tag = scoped_wiki
+    second.write_bytes(second.read_bytes().replace(b"--- # end YAML", b"---"))
+    rebound = first.read_bytes().replace(b"AAAA1234", b"CCCC3456")
+    scan = Bindings.binding_sources
+
+    def change_binding(bindings):
+        rows = scan(bindings)
+        first.write_bytes(rebound)
+        return rows
+
+    with patch.object(Bindings, "binding_sources", change_binding):
+        code, result = run(action, option, ["AAAA1234"])
+    assert code == 1 and result["errors"][0]["code"] == "item-key-mismatch", result
+    assert first.read_bytes() == rebound
+    lookup.assert_not_called()
+    tag.assert_not_called()
 
 
 if __name__ == "__main__":
