@@ -12,7 +12,9 @@ from typing import Any
 
 import yaml
 from researcher.paths import local_input, wiki_path
-from researcher.utils import frontmatter
+from researcher.wiki.frontmatter import frontmatter
+from researcher.wiki.notes import atomic_write
+from researcher.wiki.validation import select_pages
 
 
 CHILD_TYPES = {"attachment", "note", "annotation"}
@@ -195,7 +197,7 @@ class InteroperabilityManager:
         include_details = detailed or subset
         if paths:
             try:
-                selected_files = {self.m.rel(path) for path in self.m.select_pages(paths, {"sources"})}
+                selected_files = {self.m.rel(path) for path in select_pages(self.m.wiki_root, paths, {"sources"})}
             except ValueError as exc:
                 return self._result("audit", "subset", False, errors=[{"code": "invalid-path", "message": str(exc)}])
         else:
@@ -904,7 +906,7 @@ class InteroperabilityManager:
                 ordered_meta[key] = meta[key]
         ordered_meta.update({key: value for key, value in meta.items() if key not in ordered_meta})
         front = yaml.safe_dump(ordered_meta, allow_unicode=True, sort_keys=False, default_flow_style=False).strip()
-        self.m.atomic_write(Path(path), f"---\n{front}\n---\n{body.lstrip(chr(10))}")
+        atomic_write(self.m.wiki_root, Path(path), f"---\n{front}\n---\n{body.lstrip(chr(10))}")
         verified, _ = frontmatter(Path(path).read_text(encoding="utf-8-sig"))
         if verified.get("zotero_item_key") != meta.get("zotero_item_key"):
             raise RuntimeError("source frontmatter write verification failed")

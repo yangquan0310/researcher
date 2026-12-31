@@ -50,7 +50,7 @@ researcher manage init --path "./research-wiki" --dry-run
 
 确认时保留相同的 `--path` 并改用 `--yes`。**`--path` 不会更改默认目录。** 后续命令要使用新位置，请先在[用户配置](configuration.md)中设置对应的绝对路径或以 `~/` 开头的路径，再用 `researcher manage stats` 核对 `stats.wiki_root`。
 
-- 新库包含 [`AGENTS.md` 指南](../src/researcher/manage/wiki-guide.md)、`raw/`、`sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/`。`raw/` 下另建 `articles/`、`papers/`、`books/`、`notes/` 和 `assets/`。
+- 新库包含 [`AGENTS.md` 指南](../src/researcher/wiki/wiki-guide.md)、`raw/`、`sources/`、`syntheses/`、`concepts/`、`entities/`、`reports/`。`raw/` 下另建 `articles/`、`papers/`、`books/`、`notes/` 和 `assets/`。
 - `stats` 中的 `existing`、`pending`、`created`、`conflicts` 分别统计已有、待建、已建和冲突项。再次执行会保留已有指南、笔记和其他目录。
 - 请选择本地卷下的子目录。卷根、网络盘、`~/.researcher/` 及其子目录均不可用。预检发现文件与目录类型冲突、符号链接或目录联接时停止。若实际创建途中失败，先核对已创建的项目，再重新预览。
 
@@ -71,7 +71,7 @@ researcher manage query --path "raw/notes/阅读记录.md"
 ```
 
 - `write` 在 `raw/notes/` 可直接接收普通正文，自动生成标题、标识符、时间、`rawType: note` 和相对路径。其他目录须用 `--content` 提供含 YAML 头和正文的完整 Markdown。
-- 完整笔记依次填写 `title`、`pageType`、`id`、`createdAt`、`updatedAt` 和[对应目录的必填字段](../src/researcher/manage/wiki-guide.md)。例如来源页的 `pageType` 为 `source`，`id` 可用 `source.example`。时间使用 `YYYY-MM-DDTHH:MM:SS+08:00`。本地来源页可省略 Zotero 字段，启用同步时同时填写 `zotero_item_key` 和 `zotero_type`。
+- 完整笔记依次填写 `title`、`pageType`、`id`、`createdAt`、`updatedAt` 和[对应目录的必填字段](../src/researcher/wiki/wiki-guide.md)。例如来源页的 `pageType` 为 `source`，`id` 可用 `source.example`。时间使用 `YYYY-MM-DDTHH:MM:SS+08:00`。本地来源页可省略 Zotero 字段，启用同步时同时填写 `zotero_item_key` 和 `zotero_type`。
 - 若内容以 `---` 开头，用 `--content=` 传值。在 PowerShell 中可先用 `$page = Get-Content -Raw -Encoding utf8 ./draft.md` 读取已核对的草稿，再用 `researcher manage write --path sources/example.md "--content=$page"` 预览。
 - `query` 必须在 `--keyword` 和 `--path` 中选择一种。关键词查询递归扫描六个目录，按字面查找标题和正文，忽略大小写。每页只返回第一条命中，含 `path`、`title`、`snippet`。默认返回全部命中页，`--limit` 可限定为正整数。
 - 路径查询将该页的 Markdown 放在 `items[0].content`，不接受 `--limit`。两种查询都在 `stats.count` 返回页数。输出经过脱敏，保存原件时请使用本地文件。

@@ -99,11 +99,9 @@ class SummarizerXmlAbstractTests(unittest.TestCase):
                 "---\n",
                 encoding="utf-8",
             )
-            source = {"file": "example.md", "zotero_item_key": "ABCDEFGH", "title": "Example article"}
             manager = SimpleNamespace(
                 wiki_root=root,
                 sources_dir=sources,
-                list=lambda: [source],
             )
 
             result = Summarizer({})._bound_source_abstract(manager, "ABCDEFGH")
@@ -134,7 +132,6 @@ class SummarizerXmlAbstractTests(unittest.TestCase):
                 "---\n",
                 encoding="utf-8",
             )
-            source = {"file": "example.md", "zotero_item_key": "ABCDEFGH", "title": "Example article"}
             item = {
                 "key": "ABCDEFGH",
                 "data": {
@@ -148,7 +145,6 @@ class SummarizerXmlAbstractTests(unittest.TestCase):
             manager = SimpleNamespace(
                 wiki_root=root,
                 sources_dir=sources,
-                list=lambda: [source],
                 zotero_item=lambda key: item,
                 pdf=lambda key: None,
             )

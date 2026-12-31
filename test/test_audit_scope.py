@@ -128,8 +128,10 @@ class AuditScopeTests(unittest.TestCase):
         self.manager.zotero_inventory.side_effect = AssertionError("subset audit must not enumerate Zotero")
         self.manager.zotero_item.side_effect = RuntimeError("network unavailable")
         self.manager.rel.side_effect = lambda path: str(path).replace("\\", "/")
-        self.manager.select_pages.return_value = ["sources/example.md"]
-        with patch.object(self.audit_manager, "binding_sources", return_value=[self.source]):
+        with (
+            patch("researcher.manage.interoperability.select_pages", return_value=["sources/example.md"]),
+            patch.object(self.audit_manager, "binding_sources", return_value=[self.source]),
+        ):
             result = self.audit_manager.audit(paths=["sources/example.md"])
         self.assertFalse(result["success"])
         self.assertIsNone(result["consistent"])
@@ -138,9 +140,11 @@ class AuditScopeTests(unittest.TestCase):
     def test_source_subset_detects_duplicate_outside_selection(self):
         self.manager.zotero_inventory.side_effect = AssertionError("subset audit must not enumerate Zotero")
         self.manager.rel.side_effect = lambda path: str(path).replace("\\", "/")
-        self.manager.select_pages.return_value = ["sources/example.md"]
         duplicate = dict(self.source, file="sources/copy.md")
-        with patch.object(self.audit_manager, "binding_sources", return_value=[self.source, duplicate]):
+        with (
+            patch("researcher.manage.interoperability.select_pages", return_value=["sources/example.md"]),
+            patch.object(self.audit_manager, "binding_sources", return_value=[self.source, duplicate]),
+        ):
             result = self.audit_manager.audit(paths=["sources/example.md"])
         self.assertFalse(result["consistent"])
         self.assertEqual(result["conflicts"][0]["issue"], "duplicate-zotero-item-key")

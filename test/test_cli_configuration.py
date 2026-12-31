@@ -16,10 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = os.environ.get("RESEARCHER_PACKAGE_ROOT", str(ROOT / "src"))
 sys.path.insert(0, PACKAGE)
 
-from researcher import __version__, utils
+from researcher import __version__, configuration
 from researcher._private_files import create_private_file
 from researcher.configuration import PRIVATE_NAMES
-from researcher.main import execute
+from researcher.main import cmd_manage, execute
 
 PRIVATE = {
     "WFDATA_APP_KEY": "wf-fixture",
@@ -69,7 +69,7 @@ def test_preview_init_and_status_leave_user_files_alone(home):
     assert json.loads((private / "config.json").read_text()) == {}
     (private / "config.json").write_text('{"summarize": {"timeout": 95}}')
     assert run("init", "--yes")["stats"]["created"] is False
-    assert utils.config()["summarize"]["timeout"] == 95
+    assert configuration.config()["summarize"]["timeout"] == 95
     assert run("migrate", "--yes")["stats"]["written"] == 0
     assert not (private / ".env").exists()
 
@@ -90,12 +90,12 @@ def test_migration_copies_only_eight_items_and_never_exports(home, monkeypatch):
     assert [a.read_bytes(), b.read_bytes()] == before
     assert run("migrate", "--yes")["stats"]["written"] == 0
     assert run("status")["stats"]["configured"] == 8
-    assert utils.config()["manage"]["zotero"]["api_key"] == "process-only"
+    assert configuration.config()["manage"]["zotero"]["api_key"] == "process-only"
     monkeypatch.delenv("ZOTERO_API_KEY")
-    assert utils.load_local_env() == PRIVATE
+    assert configuration.load_local_env() == PRIVATE
     assert not set(PRIVATE).intersection(os.environ)
     assert "UNRELATED_API_KEY" not in os.environ
-    assert utils.config()["manage"]["webdav"]["password"] == PRIVATE["RESEARCHER_WEBDAV_PASSWORD"]
+    assert configuration.config()["manage"]["webdav"]["password"] == PRIVATE["RESEARCHER_WEBDAV_PASSWORD"]
     if os.name == "nt":
         from researcher._windows_acl import check_private
         check_private(target.parent, True)
@@ -118,7 +118,7 @@ def test_conflicts_block_both_preview_and_confirmation(home):
 def test_legacy_empty_value_does_not_restore_another_sources_key(home):
     legacy(home, PRIVATE)
     legacy(home, {"WFDATA_APP_KEY": ""}, skill=True)
-    assert utils.config()["search"]["wanfang"]["app_key"] == ""
+    assert configuration.config()["search"]["wanfang"]["app_key"] == ""
     assert run("migrate", "--yes", expected=1)["conflicts"] == [
         {"name": "WFDATA_APP_KEY", "code": "source-conflict"},
     ]
@@ -138,9 +138,9 @@ def test_migration_requires_the_same_destinations(home, env_key, value, settings
         assert value not in json.dumps(result)
     assert not (home / ".researcher").exists()
     create_private_file("config.json", json.dumps({"manage": settings}))
-    expected = utils.config()["manage"]
+    expected = configuration.config()["manage"]
     assert run("migrate", "--yes")["stats"]["written"] == 8
-    assert utils.config()["manage"] == expected
+    assert configuration.config()["manage"] == expected
     assert original.read_bytes() == before
     assert env_key not in (home / ".researcher" / ".env").read_text()
 
@@ -148,8 +148,8 @@ def test_migration_requires_the_same_destinations(home, env_key, value, settings
 def test_existing_target_is_preserved_and_does_not_mix_old_secrets(home):
     legacy(home, PRIVATE)
     create_private_file(".env", "WFDATA_APP_KEY=\n")
-    assert utils.config()["search"]["wanfang"]["app_key"] == ""
-    assert utils.config()["summarize"]["api_key"] == ""
+    assert configuration.config()["search"]["wanfang"]["app_key"] == ""
+    assert configuration.config()["summarize"]["api_key"] == ""
     assert run("migrate", "--yes", expected=1)["stats"]["conflicts"] == 8
     assert (home / ".researcher" / ".env").read_text() == "WFDATA_APP_KEY=\n"
 
@@ -158,7 +158,7 @@ def test_explicit_missing_file_blocks_fallback_and_migration(home, monkeypatch):
     legacy(home, PRIVATE)
     monkeypatch.setenv("RESEARCHER_ENV", str(home / "not-there.env"))
     with pytest.raises(FileNotFoundError):
-        utils.config()
+        configuration.config()
     for args in (["status"], ["init", "--yes"], ["migrate", "--yes"]):
         result = run(*args, expected=1)
         assert "RESEARCHER_ENV" in result["error"]
@@ -173,14 +173,14 @@ def test_explicit_file_and_process_overrides_are_independent(home, monkeypatch):
     monkeypatch.setenv("RESEARCHER_ENV", str(explicit))
     monkeypatch.setenv("WFDATA_APP_KEY", "")
     assert run("migrate", "--yes")["stats"]["written"] == 1
-    cfg = utils.config()
+    cfg = configuration.config()
     assert cfg["search"]["wanfang"]["app_key"] == ""
     assert cfg["manage"]["zotero"]["api_key"] == ""
     assert cfg["summarize"]["timeout"] == 180
     monkeypatch.delenv("WFDATA_APP_KEY")
     monkeypatch.delenv("RESEARCHER_ENV")
-    assert utils.load_local_env() == {"WFDATA_APP_KEY": "only-selected"}
-    assert utils.config(explicit)["summarize"]["timeout"] == 180
+    assert configuration.load_local_env() == {"WFDATA_APP_KEY": "only-selected"}
+    assert configuration.config(explicit)["summarize"]["timeout"] == 180
 
 
 def test_process_over_user_preference_and_defaults(home, monkeypatch):
@@ -190,9 +190,9 @@ def test_process_over_user_preference_and_defaults(home, monkeypatch):
     }))
     create_private_file(".env", "SUMMARIZE_TIMEOUT=75\nSUMMARIZE_MODEL=ignored\n")
     monkeypatch.setenv("SUMMARIZE_MODEL", "ignored-again")
-    assert utils.config()["summarize"]["timeout"] == 75
+    assert configuration.config()["summarize"]["timeout"] == 75
     monkeypatch.setenv("SUMMARIZE_TIMEOUT", "90")
-    cfg = utils.config()
+    cfg = configuration.config()
     assert cfg["summarize"]["timeout"] == 90
     assert cfg["summarize"]["model"] == "local-model"
     assert cfg["manage"]["wiki_root"] == str(home / "papers")
@@ -243,7 +243,7 @@ def test_custom_summary_endpoint_cannot_redirect_another_sources_key(home, monke
     monkeypatch.setenv("SUMMARIZE_API_BASE", "https://summary.example.test")
     run("status", expected=1)
     monkeypatch.setenv("SUMMARIZE_API_KEY", "explicit-fixture")
-    assert utils.config()["summarize"]["api_base"] == "https://summary.example.test"
+    assert configuration.config()["summarize"]["api_base"] == "https://summary.example.test"
     legacy(home, {**PRIVATE, "SUMMARIZE_API_BASE": "https://summary.example.test"})
     run("migrate", "--yes", expected=1)
     assert not (home / ".researcher").exists()
@@ -276,9 +276,12 @@ def test_basic_commands_keep_extension_values_out_of_business_and_results(home):
     legacy(home, {**PRIVATE, "ZOTERO_WEB_API_URL": "https://other.example.test"})
     # 返回的题录或笔记可能碰巧包含本机已知的私有值。
     sample = " ".join(PRIVATE.values())
-    with patch("researcher.search.SearchManager") as search, patch("researcher.manage.WikiSourceManager") as wiki:
+    with (
+        patch("researcher.search.SearchManager") as search,
+        patch("researcher.main.cmd_manage", wraps=cmd_manage) as manage,
+        patch("researcher.wiki.query.stats", return_value={"sample": sample}) as stats,
+    ):
         search.return_value.search.return_value = {"papers": [{"title": sample}]}
-        wiki.return_value.stats.return_value = {"sample": sample}
         for argv in (["search", "--keyword", "sample"], ["manage", "stats"]):
             code, result = execute(argv)
             assert code == 0 and result["success"]
@@ -287,9 +290,11 @@ def test_basic_commands_keep_extension_values_out_of_business_and_results(home):
     assert set(search_cfg) == {"search"}
     assert search_cfg["search"]["wanfang"]["app_key"] == PRIVATE["WFDATA_APP_KEY"]
     assert search_cfg["search"]["semantic_scholar"]["api_key"] == PRIVATE["SEMANTIC_SCHOLAR_API_KEY"]
-    local_cfg = wiki.call_args.args[0]
+    manage.assert_called_once()
+    local_cfg = manage.call_args.args[1]
     assert set(local_cfg) == {"manage"}
     assert {"zotero", "webdav"}.isdisjoint(local_cfg["manage"])
+    stats.assert_called_once_with(home / ".agents" / "wiki")
 
 
 @pytest.mark.parametrize("extension", [
@@ -368,7 +373,7 @@ def test_selected_extension_and_config_checks_still_reject_invalid_settings(home
 @pytest.mark.parametrize("argv", [["manage", "stats"], ["search", "--source", "arxiv", "--keyword", "sample"]])
 def test_basic_commands_keep_path_and_user_json_protections(home, monkeypatch, argv):
     legacy(home, {"WIKI_ROOT": "~/notes"})
-    with patch("researcher.manage.WikiSourceManager") as wiki, patch("researcher.search.SearchManager") as search:
+    with patch("researcher.main.cmd_manage") as wiki, patch("researcher.search.SearchManager") as search:
         monkeypatch.setenv("RESEARCHER_ENV", str(home / "missing.env"))
         assert execute(argv)[0] == 1
         monkeypatch.delenv("RESEARCHER_ENV")
@@ -387,7 +392,7 @@ def test_default_lookup_ignores_cwd(home, monkeypatch):
     (folder / ".env").write_text("WFDATA_APP_KEY=not-authorized\n")
     (folder / "config.json").write_text('{"summarize": {"model": "not-authorized"}}')
     monkeypatch.chdir(folder)
-    assert "not-authorized" not in str(utils.config())
+    assert "not-authorized" not in str(configuration.config())
     monkeypatch.setenv("RESEARCHER_ENV", ".env")
     run("status", expected=1)
 

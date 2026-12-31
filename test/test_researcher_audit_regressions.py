@@ -23,7 +23,8 @@ from researcher.manage.attachments import AttachmentManager, _OriginScopedRefere
 from researcher.search.base import Paper
 from researcher.search.manager import SearchManager
 from researcher import main as cli
-from researcher import utils
+from researcher import configuration
+from researcher.wiki import validation
 
 
 def write_page(path: Path, page_id: str, body: str = "# 页面\n") -> None:
@@ -43,20 +44,23 @@ def valid_pdf_bytes() -> bytes:
 
 
 class ResearcherAuditRegressionTests(unittest.TestCase):
-    def manager(self, root: Path) -> WikiSourceManager:
+    def prepare_wiki(self, root: Path) -> None:
         (root / "AGENTS.md").write_text("# wiki\n", encoding="utf-8")
         for name in ("sources", "syntheses", "concepts", "entities", "reports", "raw"):
             (root / name).mkdir(exist_ok=True)
+
+    def manager(self, root: Path) -> WikiSourceManager:
+        self.prepare_wiki(root)
         return WikiSourceManager({"wiki_root": str(root)})
 
     def test_lint_reports_broken_link_without_content_audit(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = self.manager(root)
+            self.prepare_wiki(root)
             write_page(root / "sources" / "one.md", "source.same", "[[sources/missing]]\n")
             write_page(root / "sources" / "two.md", "source.same")
 
-            result = manager.lint()
+            result = validation.lint(root)
 
             issues = {issue["issue"] for issue in result["issues"]}
             self.assertNotIn("duplicate-id", issues)
@@ -65,32 +69,32 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
     def test_lint_accepts_existing_raw_attachment(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = self.manager(root)
+            self.prepare_wiki(root)
             (root / "raw").mkdir(exist_ok=True)
             (root / "raw" / "article.pdf").write_bytes(b"%PDF")
             write_page(root / "sources" / "one.md", "source.one", "[[raw/article.pdf]]\n")
 
-            issues = manager.lint()["issues"]
+            issues = validation.lint(root)["issues"]
 
             self.assertFalse(any(issue["issue"] == "broken-wikilink" for issue in issues))
 
     def test_lint_ignores_wikilinks_in_code_blocks(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = self.manager(root)
+            self.prepare_wiki(root)
             write_page(root / "sources" / "one.md", "source.one", "```markdown\n[[sources/example]]\n```\n`[[sources/inline]]`\n")
 
-            issues = manager.lint()["issues"]
+            issues = validation.lint(root)["issues"]
 
             self.assertFalse(any(issue["issue"] == "broken-wikilink" for issue in issues))
 
     def test_lint_checks_required_fields_not_source_content(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = self.manager(root)
+            self.prepare_wiki(root)
             write_page(root / "sources" / "one.md", "source.one", "## Related\n\n- [[sources/one]]\n")
 
-            issues = {issue["issue"] for issue in manager.lint()["issues"]}
+            issues = {issue["issue"] for issue in validation.lint(root)["issues"]}
 
             self.assertIn("missing-required-field", issues)
             self.assertNotIn("source-missing-zotero-binding", issues)
@@ -99,12 +103,12 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
     def test_validate_allows_preserved_root_items(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = self.manager(root)
+            self.prepare_wiki(root)
             (root / ".openclaw-wiki").mkdir()
             (root / "inbox.md").write_text("# inbox\n", encoding="utf-8")
             (root / "WIKI.md").write_text("# wiki\n", encoding="utf-8")
 
-            result = manager.validate()
+            result = validation.validate(root)
 
             self.assertTrue(result["success"])
             self.assertEqual(result["forbidden_present"], [])
@@ -208,7 +212,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             path = root / "sources" / "demo.md"
             path.write_text(content, encoding="utf-8")
 
-            issues = manager.lint()["issues"]
+            issues = validation.lint(root)["issues"]
 
             self.assertIn("createdAt:", content)
             self.assertIn("updatedAt:", content)
@@ -230,7 +234,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertFalse(any(issue["issue"] == "related-section-not-final" for issue in issues))
 
     def test_frontmatter_supports_nested_yaml_lists(self):
-        from researcher.utils import frontmatter
+        from researcher.wiki.frontmatter import frontmatter
 
         metadata, _ = frontmatter(
             "---\nsourceIds:\n  - doi/10.1000/example\nzotero_refs:\n  - key: ITEM1\n    role: primary\n---\n# 页面\n"
@@ -552,7 +556,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             self.assertFalse(any(row["issue"] == "synthesis-citation-without-source" for row in result["items"]))
 
     def test_report_key_extraction_and_yaml_safe_update(self):
-        from researcher.utils import frontmatter
+        from researcher.wiki.frontmatter import frontmatter
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -688,8 +692,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            with patch("researcher.utils.Path.home", return_value=home):
-                loaded = utils.config()
+            with patch.object(Path, "home", return_value=home):
+                loaded = configuration.config()
 
             self.assertEqual(loaded["manage"]["webdav"]["username"], "private-user")
 
@@ -1263,7 +1267,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertEqual(isbn["isbn"], "0306406152")
 
     def test_source_update_replaces_supplied_source_ids(self):
-        from researcher.utils import frontmatter
+        from researcher.wiki.frontmatter import frontmatter
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -1299,6 +1303,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         from researcher.summarize import Summarizer
 
         manager = manager_class.return_value
+        manager.wiki_root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         manager.zotero_item.return_value = {
             "key": "ABCD1234",
             "citekey": "zhang2026memory",

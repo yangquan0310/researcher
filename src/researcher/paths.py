@@ -9,6 +9,15 @@ import tempfile
 from pathlib import Path, PureWindowsPath
 
 from researcher._private_files import home_path
+from researcher._settings import DEFAULTS
+
+
+def wiki_root(cfg: dict) -> Path:
+    """完整配置已合并私有设置，直接调用模块时仍支持传入管理子配置。"""
+    value = cfg.get("manage", cfg).get("wiki_root")
+    if not value or str(value).startswith("${"):
+        value = os.environ.get("WIKI_ROOT", DEFAULTS["manage"]["wiki_root"])
+    return Path(value).expanduser().absolute()
 
 
 def _inspect(path: Path) -> os.stat_result | None:

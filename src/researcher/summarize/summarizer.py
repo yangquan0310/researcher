@@ -12,14 +12,16 @@ from pathlib import Path
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 from researcher._settings import DEFAULTS
-from researcher.utils import config, frontmatter, wiki_root
+from researcher.configuration import config
 from researcher.manage import WikiSourceManager
-from researcher.paths import wiki_files, wiki_path
+from researcher.paths import wiki_files, wiki_path, wiki_root
 from researcher.reading import layout, pdf, quality
 from researcher.reading.abstract import pdf_text_abstract, select_pdf_page_abstract
 from researcher.reading.text import text_file_abstract
 from researcher.reading.xml import xml_file_abstract
 from researcher.transport import https_url, open_service
+from researcher.wiki.frontmatter import frontmatter
+from researcher.wiki.query import list_sources
 
 
 class Summarizer:
@@ -1251,7 +1253,7 @@ class Summarizer:
         allow_unlabelled: bool = True,
     ) -> dict[str, str | None] | None:
         matches = [
-            source for source in manager.list()
+            source for source in list_sources(manager.wiki_root)
             if str(source.get("zotero_item_key") or "").upper() == item_key.upper()
         ]
         if len(matches) != 1:

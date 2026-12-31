@@ -17,18 +17,14 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 if __package__:
-    from .check_public import ROOT, check_bytes
+    from .check_public import ROOT, check_bytes, wiki_sources
 else:
-    from check_public import ROOT, check_bytes
+    from check_public import ROOT, check_bytes, wiki_sources
 
 FILES = json.loads((ROOT / "tools/release-files.json").read_bytes())
 PLUGIN_FILES = frozenset(FILES["plugin"])
 PY_FILES = frozenset(FILES["python"])
-PACKAGE_DATA = {
-    "src/config.json": "researcher/config.json",
-    "src/VERSION.json": "researcher/VERSION.json",
-    "src/researcher/manage/wiki-guide.md": "researcher/manage/wiki-guide.md",
-}
+PACKAGE_DATA = FILES["data"]
 MARKET = ".agents/plugins/marketplace.json"
 PLUGIN_DIR = "plugins/researcher"
 MAX_SIZE = 5 * 1024 * 1024
@@ -80,7 +76,9 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def read_files(archive: bytes, expected: set[str] | frozenset[str]) -> dict[str, bytes]:
+def read_files(
+    archive: bytes, expected: set[str] | frozenset[str], *, wiki_files: frozenset[str] = frozenset(),
+) -> dict[str, bytes]:
     """先核对全部成员与大小，再读入内存。解包时只按清单中的路径写入。"""
     require(len(archive) <= 20 * MAX_SIZE, "发布文件超限")
     result = {}
@@ -96,7 +94,7 @@ def read_files(archive: bytes, expected: set[str] | frozenset[str]) -> dict[str,
                     and m.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
                     and m.file_size <= MAX_SIZE, "包内成员类型或大小异常")
             data = z.read(m)
-            problems = check_bytes(name, data)
+            problems = check_bytes(name, data, wiki_files=wiki_files)
             require(not problems, "\n".join(problems))
             result[name] = data
     return result
@@ -179,7 +177,8 @@ def check_wheel(data: bytes, version_file: bytes, source: dict[str, bytes] | Non
     dist = f"researcher_workbench-{ver}.dist-info/"
     mapping = {k: k.removeprefix("src/") for k in PY_FILES} | PACKAGE_DATA
     metadata = {dist + n for n in ("METADATA", "WHEEL", "entry_points.txt", "RECORD")}
-    files = read_files(data, set(mapping.values()) | metadata)
+    wiki_files = frozenset(name.removeprefix("src/") for name in wiki_sources(FILES))
+    files = read_files(data, set(mapping.values()) | metadata, wiki_files=wiki_files)
     require(files["researcher/VERSION.json"] == version_file, "wheel 中的版本记录不符")
     if source is not None:
         require(all(files[dest] == source[src] for src, dest in mapping.items()), "wheel 与提交内容不符")

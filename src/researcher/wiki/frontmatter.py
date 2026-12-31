@@ -1,29 +1,51 @@
-"""跨模块共享工具
-
-- config()               加载模块配置和私有环境变量
-- frontmatter(content)   拆 (metadata, body)
-- field(content, key)    提取单字段
-"""
+"""解析笔记属性。写入和校验时另外拒绝重复的 YAML 字段。"""
 
 from __future__ import annotations
 
-import os
 import re
-from pathlib import Path
 
-from ._settings import DEFAULTS
-from .configuration import config, load_local_env
+import yaml
 
 
-def wiki_root(cfg: dict) -> Path:
-    """完整配置已合并私有设置，直接调用模块时仍支持传入管理子配置。"""
-    value = cfg.get("manage", cfg).get("wiki_root")
-    if not value or str(value).startswith("${"):
-        value = os.environ.get("WIKI_ROOT", DEFAULTS["manage"]["wiki_root"])
-    return Path(value).expanduser().absolute()
+class DuplicateYamlKeyError(ValueError):
+    def __init__(self, key: object, line: int):
+        self.key = key
+        self.line = line
+        super().__init__(f"duplicate YAML key: {key}")
 
 
-# ─── frontmatter ─────────────────────────────────────
+class UniqueKeySafeLoader(yaml.SafeLoader):
+    pass
+
+
+def _construct_unique_mapping(loader, node, deep=False):
+    mapping = {}
+    for key_node, value_node in node.value:
+        key = loader.construct_object(key_node, deep=deep)
+        try:
+            duplicate = key in mapping
+        except TypeError:
+            duplicate = False
+        if duplicate:
+            raise DuplicateYamlKeyError(key, key_node.start_mark.line)
+        mapping[key] = loader.construct_object(value_node, deep=deep)
+    return mapping
+
+
+UniqueKeySafeLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
+    _construct_unique_mapping,
+)
+
+
+def clean(value: object) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip().strip('"').strip("'")
+    if not text or text.lower() in {"null", "none", "pending", "n/a", "na"}:
+        return None
+    return text
+
 
 _FRONT_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?(.*)", re.DOTALL)
 
@@ -45,7 +67,6 @@ def frontmatter(content: str) -> tuple[dict, str]:
     m = _FRONT_RE.match(content)
     if not m:
         return {}, content
-    import yaml
 
     yaml_text = m.group(1)
     body = m.group(2)

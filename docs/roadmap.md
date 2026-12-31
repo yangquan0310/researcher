@@ -26,7 +26,7 @@ CLI 和 MCP 共用 `researcher.main.execute`。迁移期间保留检索命令 `s
 
 基础模块分别处理检索、文献解析和本地笔记。检索只检查所选来源的凭据。文献解析从本地材料提取文本和证据，笔记操作按用户指定的 wiki 目录读写文件。扩展按需调用这些能力，处理 Zotero 条目、WebDAV 附件和在线摘要。基础模块不导入扩展，两层都不依赖 CLI 或 MCP 入口。
 
-先迁移文献解析与本地笔记，再拆分 Zotero、附件传输和摘要服务。每步用[入口与依赖测试](../test/test_architecture.py)核对命令集合、工具映射和已迁移模块的导入方向。写作、Obsidian 与 gbrain 的使用方法继续由 Skill 提供。
+文献解析已迁入 `reading/`。`wiki/` 负责 `manage` 下的 `init`、`write`、`query`、`validate`、`lint`、`list`、`get`、`filter` 和 `stats`。这九条命令与四个本地只读工具可在不加载扩展的环境中运行。后续将拆分 Zotero、附件传输和在线摘要服务。每步用[入口与依赖测试](../test/test_architecture.py)核对命令集合、工具映射和已迁移模块的导入方向。写作、Obsidian 与 gbrain 的使用方法继续由 Skill 提供。
 
 ## 从命令到工具
 

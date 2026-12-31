@@ -4,7 +4,8 @@ import pytest
 import yaml
 
 from researcher.main import execute
-from researcher.utils import frontmatter
+from researcher.wiki.frontmatter import frontmatter
+from researcher.wiki.notes import atomic_write
 
 
 def run(*args, status=0):
@@ -53,6 +54,47 @@ def page(kind="source", page_id="source.local", **extra):
     meta = {"title": "本地材料", "pageType": kind, "id": page_id,
             "createdAt": "2025-05-02T12:00:00+08:00", "updatedAt": "2025-05-02T12:00:00+08:00", **extra}
     return "---\n" + yaml.safe_dump(meta, allow_unicode=True, sort_keys=False) + "---\n\n核实来源 [原文](https://example.org/)"
+
+
+def test_atomic_write_only_replaces_existing_sources(wiki, monkeypatch):
+    target = wiki / "sources" / "example.md"
+    with pytest.raises(ValueError):
+        atomic_write(wiki, target, "unapproved")
+    assert not target.exists()
+    raw = wiki / "raw/notes/example.md"
+    raw.write_text("raw", encoding="utf-8")
+    with pytest.raises(ValueError):
+        atomic_write(wiki, raw, "unapproved")
+    assert raw.read_text(encoding="utf-8") == "raw"
+    target.write_text("original", encoding="utf-8")
+
+    def reject_replace(*args):
+        raise PermissionError
+
+    monkeypatch.setattr(type(target), "replace", reject_replace)
+    with pytest.raises(PermissionError):
+        atomic_write(wiki, target, "replacement")
+    assert target.read_text(encoding="utf-8") == "original"
+    assert list(target.parent.iterdir()) == [target]
+
+
+def test_bound_note_stays_local(wiki):
+    src = page(zotero_item_key="ABCD1234", zotero_type="paper")
+    run("write", "--path", "sources/a.md", "--content", src, "--yes")
+    assert run("get", "--source-id", "source.local")["source"]["frontmatter"]["zotero_item_key"] == "ABCD1234"
+    assert (wiki / "sources/a.md").read_text(encoding="utf-8") == src
+
+
+def test_source_list_only_counts_direct_pages(wiki):
+    folder = wiki / "sources" / "nested"
+    folder.mkdir()
+    (folder / "b.md").write_text(page(page_id="source.nested"), encoding="utf-8")
+    run("write", "--path", "sources/a.md", "--content", page(), "--yes")
+    assert run("stats")["stats"]["total_sources"] == 1
+    assert [row["id"] for row in run("list")["sources"]] == ["source.local"]
+    assert run("query", "--keyword", "核实来源")["stats"]["count"] == 2
+    run("write", "--path", "sources/duplicate.md", "--content", page(page_id="source.nested"), "--yes", status=1)
+    assert not (wiki / "sources/duplicate.md").exists()
 
 
 def test_structured_source_without_zotero_and_duplicate_id(wiki):

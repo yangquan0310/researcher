@@ -51,7 +51,7 @@ def initialize_wiki(wiki: Path) -> None:
     require(not created["dry_run"] and created["stats"]["created"] == len(expected)
             and all((wiki / name).is_dir() for name in directories), "wiki 初始化失败")
     guide = wiki / "AGENTS.md"
-    template = files("researcher").joinpath("manage", "wiki-guide.md").read_bytes()
+    template = files("researcher").joinpath("wiki", "wiki-guide.md").read_bytes()
     require(guide.read_bytes() == template and b"manage write" in template and b"manage query" in template,
             "wiki 指南缺失或与安装包模板不符")
     again = manage("init", "--yes")
