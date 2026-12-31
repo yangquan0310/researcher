@@ -22,8 +22,8 @@
 | T1 ← P0 | `feature/refactor-baseline` · `refactor-baseline` | 契约执行者、接口核查人 | 命令、工具、依赖和运行权限基线。签收 ccf57e6bd5。实现 0ae036d，集成 523dc30，独立核查及回收前后 905 项与 36 个子测试 通过 | 已验收 |
 | T2 ← T1 | `feature/refactor-reading-text` · `refactor-reading-text` | 文本执行者、证据核查人 | 本地文本和 XML 解析、质量测试。签收 523dc30557。实现 a6c47d1，集成 f52fd49，独立核查及回收前后 908 项与 36 个子测试 通过。首审发现长文扫描测试仍依赖旧模块，已迁移补丁并验证旧引用移除后用例独立通过 | 已验收 |
 | T3 ← T2 | `feature/refactor-reading` · `refactor-reading` | PDF 执行者、版面核查人 | 页序、版面、伴随文本和 OCR 回归。签收 f52fd49b66。实现 d9441ab，集成 660e40d，独立核查及回收前后 913 项与 36 个子测试 通过。3,456 组无标签解析和双页 PDF 与原结果一致，实测渲染，模拟 OCR 命令。伴随文本中异常字母间距的处理交 T8 核对 | 已验收 |
-| T4 ← T3 | `feature/refactor-wiki` · `refactor-wiki` | Wiki 执行者、安全核查人 | 本地隔离、指南路径、源码与归档许可范围。签收 660e40d077 | 进行中 |
-| T5 ← T4 | `feature/refactor-zotero-client` · `refactor-zotero-client` | 客户端执行者、传输核查人 | 条目读取与笔记转换测试，摘要调用者同步 | 未启动 |
+| T4 ← T3 | `feature/refactor-wiki` · `refactor-wiki` | Wiki 执行者、安全核查人 | 本地隔离、指南路径、源码与归档许可范围。签收 660e40d077。实现 10de8b9，集成 c3fe257，独立核查及回收前后 922 项与 36 个子测试 通过。独立进程中 39 项行为对照与原版一致，22 项暂存区检查及 5 项异常归档样本通过，指南字节不变。来源页替换拒绝新建缺失文件。额外隔离宿主校验及 arXiv 两项环境变量后，复验配置污染场景 | 已验收 |
+| T5 ← T4 | `feature/refactor-zotero-client` · `refactor-zotero-client` | 客户端执行者、传输核查人 | 条目读取与笔记转换测试，摘要调用者同步。签收 c3fe257073 | 进行中 |
 | T6 ← T5 | `feature/refactor-zotero` · `refactor-zotero` | 绑定执行者、同步核查人 | 重复绑定拒绝、字段与正文保护、版本回读 | 未启动 |
 | T7 ← T6 | `feature/refactor-transfer` · `refactor-transfer` | 附件执行者、文件安全核查人 | 认证范围、校验和失败恢复测试 | 未启动 |
 | T8 ← T7 | `feature/refactor-summary` · `refactor-summary` | 摘要执行者、模型结果核查人 | 证据路径、拒绝模型调用、旧导入清理 | 未启动 |
