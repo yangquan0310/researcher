@@ -14,6 +14,10 @@ from researcher._settings import DEFAULTS
 from researcher.transport import ServiceConfigurationError, open_service
 
 
+class ZoteroNotFoundError(RuntimeError):
+    """Zotero GET 确实收到 HTTP 404，供写入前检查区分空响应。"""
+
+
 def zotero_base(base: str, library_type: str, library_id: str, key: str) -> str:
     if not re.fullmatch(r"https://api\.zotero\.org(?::443)?", base, re.I):
         raise ServiceConfigurationError("Zotero 密钥仅限官方 Web API")
@@ -81,8 +85,8 @@ class ZoteroClient:
                     return text
                 return json.loads(text) if text.strip() or method == "GET" else {}
         except urllib.error.HTTPError as exc:
-            # 保留状态码前缀，使严格查询仍能区分 404 和服务不可用。
-            raise RuntimeError(f"Zotero Web API {method} failed: HTTP {exc.code}: request rejected") from None
+            error = ZoteroNotFoundError if method == "GET" and exc.code == 404 else RuntimeError
+            raise error(f"Zotero Web API {method} failed: HTTP {exc.code}: request rejected") from None
         except (OSError, ValueError):
             raise RuntimeError(f"Zotero Web API {method} failed: invalid response") from None
 

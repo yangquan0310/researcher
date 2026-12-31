@@ -5,6 +5,7 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
@@ -79,6 +80,42 @@ class ZoteroAttachmentReparentTests(unittest.TestCase):
         self.assertEqual(self.items.patch_calls, [])
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "attachment-version-missing")
+
+    def test_attachment_identity_checked_before_and_after_patch(self):
+        for action, parent in (("reparent", NEW_PARENT_KEY), ("detach", False)):
+            for readback in (False, True):
+                data = self.items.attachment["data"] | {"parentItem": parent if readback else OLD_PARENT_KEY}
+                item = {"key": ATTACHMENT_KEY, "version": 7, "data": data}
+                invalid = {
+                    "empty": {},
+                    "no-key": {"version": 7, "data": data},
+                    "outer-key": item | {"key": "WRONG001"},
+                    "inner-key": item | {"data": data | {"key": "WRONG001"}},
+                    "outer-deleted": item | {"deleted": True},
+                    "inner-deleted": item | {"data": data | {"deleted": True}},
+                    "type": item | {"data": data | {"itemType": "note"}},
+                    "outer-type": item | {"itemType": "book"},
+                    "invalid-data": item | {"data": None},
+                    "outer-parent": item | {"parentItem": "WRONG001"},
+                }
+                for case, response in invalid.items():
+                    with self.subTest(action=action, readback=readback, case=case):
+                        items = FakeItems()
+                        responses = [items.attachment, response] if readback else [response]
+                        items.client.zotero_web_get = Mock(side_effect=responses)
+                        if action == "reparent":
+                            result = items.reparent(ATTACHMENT_KEY, OLD_PARENT_KEY, parent, dry_run=False, yes=True)
+                        else:
+                            result = items.detach(ATTACHMENT_KEY, OLD_PARENT_KEY, dry_run=False, yes=True)
+                        self.assertFalse(result["success"])
+                        self.assertEqual(items.client.zotero_web_get.call_count, len(responses))
+                        if readback:
+                            self.assertEqual(items.patch_calls, [(f"/items/{ATTACHMENT_KEY}", {"parentItem": parent}, 7)])
+                            self.assertFalse(result["consistent"])
+                            self.assertEqual(result["errors"][0]["code"], "readback-mismatch")
+                        else:
+                            self.assertEqual(items.patch_calls, [])
+                            self.assertEqual(result["errors"][0]["code"], "not-an-attachment")
 
     def test_wrong_current_parent_blocks_write(self):
         result = self.items.reparent(ATTACHMENT_KEY, NEW_PARENT_KEY, OLD_PARENT_KEY)

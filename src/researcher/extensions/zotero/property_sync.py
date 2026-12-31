@@ -472,8 +472,8 @@ class ItemPropertySync:
         updated_data, mismatches = check_item(updated, row["zotero_item_key"])
         if not mismatches:
             mismatches = [
-                field for field, change in changes.items()
-                if not self._same_value(updated_data.get(field), change["after"])
+                field for field, value in payload.items()
+                if not self._same_value(updated_data.get(field), value)
             ]
         if mismatches:
             return {"success": False, "action": "push", "dry_run": False, "items": [preview], "errors": [{"code": "zotero-readback-mismatch", "fields": mismatches, "message": "写入后回读字段不一致；请人工核查"}]}

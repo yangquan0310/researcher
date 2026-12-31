@@ -5,6 +5,7 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
@@ -80,6 +81,25 @@ class ZoteroAttachmentDetachTests(unittest.TestCase):
         self.assertEqual(self.items.patch_calls, [])
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "attachment-version-missing")
+
+    def test_detach_accepts_missing_parent_after_identity_check(self):
+        updated = {"data": {"key": ATTACHMENT_KEY, "itemType": "attachment"}}
+        self.items.client.zotero_web_get = Mock(side_effect=[self.items.attachment, updated])
+        result = self.items.detach(ATTACHMENT_KEY, PARENT_KEY, dry_run=False, yes=True)
+        self.assertTrue(result["success"])
+        self.assertIsNone(result["items"][0]["verified_parent_item_key"])
+        self.assertEqual(self.items.patch_calls, [(f"/items/{ATTACHMENT_KEY}", {"parentItem": False}, 7)])
+
+    def test_detach_rejects_invalid_parent_on_readback(self):
+        for value in (0, [], {}, "WRONG001"):
+            with self.subTest(parent=value):
+                items = FakeItems()
+                updated = {"key": ATTACHMENT_KEY, "data": {"itemType": "attachment", "parentItem": value}}
+                items.client.zotero_web_get = Mock(side_effect=[items.attachment, updated])
+                result = items.detach(ATTACHMENT_KEY, PARENT_KEY, dry_run=False, yes=True)
+                self.assertFalse(result["success"])
+                self.assertEqual(result["errors"][0]["code"], "readback-mismatch")
+                self.assertEqual(items.patch_calls, [(f"/items/{ATTACHMENT_KEY}", {"parentItem": False}, 7)])
 
     def test_wrong_current_parent_blocks_write(self):
         result = self.items.detach(ATTACHMENT_KEY, "ABCD1234")

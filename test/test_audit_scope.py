@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import sys
@@ -257,6 +258,50 @@ class AuditScopeTests(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertIn("## Source item key 核对", content)
         self.assertIn("| sources/example.md | ABCDEFGH | 1 | 1 | matched |", content)
+
+
+@pytest.mark.parametrize("outer, inner, version", [
+    ({}, {}, None),
+    ({"version": 0}, {}, None),
+    ({"version": False}, {}, None),
+    ({"version": True}, {"version": 1}, None),
+    ({}, {"version": -1}, None),
+    ({"version": "7"}, {}, None),
+    ({"version": 7}, {"version": 8}, None),
+    ({"version": None}, {"version": 7}, None),
+    ({"version": 7}, {"version": False}, None),
+    ({"version": 7}, {}, 7),
+    ({}, {"version": 8}, 8),
+    ({"version": 9}, {"version": 9}, 9),
+])
+def test_tag_requires_verified_version_before_put(tmp_path, outer, inner, version):
+    page = tmp_path / "sources" / "study.md"
+    page.parent.mkdir()
+    page.write_bytes(b"---\npageType: source\nid: source.study\ntitle: Study\nzotero_item_key: ABCD1234\n---\n")
+    original = page.read_bytes()
+    tags = [{"tag": "existing", "type": 1}]
+    data = {"itemType": "book", "title": "Study", "tags": tags} | inner
+    item = {"key": "ABCD1234", "data": data} | outer
+    cfg = {"wiki_root": str(tmp_path), "zotero": {"library_id": "123", "api_key": "item-key-fixture"}}
+    responses = [io.BytesIO(json.dumps(item).encode()), io.BytesIO(b"{}")]
+    with (
+        patch.object(ZoteroItems, "zotero_inventory", return_value=([item | {"tags": tags}], {})),
+        patch("researcher.extensions.zotero.client.open_service", side_effect=responses) as request,
+    ):
+        preview_code, preview = execute(["manage", "tag"], cfg=cfg)
+        assert preview_code == 0 and preview["dry_run"] and len(preview["items"]) == 1
+        request.assert_not_called()
+        code, result = execute(["manage", "tag", "--yes"], cfg=cfg)
+    assert page.read_bytes() == original
+    requests = [call.args[0] for call in request.call_args_list]
+    if version is None:
+        assert [req.method for req in requests] == ["GET"]
+        assert code == 1 and not result["success"]
+    else:
+        assert code == 0 and result["success"]
+        assert [req.method for req in requests] == ["GET", "PUT"]
+        assert requests[1].get_header("If-unmodified-since-version") == str(version)
+        assert json.loads(requests[1].data) == data | {"tags": [*tags, {"tag": "wiki:source.study"}]}
 
 
 @pytest.fixture

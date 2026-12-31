@@ -1,6 +1,6 @@
 {
   "name": "researcher",
-  "version": "0.3.0-beta.5",
+  "version": "0.3.0-beta.6",
   "description": "检索中英文论文，核验来源，建立科研 wiki 并整理本地笔记。可选接入 Zotero。",
   "keywords": [
     "research",

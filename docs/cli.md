@@ -179,7 +179,7 @@ researcher manage summarize --item-key ABCD1234
 需要 Zotero 和 `SUMMARIZE_API_KEY`。命令读取条目与 PDF 附件信息，将选定的摘要文本发给配置的摘要服务，默认使用 DeepSeek。发送前确认资料允许提交。命令只返回候选内容，不创建来源页或修改 Zotero。
 
 1. 命令始终核对 Zotero 条目。返回的键与请求不符或条目不是有效的顶层书目时，命令停止。`--abstract` 规范化后非空时，命令直接采用这段文本，视为使用者已核验的完整摘要，不对它做损坏筛查。
-2. 未指定 `--abstract` 或规范化后为空时，命令自动取材，优先读取 Zotero 的 `abstractNote`。若摘要缺失、疑似截断、识别损坏、内容不足或明显过短，命令会尝试从本地提取摘要。它递归检查 `sources/` 及其子目录，只使用唯一绑定来源页的 `raw_path`。支持 PDF 前 12 页、TXT 和明确标出摘要的 BioC/JATS XML。扫描件 OCR 还需 Tesseract 和对应语言数据。自动取材只找到损坏文本且没有可信替代时，命令返回失败，不请求模型。
+2. 未指定 `--abstract` 或规范化后为空时，命令自动取材，优先读取 Zotero 的 `abstractNote`。若摘要缺失、疑似截断、识别损坏、内容不足或明显过短，命令会尝试从本地提取摘要。它递归检查 `sources/` 及其子目录，只使用唯一绑定来源页的 `raw_path`。支持 PDF 前 12 页、TXT 和明确标出摘要的 BioC/JATS XML。扫描件 OCR 还需 Tesseract 和对应语言数据。自动取材时跳过空值标记、纯链接、目录、截断或损坏的候选。找不到合格替代时保留可用的 Zotero 短摘要。没有可用摘要时返回失败，不请求模型。
 3. `abstract`、`abstract_source` 和 `abstract_evidence_path` 说明实际证据及路径。`yaml`、`bibliography`、`one_sentence_summary`、`key_points` 对应来源页的 YAML、题录、一句话总结和关键内容。`zotero_attachment` 与 `deepseek` 提供附件和模型状态。
 4. 一句话总结至多 80 字。关键内容以 3–7 条为目标，最多保留 7 条。核对术语、数量、研究设计和结论强度，避免把相关性写成因果关系。若条目已唯一绑定来源页，候选 YAML 沿用已有标识符、创建时间、别名、合法的 `raw_path` 和兼容的细分类别。新推断的 `zotero_type` 仍需查证。摘要提取和生成校验规则见[摘要工具参考](../plugins/researcher/skills/researcher/references/summarize-tool-reference.md)。
 
@@ -219,7 +219,7 @@ researcher manage tag --from-report reports/zotero-audit.md --dry-run
 | `bind` | 必须同时提供 `--source-file` 和 `--item-key`。核对题名与标识符后，将已有来源页绑定到已核实的顶层条目。先确认该条目没有绑定其他来源页。 |
 | `refresh` | 按 `--from-report`、`--source-file`、`--item-key` 的优先顺序选择来源页。指定的报告不存在、没有可识别的键或未匹配到页面时，返回 `source-not-found`，不刷新任何页。**不加筛选会遍历全部来源页。** 与 `bind` 一样，仅更新可用的题名、条目键、类型、citekey、DOI 和更新时间，保留人工正文。 |
 | `backfill` | 先按 `--scope all` 或指定的 `--collection-key` 审计，再逐项调用导入逻辑补建缺页。`--from-report` 提取的键与本次缺页键取**并集**，可能扩大范围。核对 `stats.planned` 和每个条目的 `file`、`raw_path`。 |
-| `tag` | 未指定报告时，为全库审计中缺少反向标签的条目补加 `wiki:source.example` 一类标签。指定 `--from-report` 后，只处理报告列出且审计确认缺标签的条目。报告不存在或没有可识别的键时，不执行审计或补标签。 |
+| `tag` | 未指定报告时，为全库审计中缺少反向标签的条目补加 `wiki:source.example` 一类标签。指定 `--from-report` 后，只处理报告列出且审计确认缺标签的条目。报告不存在或没有可识别的键时，不执行审计或补标签。写入保留已有标签，必须取得有效的条目版本并按该版本提交。 |
 
 `--from-report` 读取 `reports/` 下的 `.md` 或 `.json`。Markdown 按八位字母数字串提取候选键，JSON 读取 `items` 和 `conflicts` 各行的 `key`。使用前核对文件内容和实际预览范围。批量操作可能部分完成，失败时先查逐条结果。
 
@@ -233,7 +233,7 @@ researcher manage publish --source-file sources/example.md --bibtex "./metadata.
 ```
 
 - 提供 `--source-file` 和一种交换文件。来源页或交换文件须提供 DOI、arXiv、PMID、ISBN 中至少一种强标识符。若已有有效绑定、检出重复条目，或强标识符、ISSN、题名、年份核对不符，命令会阻止创建。
-- 核查已有绑定时，若返回的键不符、书目已删除或带有父条目，命令会停止。HTTP 404 表示没有找到该键，仍须按标识符查重。认证或服务失败会中止创建。
+- 核查已有绑定时，只有 Zotero 对该键的查询返回 HTTP 404 才继续按标识符查重。若返回空对象、附件、笔记、批注、键不符的条目、已删除条目或带有父项的书目，命令会停止。认证或服务失败也会中止创建。
 - 在 `items` 中核对 `payload` 的类型、题名、作者顺序、年份、识别码及其他字段。图书的 BibTeX `pages` 或 `pagetotal` 映射到 `numPages`，章节和期刊的页码范围使用 `pages`。
 - 获准后将 `--dry-run` 改为 `--yes`。若创建结果不明或本地回写失败，按强标识符核对 Zotero 和错误中可能返回的 `created_item_key`。远端条目可能已经建立，避免重复提交。
 
@@ -263,7 +263,7 @@ researcher manage push --source-file sources/example.md --replace-issn --dry-run
 
 `zotero_publication_title` 对期刊文章、书籍章节和会议论文分别对应 `publicationTitle`、`bookTitle` 和 `proceedingsTitle`。`zotero_type` 表示来源内容分类，`zotero_item_type` 指 Zotero 原生类型。切换类型时检查字段是否受支持及是否会丢失原值。`zotero_date` 按日期原值同步。`zotero_creators` 可更新作者等责任者列表，须核对角色与顺序。`zotero_abstract` 只放依据原文核实的完整摘要。
 
-`push` 默认跳过空值。要清除远端属性，可重复传 `--clear-field`，参数使用对应的来源页字段名，要求来源端为空且属于支持的映射字段。不能清除 `zotero_item_type`。来源页 ISSN 是远端多值集合的子集时，默认保留远端值。涉及丢失其他编号的冲突会阻止写入，只有核实完整编号集合并明确授权后，才可用 `--replace-issn` 进行整组替换。
+`push` 默认跳过空值。要清除远端属性，可重复传 `--clear-field`，参数使用对应的来源页字段名，要求来源端为空且属于支持的映射字段。清除 `zotero_creators` 时提交空列表，并回读核对 `creators` 是否为空列表。不能清除 `zotero_item_type`。来源页 ISSN 是远端多值集合的子集时，默认保留远端值。涉及丢失其他编号的冲突会阻止写入，只有核实完整编号集合并明确授权后，才可用 `--replace-issn` 进行整组替换。
 
 ### `manage reparent` 和 `manage detach`
 
@@ -272,7 +272,7 @@ researcher manage reparent --attachment-key IJKL9012 --from-parent-item-key EFGH
 researcher manage detach --attachment-key IJKL9012 --from-parent-item-key EFGH5678 --dry-run
 ```
 
-两者均核对附件与当前父项 `--from-parent-item-key`。`reparent` 用 `--parent-item-key` 指定另一个有效的顶层书目。`detach` 将附件变为顶层附件，支持导入文件、链接文件或 PDF 导入快照。核对附件、当前父项、目标和版本后，将 `--dry-run` 改为 `--yes`，只更新 `parentItem` 并回读。附件文件内容保持不变。
+两者均核对附件与当前父项 `--from-parent-item-key`。`reparent` 用 `--parent-item-key` 指定另一个有效的顶层书目。`detach` 将附件变为顶层附件，支持导入文件、链接文件或 PDF 导入快照。核对附件、当前父项、目标和版本后，将 `--dry-run` 改为 `--yes`，只更新 `parentItem` 并回读。写入前和回读时均核对返回的键、附件类型、删除状态和父项。回读不符时先人工核查，不要重复提交。附件文件内容保持不变。
 
 ### `manage merge` 和 `manage remove`
 

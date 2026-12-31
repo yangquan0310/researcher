@@ -817,6 +817,34 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertEqual(args[1], {"abstractNote": ""})
         self.assertEqual(kwargs["version"], 3)
 
+    def test_push_clears_undeclared_creators_and_verifies_submitted_list(self):
+        original = self.source.read_bytes()
+        creators = [{"creatorType": "author", "name": "Example"}]
+        self.item["data"].update({
+            "title": "Old title", "publicationTitle": "Old Journal", "DOI": "10.1234/old", "creators": creators,
+        })
+        clear = {"item_key": "ABCDEFGH", "clear_fields": ["zotero_creators"]}
+        preview = self.sync.push(**clear)
+        self.assertTrue(preview["dry_run"])
+        self.assertIsNone(preview["items"][0]["changes"]["creators"]["after"])
+        self.client.zotero_web_patch.assert_not_called()
+        for value, expected in (([], True), (creators, False), (None, False)):
+            with self.subTest(value=value):
+                self.client.reset_mock()
+                updated_data = self.item["data"] | {"version": 4, "creators": value}
+                updated = self.item | {"version": 4, "data": updated_data}
+                self.client.zotero_web_get.side_effect = [self.item, updated]
+                result = self.sync.push(**clear, yes=True, dry_run=False)
+                self.client.zotero_web_patch.assert_called_once_with("/items/ABCDEFGH", {"creators": []}, version=3)
+                self.assertEqual(self.client.zotero_web_get.call_count, 2)
+                self.assertEqual(self.source.read_bytes(), original)
+                self.assertEqual(result["success"], expected)
+                if expected:
+                    self.assertTrue(result["stats"]["written"])
+                else:
+                    self.assertEqual(result["errors"][0]["code"], "zotero-readback-mismatch")
+                    self.assertEqual(result["errors"][0]["fields"], ["creators"])
+
     def test_push_rejects_clearing_nonempty_source_field(self):
         self.source.write_text(self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_volume: '5'\nzotero_doi:"), encoding="utf-8")
         result = self.sync.push(source_file="sources/example.md", clear_fields=["zotero_volume"])

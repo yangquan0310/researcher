@@ -10,7 +10,7 @@ import re
 from typing import TYPE_CHECKING, Any
 import urllib.parse
 
-from researcher.extensions.zotero.client import ZoteroClient
+from researcher.extensions.zotero.client import ZoteroClient, ZoteroNotFoundError
 from researcher.paths import local_input, wiki_path
 from researcher.transport import ServiceConfigurationError
 from researcher.wiki.frontmatter import clean as clean_wiki_value
@@ -187,6 +187,20 @@ def check_item(item: object, key: str) -> tuple[dict, list[str]]:
     return data, issues
 
 
+def check_attachment(item: object, key: str) -> tuple[dict, str | None]:
+    """只接受键与请求一致、未删除且父项信息自洽的附件。"""
+    data = item.get("data", item) if isinstance(item, dict) else None
+    keys = [obj["key"] for obj in (item, data) if isinstance(obj, dict) and "key" in obj]
+    if not isinstance(data, dict) or not keys or any(value != key for value in keys):
+        return {}, "Zotero 返回的附件标识不符"
+    if (data.get("itemType") != "attachment" or ("itemType" in item and item["itemType"] != "attachment")
+            or item.get("deleted") or data.get("deleted")):
+        return {}, f"not a Zotero attachment: {key}"
+    if "parentItem" in item and item["parentItem"] != data.get("parentItem", False):
+        return {}, "Zotero 返回的附件父项信息不一致"
+    return data, None
+
+
 def is_top_level(item: dict) -> bool:
     data = item.get("data", item) if isinstance(item, dict) else {}
     return bool(data) and data.get("itemType") not in {"attachment", "note", "annotation"} and not data.get("deleted")
@@ -218,28 +232,30 @@ class ZoteroItems:
         self.client = client
         self.sources_dir = root / "sources"
 
-    def zotero_item(self, item_key: str, strict: bool = False) -> dict | None:
-        """通过 Zotero Web API 读取单个顶层条目。"""
+    def zotero_item(self, item_key: str, strict: bool = False, *, verify_binding: bool = False) -> dict | None:
+        """读取顶层书目。发布前核对已有绑定时，只有 GET 404 能证明条目缺失。"""
         if not re.fullmatch(r"[A-Za-z0-9]{8}", item_key):
             raise ValueError("Zotero item key 必须为 8 位字母或数字")
         path = f"/items/{item_key}"
         try:
             item = self.client.zotero_web_get(path)
-            if item == {}:
-                return None
-            # 规范化只保留书目字段，先检查响应外层和 data 内的键、归属及删除标记。
-            data, issues = check_item(item, item_key.upper())
-            if not issues:
-                return zotero_record(item)
-            # 只有键匹配的附件、笔记和批注可以按非书目项忽略。
-            if strict and ("key" in issues or data.get("itemType") not in ("attachment", "note", "annotation")):
-                raise RuntimeError("Zotero 响应未能确认同一顶层书目条目")
+        except ZoteroNotFoundError:
+            return None
         except ServiceConfigurationError:
             raise
         except RuntimeError as exc:
-            if strict and not str(exc).startswith("Zotero Web API GET failed: HTTP 404:"):
+            if verify_binding or (strict and not str(exc).startswith("Zotero Web API GET failed: HTTP 404:")):
                 raise
             return None
+        if item == {} and not verify_binding:
+            return None
+        # 规范化只保留书目字段，先检查响应外层和 data 内的键、归属及删除标记。
+        data, issues = check_item(item, item_key.upper())
+        if not issues:
+            return zotero_record(item)
+        ignored_child = "key" not in issues and data.get("itemType") in ("attachment", "note", "annotation")
+        if verify_binding or (strict and not ignored_child):
+            raise RuntimeError("Zotero 响应未能确认同一顶层书目条目")
         return None
 
     def zotero_inventory(self, collection_key: str | None = None) -> tuple[list[dict], dict]:
@@ -294,12 +310,14 @@ class ZoteroItems:
         current = self.zotero_item(item_key)
         if not current:
             raise RuntimeError(f"invalid Zotero item key: {item_key}")
+        version = item_version(current)
+        if version is None:
+            raise RuntimeError("Zotero 条目版本号缺失、无效或不一致，无法更新标签")
         data = dict(current["data"])
         tags = list(data.get("tags") or [])
         if tag not in {str(row.get("tag") if isinstance(row, dict) else row) for row in tags}:
             tags.append({"tag": tag})
         data["tags"] = tags
-        version = current.get("version") or data.get("version")
         return self.client.zotero_web_put(f"/items/{urllib.parse.quote(item_key)}", data, version=version)
 
     def pdf(self, item_key: str) -> dict | None:
@@ -567,9 +585,9 @@ class ZoteroItems:
 
         try:
             attachment = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
-            data = attachment.get("data", attachment) if isinstance(attachment, dict) else {}
-            if not data or data.get("itemType") != "attachment":
-                return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "not-an-attachment", "message": f"{attachment_key} 不是 Zotero 附件"}])
+            data, error = check_attachment(attachment, attachment_key)
+            if error:
+                return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "not-an-attachment", "message": error}])
             current_parent = normalize_key(data.get("parentItem"))
             if current_parent != from_key:
                 return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "attachment-parent-mismatch", "attachment_key": attachment_key, "expected_parent_item_key": from_key, "actual_parent_item_key": current_parent}])
@@ -601,10 +619,10 @@ class ZoteroItems:
                 version=version,
             )
             updated = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
-            updated_data = updated.get("data", updated) if isinstance(updated, dict) else {}
+            updated_data, error = check_attachment(updated, attachment_key)
             actual_parent = normalize_key(updated_data.get("parentItem"))
-            if actual_parent != parent_key:
-                return operation_result("reparent", "zotero-attachments", False, dry_run=False, consistent=False, items=[preview | {"actual_parent_item_key": actual_parent}], errors=[{"code": "readback-mismatch", "message": "Zotero 回读的附件父项与目标不一致；请人工检查，不要重复提交"}])
+            if error or actual_parent != parent_key:
+                return operation_result("reparent", "zotero-attachments", False, dry_run=False, consistent=False, items=[preview | {"actual_parent_item_key": actual_parent}], errors=[{"code": "readback-mismatch", "message": "Zotero 回读的附件身份或父项与目标不一致，请人工检查，不要重复提交"}])
             return operation_result("reparent", "zotero-attachments", True, dry_run=False, consistent=True, items=[preview | {"verified_parent_item_key": actual_parent}])
         except Exception as exc:
             return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "reparent-failed", "message": str(exc)}])
@@ -626,9 +644,9 @@ class ZoteroItems:
 
         try:
             attachment = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
-            data = attachment.get("data", attachment) if isinstance(attachment, dict) else {}
-            if not data or data.get("itemType") != "attachment":
-                return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "not-an-attachment", "message": f"{attachment_key} 不是 Zotero 附件"}])
+            data, error = check_attachment(attachment, attachment_key)
+            if error:
+                return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "not-an-attachment", "message": error}])
 
             link_mode = data.get("linkMode")
             is_file = link_mode in {"imported_file", "linked_file"}
@@ -666,11 +684,12 @@ class ZoteroItems:
                 version=version,
             )
             updated = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
-            updated_data = updated.get("data", updated) if isinstance(updated, dict) else {}
+            updated_data, error = check_attachment(updated, attachment_key)
             parent_value = updated_data.get("parentItem")
-            actual_parent = "" if parent_value is None or parent_value is False or parent_value == "" else normalize_key(parent_value)
-            if actual_parent:
-                return operation_result("detach", "zotero-attachments", False, dry_run=False, consistent=False, items=[preview | {"actual_parent_item_key": actual_parent}], errors=[{"code": "readback-mismatch", "message": "Zotero 回读的附件仍有关联父项；请人工检查，不要重复提交"}])
+            detached = parent_value is None or parent_value is False or parent_value == ""
+            if error or not detached:
+                actual_parent = normalize_key(parent_value)
+                return operation_result("detach", "zotero-attachments", False, dry_run=False, consistent=False, items=[preview | {"actual_parent_item_key": actual_parent}], errors=[{"code": "readback-mismatch", "message": "Zotero 回读的附件身份不符或仍有关联父项，请人工检查，不要重复提交"}])
             return operation_result("detach", "zotero-attachments", True, dry_run=False, consistent=True, items=[preview | {"verified_parent_item_key": None}])
         except Exception as exc:
             return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "detach-failed", "message": str(exc)}])
@@ -954,7 +973,7 @@ class ZoteroItems:
         source = bindings.source_file(source_file)
         if source.get("success") is False:
             return source | {"action": "publish", "dry_run": dry_run}
-        if source["zotero_item_key"] and self.zotero_item(source["zotero_item_key"], strict=True):
+        if source["zotero_item_key"] and self.zotero_item(source["zotero_item_key"], verify_binding=True):
             return operation_result("publish", "source", False, dry_run=dry_run, conflicts=[issue_row("duplicate", "source-already-has-valid-zotero-item", source=source, key=source["zotero_item_key"], recommendation="无需重复创建；如需修复请使用 refresh 或 bind")])
         if not (ris or bibtex):
             return operation_result("publish", "source", False, dry_run=dry_run, errors=[{"code": "verified-metadata-required", "message": "publish 需要经核验的 RIS 或 BibTeX；正文候选标识符不能创建 Zotero 条目"}])

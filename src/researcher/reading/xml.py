@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
 
-from researcher.reading.quality import abstract_meets_minimum
+from researcher.reading.quality import abstract_meets_minimum, preferred_abstract_candidate
 
 XML_ABSTRACT_MAX_BYTES = 10 * 1024 * 1024
 
@@ -112,14 +112,14 @@ def xml_file_abstract(xml_path: Path, raw_path: str) -> dict[str, str | None]:
         if abstract:
             candidates.append(abstract)
 
-    for abstract in candidates:
-        if abstract_meets_minimum(abstract):
-            return {
-                "abstract": abstract,
-                "path": Path(raw_path).as_posix(),
-                "error": None,
-                "source_type": "xml",
-            }
+    abstract = preferred_abstract_candidate(text for text in candidates if abstract_meets_minimum(text))
+    if abstract:
+        return {
+            "abstract": abstract,
+            "path": Path(raw_path).as_posix(),
+            "error": None,
+            "source_type": "xml",
+        }
     return {
         "abstract": None,
         "path": Path(raw_path).as_posix(),

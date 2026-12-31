@@ -39,18 +39,18 @@ class _BoundSource:
         return list(dict.fromkeys(str(title).strip() for title in candidates if str(title or "").strip()))
 
 
-def _corruption(candidate: str | None) -> str | None:
-    if candidate and quality.abstract_appears_ocr_corrupted(candidate):
-        return "mapping"
-    if candidate and quality.has_suspicious_latin_letter_spacing(candidate):
-        return "spacing"
-    return None
-
-
-def _checked_source(evidence: dict) -> dict:
-    """候选损坏时保留文件名和原因，禁止把损坏文字送入模型。"""
-    damage = _corruption(evidence.get("abstract"))
+def _checked_source(evidence: dict, title: str | None = None) -> dict:
+    """拒绝不合格的文件候选并保留文件名和原因。"""
+    candidate = evidence.get("abstract")
+    damage = quality.abstract_corruption(candidate)
     if not damage and evidence.get("error_code") != "source-pdf-text-mapping-corrupted":
+        if candidate and not quality.usable_abstract(candidate, title):
+            return {
+                **evidence,
+                "abstract": None,
+                "error": "绑定来源文件中的摘要缺少实质内容或疑似截断，未用于生成摘要",
+                "error_code": f"source-{evidence.get('source_type', 'pdf')}-abstract-not-found",
+            }
         return evidence
     return {
         **evidence,
@@ -72,6 +72,7 @@ def _pdf_candidates(extracted: dict, titles: list[str], allow_unlabelled: bool) 
         page_texts,
         pdfplumber_page_texts,
         extracted.get("column_page_abstracts") or [],
+        title=titles[0] if titles else None,
     )
     text_pages = pdfplumber_page_texts or page_texts
     if layout_pages and text_pages:
@@ -100,22 +101,17 @@ def _pdf_error(raw_path: str, code: str, message: str) -> dict:
     return {"abstract": None, "path": raw_path, "error": message, "error_code": code}
 
 
-def _ocr_evidence(source_file: Path, raw_path: str, damage: str | None) -> dict:
+def _ocr_evidence(source_file: Path, raw_path: str, damage: str | None, title: str | None) -> dict:
     result = pdf.extract_pdf(str(source_file), ocr=True, max_pages=pdf.PDF_ABSTRACT_SCAN_PAGES)
-    if not result.get("success"):
-        message = str(result.get("error") or "PDF OCR 失败")
-        if damage == "mapping":
-            return _pdf_error(
-                raw_path, "source-pdf-text-mapping-corrupted",
-                f"PDF 摘要文本疑似含有字体映射数字残留，OCR 回退失败：{message}",
-            )
-        return _pdf_error(raw_path, "source-pdf-ocr-failed", message)
-
-    abstract = pdf_text_abstract([str(page.get("text") or "") for page in result.get("image_ocr") or []])
-    ocr_damage = _corruption(abstract)
-    if abstract and not ocr_damage:
+    if result.get("success"):
+        abstract = pdf_text_abstract([str(page.get("text") or "") for page in result.get("image_ocr") or []], title)
+        note = str(result.get("image_ocr_error") or "")
+    else:
+        abstract = None
+        note = str(result.get("error") or "PDF OCR 失败")
+    ocr_damage = quality.abstract_corruption(abstract)
+    if abstract and quality.usable_abstract(abstract, title):
         return _pdf_evidence(abstract, raw_path)
-    note = str(result.get("image_ocr_error") or "")
     if "mapping" in (damage, ocr_damage):
         code = "source-pdf-text-mapping-corrupted"
         message = "PDF 摘要文本疑似含有字体映射数字残留；未将损坏候选交给模型。"
@@ -400,11 +396,10 @@ class Summarizer:
             if not path.is_file():
                 continue
             result = text_file_abstract(path, raw_path, titles, allow_unlabelled=allow_unlabelled)
-            if result.get("abstract"):
-                checked = _checked_source(result)
-                if checked["abstract"]:
-                    return checked
-                rejected = rejected or checked
+            checked = _checked_source(result, titles[0] if titles else None)
+            if checked["abstract"]:
+                return checked
+            rejected = rejected or checked
         return rejected
 
     def _bound_source_abstract(
@@ -423,28 +418,27 @@ class Summarizer:
             return None
 
         if suffix == ".txt":
-            return _checked_source(text_file_abstract(
+            candidate = text_file_abstract(
                 source_file, raw_path, source.titles, allow_unlabelled=allow_unlabelled,
-            ))
-        if suffix in {".xml", ".nxml", ".jats"}:
-            return xml_file_abstract(source_file, raw_path)
-        return self._pdf_abstract(source_file, raw_path, source, allow_unlabelled)
+            )
+        elif suffix == ".pdf":
+            return self._pdf_abstract(source_file, raw_path, source, allow_unlabelled)
+        else:
+            candidate = xml_file_abstract(source_file, raw_path)
+        return _checked_source(candidate, source.metadata.get("title"))
 
     def _pdf_abstract(
         self, source_file: Path, raw_path: str, source: _BoundSource, allow_unlabelled: bool,
     ) -> dict:
         extracted = pdf.extract_pdf(str(source_file), max_pages=pdf.PDF_ABSTRACT_SCAN_PAGES)
         titles = source.titles
+        title = titles[0] if titles else None
         damage = None
         if extracted.get("success"):
-            for candidate in _pdf_candidates(extracted, titles, allow_unlabelled):
-                if not candidate:
-                    continue
-                issue = _corruption(candidate)
-                if not issue:
-                    return _pdf_evidence(candidate, raw_path)
-                if damage != "mapping":
-                    damage = issue
+            candidate = quality.preferred_abstract_candidate(_pdf_candidates(extracted, titles, allow_unlabelled), title)
+            if candidate and quality.usable_abstract(candidate, title):
+                return _pdf_evidence(candidate, raw_path)
+            damage = quality.abstract_corruption(candidate)
 
         companion = self._companion_source_text_abstract(source.slug, titles, allow_unlabelled)
         if companion and companion.get("abstract"):
@@ -455,7 +449,7 @@ class Summarizer:
             )
         # 伴随文本损坏本身不触发 OCR。只有 PDF 文本损坏或没有可读文字层才识别图像。
         if damage or not pdf.has_readable_text_layer(extracted):
-            ocr = _ocr_evidence(source_file, raw_path, damage)
+            ocr = _ocr_evidence(source_file, raw_path, damage, title)
             if ocr.get("abstract") or damage or not companion:
                 return ocr
         return companion or _pdf_error(raw_path, "source-pdf-abstract-not-found", "前几页未识别到可用摘要")
@@ -512,16 +506,18 @@ class Summarizer:
         argument = quality.normalize_abstract(abstract)
         zotero = quality.normalize_abstract(raw_abstract)
         truncated = quality.abstract_appears_truncated(zotero)
-        corrupted = _corruption(zotero) is not None
+        corrupted = quality.abstract_corruption(zotero) is not None
         non_substantive = quality.is_non_substantive_abstract(zotero, title=title)
         usable = "" if truncated or corrupted or non_substantive else zotero
 
         source_evidence = {}
         if not argument and (not usable or quality.is_brief_abstract(usable)):
             candidate = self._bound_source_abstract(source, allow_unlabelled=True)
-            source_evidence = _checked_source(candidate or {})
+            source_evidence = _checked_source(candidate or {}, title)
         bound = source_evidence.get("abstract")
-        source_corrupted = source_evidence.get("error_code") == "source-abstract-ocr-corrupted"
+        source_corrupted = source_evidence.get("error_code") in {
+            "source-abstract-ocr-corrupted", "source-pdf-text-spacing-corrupted",
+        }
         richer = bool(usable and bound and quality.source_abstract_is_materially_richer(bound, usable))
 
         evidence = argument or usable
@@ -531,7 +527,7 @@ class Summarizer:
             evidence = bound
             origin = f"source_{source_evidence.get('source_type', 'pdf')}_abstract"
             path = source_evidence.get("path")
-        elif not evidence and source_corrupted:
+        elif not evidence:
             path = source_evidence.get("path")
 
         result = {

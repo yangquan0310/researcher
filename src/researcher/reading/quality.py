@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import re
 
 BRIEF_ABSTRACT_MAX_CHARS = 180
@@ -99,6 +100,8 @@ def is_non_substantive_abstract(text: str, title: str | None = None) -> bool:
     )
     if any(re.fullmatch(pattern, normalized, re.IGNORECASE) for pattern in link_only_patterns):
         return True
+    if re.match(r"^(?:(?:table\s+of\s+)?contents|目录)(?:\s*[:：]|$)", normalized, re.IGNORECASE):
+        return True
 
     compact_text = re.sub(r"[^a-z0-9]", "", normalized.casefold())
     compact_title = re.sub(r"[^a-z0-9]", "", str(title or "").casefold())
@@ -144,7 +147,7 @@ def is_non_substantive_abstract(text: str, title: str | None = None) -> bool:
 
 
 def abstract_sentence_count(text: str) -> int:
-    return len(re.findall(r"[.!?。！？](?:\s|$)", str(text or "").strip()))
+    return len(re.findall(r"[。！？][。！？.!?]*|[.!?](?=\s|$)", str(text or "")))
 
 
 def is_brief_abstract(text: str) -> bool:
@@ -168,3 +171,32 @@ def abstract_appears_ocr_corrupted(text: str) -> bool:
     known_compounds = {"alpha", "beta", "covid", "delta", "gamma", "model", "phase", "study", "version"}
     candidates = re.findall(r"\b([a-z]{3,})\d+([a-z]{2,})\b", normalized)
     return any(prefix.casefold() not in known_compounds for prefix, _suffix in candidates)
+
+
+def abstract_corruption(candidate: str | None) -> str | None:
+    if candidate and abstract_appears_ocr_corrupted(candidate):
+        return "mapping"
+    if candidate and has_suspicious_latin_letter_spacing(candidate):
+        return "spacing"
+    return None
+
+
+def usable_abstract(candidate: str | None, title: str | None = None) -> bool:
+    text = normalize_abstract(candidate)
+    return bool(
+        text and not abstract_corruption(text) and not abstract_appears_truncated(text)
+        and not is_non_substantive_abstract(text, title)
+    )
+
+
+def preferred_abstract_candidate(candidates: Iterable[str | None], title: str | None = None) -> str | None:
+    """按序选择合格摘要，全部不合格时优先保留损坏候选供 OCR 和错误诊断。"""
+    rejected = None
+    for candidate in candidates:
+        if not candidate:
+            continue
+        if usable_abstract(candidate, title):
+            return candidate
+        if not rejected or (abstract_corruption(candidate) and abstract_corruption(rejected) != "mapping"):
+            rejected = candidate
+    return rejected

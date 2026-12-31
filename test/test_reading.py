@@ -8,7 +8,9 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
-from researcher.reading.abstract import abstract_section, select_pdf_abstract_candidate_pair
+from researcher.reading.abstract import (
+    abstract_section, pdf_text_abstract, select_pdf_abstract_candidate_pair, select_pdf_text_abstract,
+)
 from researcher.reading.quality import abstract_appears_ocr_corrupted
 from researcher.reading.text import text_file_abstract
 
@@ -22,6 +24,33 @@ def test_clean_layout_wins():
     assert abstract_appears_ocr_corrupted(dirty)
     assert not abstract_appears_ocr_corrupted(clean)
     assert select_pdf_abstract_candidate_pair(dirty, clean) == clean
+
+
+def test_pdf_layers_and_ocr_ignore_earlier_spacing_damage():
+    dirty = "Abstract\nReading predicted m e m o r y performance.\nKeywords: reading"
+    clean = "Reading predicted memory performance."
+    later = [dirty, f"Abstract\n{clean}\nKeywords: reading"]
+    assert pdf_text_abstract(later) == clean
+    assert select_pdf_text_abstract([dirty], later) == clean
+    assert select_pdf_text_abstract(later, [dirty]) == clean
+
+
+def test_pdf_column_rechecks_next_label_after_bad_crop():
+    from researcher.reading.layout import pdf_column_abstract
+
+    page = MagicMock(width=600, height=800)
+    page.extract_words.return_value = [
+        {"text": label, "x0": x, "top": y}
+        for x in (30, 340)
+        for label, y in (("Abstract", 50), ("Keywords", 240))
+    ]
+    clean = "Reading predicted memory performance."
+    page.crop.return_value.extract_text.side_effect = [
+        "Abstract\nReading predicted m e m o r y performance.\nKeywords: reading",
+        f"Abstract\n{clean}\nKeywords: reading",
+    ]
+    assert pdf_column_abstract(page) == clean
+    assert page.crop.return_value.close.call_count == 2
 
 
 def test_text_abstract_stops_at_keywords(tmp_path):

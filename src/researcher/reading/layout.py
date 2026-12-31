@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import closing
 import re
 
@@ -11,6 +12,7 @@ from researcher.reading.abstract import (
     is_future_plan_introduction,
     title_line_matches,
 )
+from researcher.reading.quality import preferred_abstract_candidate
 from researcher.reading.text import unlabelled_text_front_page_abstract
 
 _ABSTRACT_MARKERS = re.compile(
@@ -96,10 +98,14 @@ def _paragraph_top(abstract_words: list[dict]) -> float | None:
 
 def pdf_column_abstract(page) -> str | None:
     """正文分栏交错时，按摘要标签和关键词的位置裁切单栏。"""
+    return preferred_abstract_candidate(_column_candidates(page))
+
+
+def _column_candidates(page) -> Iterator[str | None]:
     try:
         words = page.extract_words(x_tolerance=1.5)
     except Exception:
-        return None
+        return
     midpoint = float(page.width) / 2
     for label in _column_labels(words, page.height):
         is_left = float(label.get("x0", 0)) < midpoint
@@ -146,12 +152,9 @@ def pdf_column_abstract(page) -> str | None:
                 text = crop.extract_text(x_tolerance=1.5) or ""
         except Exception:
             continue
-        abstract = abstract_section(
+        yield abstract_section(
             text + ("\nKeywords:" if paragraph_top is not None else "")
         )
-        if abstract:
-            return abstract
-    return None
 
 
 def labeled_layout_abstract(text_layer: str, layout_text: str) -> str | None:

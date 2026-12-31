@@ -13,7 +13,7 @@ from pathlib import Path
 from researcher import download
 from researcher.extensions.webdav import MAX_PROP, WebDAV, upload_path
 from researcher.extensions.zotero.client import ZoteroClient
-from researcher.extensions.zotero.items import item_version
+from researcher.extensions.zotero.items import check_attachment, item_version
 from researcher.paths import local_input
 
 
@@ -31,12 +31,9 @@ class ZoteroAttachments:
             raise RuntimeError("Zotero WebDAV attachments support personal libraries only")
         self.webdav.require_credentials()
         item = self.client.request("GET", f"/items/{key}", timeout=self.client.attachment_timeout)
-        data = item.get("data", item) if isinstance(item, dict) else {}
-        keys = [obj["key"] for obj in (item, data) if isinstance(obj, dict) and "key" in obj]
-        if not isinstance(data, dict) or not keys or any(value != key for value in keys):
-            raise RuntimeError("Zotero 返回的附件标识不符")
-        if data.get("itemType") != "attachment" or item.get("deleted") or data.get("deleted"):
-            raise RuntimeError(f"not a Zotero attachment: {key}")
+        data, error = check_attachment(item, key)
+        if error:
+            raise RuntimeError(error)
         if data.get("linkMode") not in {"imported_file", "imported_url"}:
             raise RuntimeError(f"attachment is not a stored file: {key}")
         return {"key": key, "version": item_version(item), "data": data}
