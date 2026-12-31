@@ -179,7 +179,7 @@ researcher manage summarize --item-key ABCD1234
 需要 Zotero 和 `SUMMARIZE_API_KEY`。命令读取条目与 PDF 附件信息，将选定的摘要文本发给配置的摘要服务，默认使用 DeepSeek。发送前确认资料允许提交。命令只返回候选内容，不创建来源页或修改 Zotero。
 
 1. 命令始终核对 Zotero 条目。返回的键与请求不符或条目不是有效的顶层书目时，命令停止。`--abstract` 规范化后非空时，命令直接采用这段文本，视为使用者已核验的完整摘要，不对它做损坏筛查。
-2. 未指定 `--abstract` 或规范化后为空时，命令自动取材，优先读取 Zotero 的 `abstractNote`。若摘要缺失、疑似截断、识别损坏、内容不足或明显过短，命令会尝试从本地提取摘要。它递归检查 `sources/` 及其子目录，只使用唯一绑定来源页的 `raw_path`。支持 PDF 前 12 页、TXT 和明确标出摘要的 BioC/JATS XML。扫描件 OCR 还需 Tesseract 和对应语言数据。自动取材时跳过空值标记、纯链接、目录、截断或损坏的候选。找不到合格替代时保留可用的 Zotero 短摘要。没有可用摘要时返回失败，不请求模型。
+2. 未指定 `--abstract` 或规范化后为空时，命令自动取材，优先读取 Zotero 的 `abstractNote`。若摘要缺失、疑似截断、识别损坏、内容不足或明显过短，命令会尝试从本地提取摘要。它递归检查 `sources/` 及其子目录，只使用唯一绑定来源页的 `raw_path`。支持 PDF 前 12 页、TXT 和明确标出摘要的 BioC/JATS XML。扫描件 OCR 还需 Tesseract 和对应语言数据。自动取材时跳过空值标记、纯链接列表（含编号或项目符号）、章节目录、截断或损坏的候选。找不到合格替代时保留可用的 Zotero 短摘要。没有可用摘要时返回失败，不请求模型。
 3. `abstract`、`abstract_source` 和 `abstract_evidence_path` 说明实际证据及路径。`yaml`、`bibliography`、`one_sentence_summary`、`key_points` 对应来源页的 YAML、题录、一句话总结和关键内容。`zotero_attachment` 与 `deepseek` 提供附件和模型状态。
 4. 一句话总结至多 80 字。关键内容以 3–7 条为目标，最多保留 7 条。核对术语、数量、研究设计和结论强度，避免把相关性写成因果关系。若条目已唯一绑定来源页，候选 YAML 沿用已有标识符、创建时间、别名、合法的 `raw_path` 和兼容的细分类别。新推断的 `zotero_type` 仍需查证。摘要提取和生成校验规则见[摘要工具参考](../plugins/researcher/skills/researcher/references/summarize-tool-reference.md)。
 
