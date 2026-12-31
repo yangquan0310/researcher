@@ -22,6 +22,19 @@ def files():
     return {name: (PLUGIN / name).read_bytes() for name in release.PLUGIN_FILES}
 
 
+def test_refactor_delivery(files):
+    from tools.smoke_installed import check_reading
+
+    check_reading()
+    version = (release.ROOT / "src/VERSION.json").read_bytes()
+    assert json.loads(files["plugin.json"])["version"] == release.versions(version)[0]
+    guide = (release.ROOT / "docs/researcher-distribution.md").read_text(encoding="utf-8")
+    assert all(name in guide for name in release.filenames(version))
+    assert release.PACKAGE_DATA["src/researcher/wiki/wiki-guide.md"] == "researcher/wiki/wiki-guide.md"
+    assert not any(p.startswith(("src/researcher/manage/", "src/researcher/summarize/")) for p in release.PY_FILES)
+    assert not any(p.endswith((".py", ".whl", ".env")) for p in files)
+
+
 def test_plugin_pair_and_workflow(files):
     manifest = json.loads(files["plugin.json"])
     version = manifest["version"]

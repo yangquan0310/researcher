@@ -36,6 +36,17 @@ def manage(*args: str) -> dict:
     return result
 
 
+def check_reading() -> None:
+    from researcher.reading.quality import abstract_appears_ocr_corrupted
+
+    damaged = (
+        "The self2identity and char2acteristics of stu2dents were examined in this study. "
+        "Results indicate meaningful differences."
+    )
+    require(abstract_appears_ocr_corrupted(damaged), "未识别摘要中词内插入的数字")
+    require(not abstract_appears_ocr_corrupted("A valid abstract."), "将正常摘要误判为损坏")
+
+
 def initialize_wiki(wiki: Path) -> None:
     require(wiki.parent == Path.home() and not wiki.exists(), "测试 wiki 未隔离")
     directories = {
@@ -128,6 +139,7 @@ def main(label: str, version: str) -> None:
     require(Path.home() == Path.cwd() and shutil.which("uv") is None, "运行环境未隔离")
     require(Path(find_spec("researcher").origin).is_relative_to(Path(sys.prefix)), "安装来源错误")
     require((find_spec("mcp") is not None) == (label == "mcp"), "可选依赖隔离失败")
+    check_reading()
     require(run("researcher", "--version").strip() == f"researcher {version}", "CLI 版本不符")
     require(run(sys.executable, "-I", "-m", "researcher", "--version").strip().endswith(version),
             "模块入口不可用")

@@ -69,7 +69,7 @@ export PATH="$HOME/.venvs/researcher/bin:$PATH"
 command -v researcher && command -v researcher-mcp
 ```
 
-使用已核验的 wheel 时，将上面 `pip install` 后的整个引号参数替换为 `"./researcher_workbench-0.3.0b4-py3-none-any.whl[mcp]"`。在本地源码根目录可使用 `".[mcp]"`。只需选择一种来源。
+使用已核验的 wheel 时，将上面 `pip install` 后的整个引号参数替换为 `"./researcher_workbench-0.3.0b5-py3-none-any.whl[mcp]"`。在本地源码根目录可使用 `".[mcp]"`。只需选择一种来源。
 
 以上 `PATH` 只对当前终端和它启动的程序生效。长期使用时将同一目录加入用户 `PATH`，让桌面端也能找到服务。检查 `researcher --version`，然后继续[添加 GitHub 仓库](#2-直接添加-github-仓库)。
 
@@ -83,7 +83,7 @@ researcher --version
 researcher manage init
 ```
 
-也可用 `python -m pip install "./researcher_workbench-0.3.0b4-py3-none-any.whl"` 安装下载的 wheel。需要可选的 PDF OCR 时另装 Tesseract。笔记读写和查询无需 Zotero、Obsidian、WebDAV 或 gbrain。
+也可用 `python -m pip install "./researcher_workbench-0.3.0b5-py3-none-any.whl"` 安装下载的 wheel。需要可选的 PDF OCR 时另装 Tesseract。笔记读写和查询无需 Zotero、Obsidian、WebDAV 或 gbrain。
 
 ## 更新
 

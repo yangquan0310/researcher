@@ -111,7 +111,7 @@ researcher manage audit --scope all
 | 命令 | 参数与行为 |
 |---|---|
 | `manage add` | 指定 `--item-key` 从已支持的 Zotero 顶层条目新建来源页。可选 `--slug`、`--title`、`--note-title`、`--no-fulltext` 和 `--overwrite`。**默认可写入，预览必须加 `--dry-run`**。已有来源页需先核对，覆盖单独授权 |
-| `manage summarize` | 指定 `--item-key`，可用 `--abstract` 提供已核验摘要。命令递归检查 `sources/`，只从唯一绑定的来源页取用本地证据。若条目身份不符或只有损坏文本，不请求模型。提交摘要可能计费。返回候选 YAML、题录、一句话总结和关键内容，不写入页面或条目。见[摘要工具参考](summarize-tool-reference.md) |
+| `manage summarize` | 指定 `--item-key`，始终核对 Zotero 条目，身份不符时停止。命令递归检查 `sources/`，只从唯一绑定的来源页取用本地证据。`--abstract` 规范化后非空时，视为使用者已核验的摘要，直接采用。自动取材时筛查损坏文本，只有损坏文本且无可信替代时不请求模型。提交摘要可能计费。返回候选 YAML、题录、一句话总结和关键内容，不写入页面或条目。见[摘要工具参考](summarize-tool-reference.md) |
 | `manage bind` | 用 `--source-file` 和 `--item-key` 指定来源页及已核验条目，检查身份与字段冲突 |
 | `manage backfill` | 依据绑定审计补建来源页。`--scope` 是范围标签，`--collection-key` 可限定审计集合。`--from-report` 将报告中的键与本次审计发现的缺页条目键取并集，即使限定了集合，也要另查报告中加入的键 |
 | `manage refresh` | 从 Zotero 刷新允许的来源页字段。无筛选时遍历全部来源页。`--from-report` 优先于 `--source-file`，后者优先于 `--item-key`。指定的报告缺失、无可识别的键或未匹配到页面时，返回 `source-not-found`，不刷新任何页。 |
