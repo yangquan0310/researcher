@@ -225,11 +225,14 @@ class ZoteroItems:
         path = f"/items/{item_key}"
         try:
             item = self.client.zotero_web_get(path)
+            if item == {}:
+                return None
             # 规范化只保留书目字段，先检查响应外层和 data 内的键、归属及删除标记。
             data, issues = check_item(item, item_key.upper())
             if not issues:
                 return zotero_record(item)
-            if strict and data and data.get("itemType") not in ("attachment", "note", "annotation"):
+            # 只有键匹配的附件、笔记和批注可以按非书目项忽略。
+            if strict and ("key" in issues or data.get("itemType") not in ("attachment", "note", "annotation")):
                 raise RuntimeError("Zotero 响应未能确认同一顶层书目条目")
         except ServiceConfigurationError:
             raise

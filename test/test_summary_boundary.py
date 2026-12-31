@@ -165,6 +165,10 @@ def test_http_denial_is_not_retried(status):
 @pytest.mark.parametrize("body", [
     {"error": {"code": "insufficient_balance", "message": "private"}},
     {"code": 402, "message": "private", "choices": []},
+    {"code": 402, "message": "Insufficient balance", "choices": [{"message": {"content": " "}}]},
+    {"code": "401", "message": "private", "choices": [{"finish_reason": "length"}]},
+    {"code": "insufficient_balance", "choices": [{"message": {"content": "{"}}]},
+    {"code": 403, "choices": [{"message": {"content": '{"one_sentence_summary":"摘要","key_points":[]}'}}]},
     {"choices": [{"finish_reason": "content_filter", "message": {"content": ""}}]},
     {"choices": [{"message": {"refusal": "private", "content": ""}}]},
 ])
@@ -174,7 +178,17 @@ def test_service_rejection_is_not_an_empty_response(body):
         with pytest.raises(RuntimeError) as failure:
             deepseek.generate(_TEXT, _SETTINGS)
     assert "private" not in str(failure.value)
+    assert "Insufficient balance" not in str(failure.value)
     request.assert_called_once()
+
+
+@pytest.mark.parametrize("code", [0, "0", 200, "200", "OK", "success"])
+def test_success_status_preserves_empty_json_retry(code):
+    empty = {"code": code, "message": "ok", "choices": []}
+    valid = {"code": code, "choices": [{"message": {"content": '{"one_sentence_summary":"摘要","key_points":[]}'}}]}
+    with patch.object(deepseek, "_completion", side_effect=[empty, valid]) as request:
+        assert deepseek.generate(_TEXT, _SETTINGS) == {"one_sentence_summary": "摘要", "key_points": []}
+    assert request.call_count == 2
 
 
 @pytest.mark.parametrize("length", [80, 81])

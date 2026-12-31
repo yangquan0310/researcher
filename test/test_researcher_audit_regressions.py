@@ -489,6 +489,12 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         cases = [
             ("wrong-key", BytesIO(b'{"key":"EFGH5678","data":{"title":"private","itemType":"book"}}')),
             ("different-keys", BytesIO(b'{"key":"ABCD1234","data":{"key":"EFGH5678","itemType":"book"}}')),
+            ("wrong-attachment", BytesIO(b'{"key":"EFGH5678","data":{"itemType":"attachment"}}')),
+            ("different-note-keys", BytesIO(b'{"key":"ABCD1234","data":{"key":"EFGH5678","itemType":"note"}}')),
+            ("wrong-empty-data", BytesIO(b'{"key":"EFGH5678","data":{}}')),
+            ("wrong-null-data", BytesIO(b'{"key":"EFGH5678","data":null}')),
+            ("invalid-data", BytesIO(b'{"key":"ABCD1234","data":null}')),
+            ("invalid-result", BytesIO(b'[]')),
             ("deleted", BytesIO(b'{"key":"ABCD1234","deleted":true,"data":{"itemType":"book"}}')),
             ("child", BytesIO(b'{"key":"ABCD1234","data":{"parentItem":"EFGH5678","itemType":"book"}}')),
             ("denied", HTTPError("https://example.test", 401, "private", {}, None)),

@@ -175,7 +175,11 @@ def parse_summary(raw: dict) -> tuple[str, list[str]]:
     """解析一次响应。明确拒绝与服务错误不能按空 JSON 重新提交。"""
     if not isinstance(raw, dict):
         raise RuntimeError("摘要服务连接失败或响应格式错误")
-    if raw.get("error") is not None or (not raw.get("choices") and ("code" in raw or "message" in raw)):
+    # 服务拒绝时也可能附带候选。先检查状态，避免把拒绝误判成可重试的空输出。
+    code = raw.get("code")
+    failed = code is not None and str(code).strip().casefold() not in {"0", "200", "ok", "success"}
+    message_only = code is None and not raw.get("choices") and "message" in raw
+    if raw.get("error") is not None or failed or message_only:
         raise RuntimeError("摘要服务请求失败")
     choices = raw.get("choices") or [{}]
     if not isinstance(choices, list) or not isinstance(choices[0], dict):
