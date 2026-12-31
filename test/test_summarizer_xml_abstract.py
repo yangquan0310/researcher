@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
+from researcher.reading.xml import xml_file_abstract
 from researcher.summarize.summarizer import Summarizer
 
 
@@ -20,14 +21,11 @@ ABSTRACT = (
 
 
 class SummarizerXmlAbstractTests(unittest.TestCase):
-    def setUp(self):
-        self.summarizer = Summarizer({})
-
     def _parse(self, xml_text):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "article.xml"
             path.write_text(xml_text, encoding="utf-8")
-            return self.summarizer._xml_file_abstract(path, "raw/papers/article.xml")
+            return xml_file_abstract(path, "raw/papers/article.xml")
 
     def test_extracts_bioc_abstract_and_ignores_external_doctype(self):
         xml = f'''<?xml version="1.0" encoding="UTF-8"?>
@@ -74,8 +72,8 @@ class SummarizerXmlAbstractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "article.xml"
             path.write_text("<article/>", encoding="utf-8")
-            with patch.object(Summarizer, "XML_ABSTRACT_MAX_BYTES", 4):
-                result = self.summarizer._xml_file_abstract(path, "raw/papers/article.xml")
+            with patch("researcher.reading.xml.XML_ABSTRACT_MAX_BYTES", 4):
+                result = xml_file_abstract(path, "raw/papers/article.xml")
 
         self.assertEqual(result["error_code"], "source-xml-too-large")
 
@@ -108,7 +106,7 @@ class SummarizerXmlAbstractTests(unittest.TestCase):
                 list=lambda: [source],
             )
 
-            result = self.summarizer._bound_source_abstract(manager, "ABCDEFGH")
+            result = Summarizer({})._bound_source_abstract(manager, "ABCDEFGH")
 
         self.assertEqual(result["abstract"], ABSTRACT)
         self.assertEqual(result["path"], "raw/papers/article.xml")
@@ -154,13 +152,14 @@ class SummarizerXmlAbstractTests(unittest.TestCase):
                 zotero_item=lambda key: item,
                 pdf=lambda key: None,
             )
+            summarizer = Summarizer({})
             with patch("researcher.summarize.summarizer.WikiSourceManager", return_value=manager):
                 with patch.object(
-                    self.summarizer,
+                    summarizer,
                     "_call_deepseek",
                     return_value={"one_sentence_summary": "结构化 XML 摘要测试。", "key_points": []},
                 ):
-                    result = self.summarizer.summarize("ABCDEFGH")
+                    result = summarizer.summarize("ABCDEFGH")
 
         self.assertTrue(result["success"])
         self.assertEqual(result["abstract_source"], "source_xml_abstract")
