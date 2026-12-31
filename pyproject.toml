@@ -6,6 +6,8 @@ build-backend = "hatchling.build"
 name = "researcher-workbench"
 dynamic = ["version"]
 description = "文献检索、科研知识库管理、Zotero 同步与本地 MCP 工具"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "requests>=2.32.5,<3",

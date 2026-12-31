@@ -35,6 +35,16 @@ def test_refactor_delivery(files):
     assert not any(p.endswith((".py", ".whl", ".env")) for p in files)
 
 
+def test_mit_license_matches_direct_install_and_zip(files):
+    license_text = (release.ROOT / "LICENSE").read_bytes()
+    assert license_text.startswith(b"MIT License\n")
+    assert files["LICENSE"] == license_text
+    version = json.loads(files["plugin.json"])["version"]
+    files["LICENSE"] = b"MIT"
+    with pytest.raises(ValueError, match="许可"):
+        release.plugin_zip(build.archive(files), version)
+
+
 def test_plugin_pair_and_workflow(files):
     manifest = json.loads(files["plugin.json"])
     version = manifest["version"]
@@ -292,7 +302,7 @@ def test_source_tree_contains_only_package_and_plugin_inputs():
 
 def test_build_checks_plugin_directory_and_market(monkeypatch, files):
     source = {f"plugins/researcher/{name}": data for name, data in files.items()}
-    for name in release.PY_FILES | set(release.PACKAGE_DATA) | {release.MARKET}:
+    for name in release.PY_FILES | set(release.PACKAGE_DATA) | {release.MARKET, "LICENSE"}:
         source[name] = (release.ROOT / name).read_bytes()
     baseline = json.loads(source["src/VERSION.json"])["source_commit"]
     monkeypatch.setattr(build, "git", lambda *args: baseline if args[0] == "merge-base" else "")
@@ -308,7 +318,7 @@ def test_build_checks_plugin_directory_and_market(monkeypatch, files):
         build.source_files()
 
 
-@pytest.mark.parametrize("path", ("uv.lock", "plugins/researcher/plugin.json", release.MARKET))
+@pytest.mark.parametrize("path", ("LICENSE", "uv.lock", "plugins/researcher/plugin.json", release.MARKET))
 def test_input_drift_blocks_release(monkeypatch, path):
     baseline = "a" * 40
     data = json.dumps({**json.loads((release.ROOT / "src/VERSION.json").read_bytes()), "source_commit": baseline}).encode()

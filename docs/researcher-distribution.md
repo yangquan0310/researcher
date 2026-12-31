@@ -4,23 +4,25 @@
 
 ## 发布物
 
-同一源码生成两个版本一致的包。插件采用语义版本 `0.3.0-beta.8`，对应的 Python 预发布版本为 `0.3.0b8`。此次 beta 将相同版本配套使用。`schema_version` 只描述命令结果。
+同一源码生成两个版本一致的包。插件采用语义版本 `0.3.0-beta.9`，对应的 Python 预发布版本为 `0.3.0b9`。此次 beta 将相同版本配套使用。`schema_version` 只描述命令结果。
 
 | 文件 | 内容 |
 |---|---|
-| `researcher_workbench-0.3.0b8-py3-none-any.whl` | CLI、共享代码、MCP 入口、默认配置、wiki 指南模板和版本 |
-| `researcher-0.3.0-beta.8.zip` | 可直接解压至插件目录，根层包含 `plugin.json`、`mcp.json`、`.codex-plugin/`、`.mcp.json`、`skills/` 和 `assets/` |
+| `researcher_workbench-0.3.0b9-py3-none-any.whl` | CLI、共享代码、MCP 入口、默认配置、wiki 指南模板、版本和 MIT 许可证 |
+| `researcher-0.3.0-beta.9.zip` | 可直接解压至插件目录，根层包含 `plugin.json`、`mcp.json`、`.codex-plugin/`、`.mcp.json`、`skills/`、`assets/` 和 `LICENSE` |
 | `SHA256SUMS` | 两个文件的 SHA-256，校对时须同时核实下载来源 |
+
+以仓库根目录的 [MIT 许可证](../LICENSE) 为准。GitHub 直接安装和插件 ZIP 均使用 `plugins/researcher/LICENSE`。wheel 在 `.dist-info/licenses/LICENSE` 中收录同一全文，元数据声明 `License-Expression: MIT`。构建和核验均检查许可文件。
 
 ## 从本地发布物安装
 
 使用 Python 3.11 或更新版本。以下示例从仓库根目录使用本地发布物。先将两个文件的散列与本次发布的可信清单逐一核对，再安装。跨平台自行构建时，wheel 可能因 ZIP 创建系统标记不同而产生不同的散列。校验下载包时，任何散列差异都应先停止安装并确认来源。
 
 ```powershell
-$release = "./dist/0.3.0-beta.8"
+$release = "./dist/0.3.0-beta.9"
 Get-Content "$release/SHA256SUMS"
 Get-FileHash "$release/*.whl","$release/*.zip" -Algorithm SHA256
-uv tool install "$release/researcher_workbench-0.3.0b8-py3-none-any.whl[mcp]"
+uv tool install "$release/researcher_workbench-0.3.0b9-py3-none-any.whl[mcp]"
 Get-Command researcher,researcher-mcp
 researcher --version
 researcher config status
@@ -33,7 +35,7 @@ researcher config status
 确保启动宿主的环境能找到 `researcher-mcp`。首次安装先运行 `researcher config init` 核对用户目录，确认后运行 `researcher config init --yes` 创建受限的配置目录。再在与发布物对应的干净 Git 工作树中运行以下命令，对照已提交的代码、插件和依赖锁核对发布物，将 ZIP 解到新的本机目录，并在其中生成本地市场。市场路径必须保留，日常加载不依赖开发目录。
 
 ```powershell
-$market = "$HOME/.researcher/releases/0.3.0-beta.8/marketplace"
+$market = "$HOME/.researcher/releases/0.3.0-beta.9/marketplace"
 python tools/stage_plugin.py --release $release --target $market
 codex plugin marketplace add $market
 codex plugin add researcher@researcher-local --json
@@ -42,7 +44,7 @@ codex plugin list --marketplace researcher-local --json
 
 在新会话确认 Researcher 技能与 11 个工具。先用 `wiki_stats` 核查只读调用。安装列表、协议握手和会话加载要分别检查。若找不到服务，先在启动宿主的同一环境核查 `PATH` 与 MCP 依赖。未启用 MCP 时可以直接用 CLI，已发出的外部请求不可通过第二入口自动重发。
 
-插件根目录的 `plugin.json`、`mcp.json` 供支持通用清单的宿主读取。`.codex-plugin/plugin.json` 和 `.mcp.json` 兼容本地 Codex。它们引用同一份 Skill、图标和本机命令。仓库根目录的 `.agents/plugins/marketplace.json` 将 GitHub 市场 `researcher-plugins` 指向 `./plugins/researcher`。离线验收市场 `researcher-local` 只加载核验过的 ZIP。没有插件机制的宿主可单独加载 `skills/researcher/` 并按需调用 CLI。不要同时启用同名的旧技能和新插件。
+插件根目录的 `plugin.json`、`mcp.json` 供支持通用清单的宿主读取。`.codex-plugin/plugin.json` 和 `.mcp.json` 兼容本地 Codex。它们引用同一份 Skill、图标和本机命令。仓库根目录的 `.agents/plugins/marketplace.json` 将 GitHub 市场 `researcher-plugins` 指向 `./plugins/researcher`。离线验收市场 `researcher-local` 只加载核验过的 ZIP。没有插件机制的宿主可单独加载 `skills/researcher/` 并按需调用 CLI。单独分发该 Skill 时也须附上插件根目录的 `LICENSE`。不要同时启用同名的旧技能和新插件。
 
 ## 本地验收市场的更新与回退
 

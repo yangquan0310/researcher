@@ -35,13 +35,14 @@ def source_files() -> dict[str, bytes]:
     versions(files["src/VERSION.json"])
     require(git("merge-base", baseline, "HEAD") == baseline, "版本基线不属于当前提交历史")
     changed = set(git("diff", "--name-only", baseline, "HEAD", "--", "src", "plugins", "pyproject.toml",
-                      "tools", ".agents", "uv.lock").splitlines())
+                      "tools", ".agents", "uv.lock", "LICENSE").splitlines())
     require(changed <= {"src/VERSION.json"}, "版本基线之后的源码或构建输入发生变化")
     expected = PY_FILES | set(PACKAGE_DATA) | {MARKET} | {
         f"{PLUGIN_DIR}/{name}" for name in PLUGIN_FILES
     }
     inputs = {name for name in files if name.startswith(("src/", "plugins/", ".agents/plugins/"))}
     require(expected == inputs, "源码文件与发布清单不同")
+    require(files.get("LICENSE") == files[f"{PLUGIN_DIR}/LICENSE"], "插件许可与仓库不一致")
     check_market(files[MARKET])
     return files
 
@@ -60,7 +61,7 @@ def archive(files: dict[str, bytes]) -> bytes:
 def wheel_from(files: dict[str, bytes], wheel: str) -> bytes:
     with TemporaryDirectory(prefix="researcher-build-") as work:
         temp = Path(work)
-        for name in PY_FILES | set(PACKAGE_DATA) | {"pyproject.toml"}:
+        for name in PY_FILES | set(PACKAGE_DATA) | {"pyproject.toml", "LICENSE"}:
             dest = temp / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(files[name])

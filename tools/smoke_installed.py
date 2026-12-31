@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from importlib.metadata import distribution
 from importlib.resources import files
 from importlib.util import find_spec
 import json
@@ -139,6 +140,11 @@ def main(label: str, version: str) -> None:
     require(Path.home() == Path.cwd() and shutil.which("uv") is None, "运行环境未隔离")
     require(Path(find_spec("researcher").origin).is_relative_to(Path(sys.prefix)), "安装来源错误")
     require((find_spec("mcp") is not None) == (label == "mcp"), "可选依赖隔离失败")
+    package = distribution("researcher-workbench")
+    license_file = Path(__file__).resolve().parents[1] / "LICENSE"
+    require(package.metadata["License-Expression"] == "MIT"
+            and package.read_text("licenses/LICENSE") == license_file.read_text(encoding="utf-8"),
+            "安装后未找到完整的 MIT 许可")
     check_reading()
     require(run("researcher", "--version").strip() == f"researcher {version}", "CLI 版本不符")
     require(run(sys.executable, "-I", "-m", "researcher", "--version").strip().endswith(version),
