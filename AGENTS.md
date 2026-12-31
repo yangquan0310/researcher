@@ -22,6 +22,12 @@
 6. `manage pull/push` 只对齐唯一绑定的 Zotero 顶层 item 与 `sources/` 页 YAML 中明确映射的属性；默认预览，写入须显式确认。不得借此覆盖 wiki 正文、Zotero 子笔记或附件。
 7. `manage audit` 只核对 Zotero item 与 source 的绑定；`manage lint` 只核对必要 YAML 字段及本地链接的格式、断链。综合页的学术判断仍需单独核验，不得将合规结果解释为内容正确。
 
+## 分层与迁移规则
+
+- CLI 与 MCP 共用 `researcher.main.execute`。入口负责解析参数和输出结果，保持命令、退出码、JSON 字段及 11 个只读工具的映射。
+- 按检索（`search`）、文献解析（`reading`）和本地笔记（`wiki`）划分基础模块。基础模块不得导入 `extensions`、迁移中的 `manage` 与 `summarize`。扩展可以调用基础模块。两层均不得反向导入 `main`、`mcp_server` 或 `mcp_tools`。
+- 每次迁移都要同步更新调用方与发布清单，为新包增加真实导入测试，并核对 [入口与依赖测试](test/test_architecture.py)。目录约定随实现更新。
+
 ## 目录约定
 
 - `src/researcher/` 维护共享业务逻辑、CLI 和 MCP。命令示例统一使用 `researcher`。`manage init` 复用校验器的目录定义，按包内 `manage/wiki-guide.md` 生成新 wiki 的 `AGENTS.md`，保留已有文件。
