@@ -3,17 +3,23 @@ from __future__ import annotations
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from researcher.extensions.zotero.client import ZoteroClient
 from researcher.manage.interoperability import InteroperabilityManager
-from researcher.manage.manager import WikiSourceManager
 
 
 class FakeManager:
     def __init__(self):
+        client = SimpleNamespace(
+            zotero_web_get=self._get,
+            zotero_web_delete=self._delete,
+        )
+        self.zotero_items = SimpleNamespace(client=client, zotero_item=self._lookup)
         self.sources_dir = Path("sources")
         self.items = {
             "KEEP0001": self.record("KEEP0001"),
@@ -39,14 +45,14 @@ class FakeManager:
         data.update(changes)
         return {"key": key, "version": 7, "data": data}
 
-    def zotero_item(self, key, strict=False):
+    def _lookup(self, key, strict=False):
         row = self.items.get(key)
         if not row:
             return None
         data = row["data"]
         return {"key": key, "version": row["version"], "data": data}
 
-    def zotero_web_get(self, path):
+    def _get(self, path):
         if path.endswith("/children"):
             return self.children
         if path == "/deleted?since=0":
@@ -55,14 +61,10 @@ class FakeManager:
             return self.active
         raise AssertionError(path)
 
-    def zotero_inventory(self):
-        rows = [self.zotero_item(key) for key in self.items]
-        return rows, {"zotero_total": len(rows)}
-
     def binding_sources(self):
         return self.bound
 
-    def zotero_web_delete(self, path, version):
+    def _delete(self, path, version):
         self.deleted.append((path, version))
         self.deleted_items = ["REMOVE01"]
 
@@ -117,20 +119,18 @@ class ZoteroDuplicateTests(unittest.TestCase):
         self.assertEqual(result["conflicts"][0]["issue"], "no-shared-strong-identifier")
 
     def test_delete_request_is_version_conditional(self):
-        manager = WikiSourceManager({"wiki_root": str(ROOT)})
-        manager.zotero_web_base = lambda: "https://api.zotero.org/users/1"
-        manager.zotero_api_key = "test-key"
+        client = ZoteroClient({"library_id": "1", "api_key": "test-key"})
         response = MagicMock()
         response.status = 204
         response.__enter__.return_value = response
         response.__exit__.return_value = False
-        with patch("researcher.manage.manager.open_service", return_value=response) as open_request:
-            manager.zotero_web_delete("/items/REMOVE01", 17)
+        with patch("researcher.extensions.zotero.client.open_service", return_value=response) as open_request:
+            client.zotero_web_delete("/items/REMOVE01", 17)
         request = open_request.call_args.args[0]
         self.assertEqual(request.get_method(), "DELETE")
         self.assertEqual(request.get_header("If-unmodified-since-version"), "17")
         with self.assertRaises(RuntimeError):
-            manager.zotero_web_delete("/items/REMOVE01", None)
+            client.zotero_web_delete("/items/REMOVE01", None)
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from researcher.extensions.zotero.items import item_kind
 from researcher.manage.interoperability import InteroperabilityManager, KEY_RE, clean, normalize_doi, normalize_key
 from researcher.paths import wiki_path
 from researcher.wiki.frontmatter import frontmatter
@@ -65,6 +66,7 @@ class ItemPropertySync:
 
     def __init__(self, manager):
         self.m = manager
+        self.client = manager.zotero_items.client
 
     @staticmethod
     def _item_field(source_field: str, item_type: str) -> str:
@@ -200,7 +202,7 @@ class ItemPropertySync:
 
     def _item(self, action: str, key: str):
         try:
-            item = self.m.zotero_web_get(f"/items/{urllib.parse.quote(key)}")
+            item = self.client.zotero_web_get(f"/items/{urllib.parse.quote(key)}")
         except RuntimeError as exc:
             return self._error(action, "zotero-read-failed", str(exc))
         data = item.get("data", item) if isinstance(item, dict) else {}
@@ -211,7 +213,7 @@ class ItemPropertySync:
 
     def _item_type_fields(self, action: str, item_type: str) -> set[str] | dict:
         try:
-            rows = self.m.zotero_web_get_root(f"/itemTypeFields?itemType={urllib.parse.quote(item_type)}")
+            rows = self.client.zotero_web_get_root(f"/itemTypeFields?itemType={urllib.parse.quote(item_type)}")
         except RuntimeError as exc:
             return self._error(action, "zotero-item-type-schema-failed", str(exc))
         if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) or not clean(row.get("field")) for row in rows):
@@ -220,7 +222,7 @@ class ItemPropertySync:
 
     def _item_type_creator_types(self, action: str, item_type: str) -> set[str] | dict:
         try:
-            rows = self.m.zotero_web_get_root(f"/itemTypeCreatorTypes?itemType={urllib.parse.quote(item_type)}")
+            rows = self.client.zotero_web_get_root(f"/itemTypeCreatorTypes?itemType={urllib.parse.quote(item_type)}")
         except RuntimeError as exc:
             return self._error(action, "zotero-creator-schema-failed", str(exc))
         if not isinstance(rows, list) or not rows or any(not isinstance(row, dict) or not clean(row.get("creatorType")) for row in rows):
@@ -237,7 +239,7 @@ class ItemPropertySync:
             return fetched
         _, data = fetched
         proposed = {"zotero_item_key": row["zotero_item_key"]}
-        kind = self.m.kind(data.get("itemType"))
+        kind = item_kind(data.get("itemType"))
         existing_kind = clean(meta.get("zotero_type"))
         compatible = {
             "journalArticle": {"paper", "review", "meta-analysis"},
@@ -439,8 +441,8 @@ class ItemPropertySync:
             else:
                 payload[field] = change["after"]
         try:
-            self.m.zotero_web_patch(f"/items/{urllib.parse.quote(row['zotero_item_key'])}", payload, version=version)
-            updated = self.m.zotero_web_get(f"/items/{urllib.parse.quote(row['zotero_item_key'])}")
+            self.client.zotero_web_patch(f"/items/{urllib.parse.quote(row['zotero_item_key'])}", payload, version=version)
+            updated = self.client.zotero_web_get(f"/items/{urllib.parse.quote(row['zotero_item_key'])}")
         except RuntimeError as exc:
             return self._error("push", "zotero-write-or-readback-failed", str(exc))
         updated_data = updated.get("data", updated) if isinstance(updated, dict) else {}

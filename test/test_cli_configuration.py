@@ -362,10 +362,15 @@ def test_mcp_local_command_uses_same_basic_settings(home):
 def test_selected_extension_and_config_checks_still_reject_invalid_settings(home, key, value, command):
     legacy(home, {key: value})
     assert execute(["manage", "stats"])[0] == 0
-    with patch("researcher.manage.WikiSourceManager") as wiki:
+    target = {
+        "audit": "researcher.manage.WikiSourceManager",
+        "summarize": "researcher.summarize.Summarizer",
+        "upload": "researcher.manage.attachments.AttachmentManager",
+    }[command[0]]
+    with patch(target) as service:
         code, result = execute(["manage", *command])
         assert code == 1 and key in result["error"]
-        wiki.assert_not_called()
+        service.assert_not_called()
     run("status", expected=1)
     run("migrate", expected=1)
 

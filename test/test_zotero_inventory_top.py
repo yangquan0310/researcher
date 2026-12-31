@@ -7,7 +7,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from researcher.manage.manager import WikiSourceManager
+from researcher.extensions.zotero.client import ZoteroClient
+from researcher.extensions.zotero.items import ZoteroItems
 
 
 class FakeResponse:
@@ -27,11 +28,11 @@ class FakeResponse:
 
 class ZoteroInventoryTopTests(unittest.TestCase):
     def setUp(self):
-        self.manager = WikiSourceManager.__new__(WikiSourceManager)
-        self.manager.zotero_web_api_url = "https://api.zotero.org"
-        self.manager.zotero_library_type = "users"
-        self.manager.zotero_library_id = "123456"
-        self.manager.zotero_api_key = "fake-key"
+        client = ZoteroClient({
+            "web_api_url": "https://api.zotero.org", "library_type": "users",
+            "library_id": "123456", "api_key": "fake-key",
+        })
+        self.items = ZoteroItems(ROOT, client)
 
     def _assert_inventory_route(self, collection_key, expected_route):
         item = {
@@ -40,8 +41,8 @@ class ZoteroInventoryTopTests(unittest.TestCase):
             "data": {"itemType": "journalArticle", "title": "Test paper", "tags": []},
         }
         response = FakeResponse([item], 1)
-        with patch("researcher.manage.manager.open_service", return_value=response) as urlopen:
-            records, snapshot = self.manager.zotero_inventory(collection_key=collection_key)
+        with patch("researcher.extensions.zotero.client.open_service", return_value=response) as urlopen:
+            records, snapshot = self.items.zotero_inventory(collection_key=collection_key)
 
         request = urlopen.call_args.args[0]
         self.assertEqual(request.full_url, f"https://api.zotero.org/users/123456{expected_route}?limit=100&start=0")

@@ -4,6 +4,7 @@ import copy
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -13,6 +14,12 @@ from researcher.manage.interoperability import InteroperabilityManager
 
 class FakeManager:
     def __init__(self):
+        client = SimpleNamespace(
+            zotero_web_get=self._get,
+            zotero_web_patch=self._patch,
+            zotero_web_delete=self._delete,
+        )
+        self.zotero_items = SimpleNamespace(client=client, zotero_item=self._lookup)
         self.items = {
             "KEEP0001": self.item("KEEP0001", {
                 "title": "A discounting framework for choice with delayed and probabilistic rewards",
@@ -57,11 +64,11 @@ class FakeManager:
         data.update(fields)
         return {"key": key, "version": 7, "data": data}
 
-    def zotero_item(self, key, strict=False):
+    def _lookup(self, key, strict=False):
         item = self.items.get(key)
         return copy.deepcopy(item) if item else None
 
-    def zotero_web_get(self, path):
+    def _get(self, path):
         if path.endswith("/children"):
             key = path.split("/")[-2]
             return copy.deepcopy(self.children.get(key, []))
@@ -78,14 +85,14 @@ class FakeManager:
     def binding_sources(self):
         return list(self.bound)
 
-    def zotero_web_patch(self, path, payload, version):
+    def _patch(self, path, payload, version):
         key = path.rsplit("/", 1)[-1]
         self.patches.append((key, copy.deepcopy(payload), version))
         self.items[key]["data"].update(copy.deepcopy(payload))
         self.items[key]["version"] += 1
         self.items[key]["data"]["version"] = self.items[key]["version"]
 
-    def zotero_web_delete(self, path, version):
+    def _delete(self, path, version):
         key = path.rsplit("/", 1)[-1]
         self.deleted.append((key, version))
         self.items.pop(key)

@@ -4,6 +4,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
@@ -17,6 +18,11 @@ PARENT_KEY = "M5F7BPXU"
 
 class FakeManager:
     def __init__(self, *, link_mode="imported_file", content_type="application/pdf"):
+        client = SimpleNamespace(
+            zotero_web_get=self._get,
+            zotero_web_patch=self._patch,
+        )
+        self.zotero_items = SimpleNamespace(client=client, zotero_item=self._lookup)
         self.attachment = {
             "key": ATTACHMENT_KEY,
             "version": 7,
@@ -31,15 +37,15 @@ class FakeManager:
         self.parent = {"key": PARENT_KEY, "title": "Mismatched edition", "data": {"itemType": "book"}}
         self.patch_calls = []
 
-    def zotero_web_get(self, path):
+    def _get(self, path):
         if path.endswith(ATTACHMENT_KEY):
             return self.attachment
         raise AssertionError(f"unexpected direct lookup: {path}")
 
-    def zotero_item(self, key, strict=False):
+    def _lookup(self, key, strict=False):
         return self.parent if key == PARENT_KEY else None
 
-    def zotero_web_patch(self, path, payload, version=None):
+    def _patch(self, path, payload, version=None):
         self.patch_calls.append((path, payload, version))
         self.attachment["data"]["parentItem"] = payload["parentItem"]
         self.attachment["version"] += 1

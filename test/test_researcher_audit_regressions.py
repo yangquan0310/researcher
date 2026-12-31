@@ -11,12 +11,15 @@ from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pypdf import PdfWriter
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(ROOT / "src")))
 
+from researcher.extensions.zotero.client import ZoteroClient
+from researcher.extensions.zotero.items import ZoteroItems
+from researcher.extensions.zotero.notes import ZoteroNotes
 from researcher.manage.manager import WikiSourceManager
 from researcher.manage.interoperability import InteroperabilityManager, normalize_doi, normalize_isbn
 from researcher.manage.attachments import AttachmentManager, _OriginScopedRefererRedirectHandler
@@ -117,7 +120,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
 
-            class PullManager(WikiSourceManager):
+            class PullClient(ZoteroClient):
                 def zotero_web_get(self, endpoint):
                     if endpoint == "/items/note1":
                         return {"key": "note1", "data": {"itemType": "note", "parentItem": "parent1", "note": "<p>笔记</p>"}}
@@ -125,15 +128,10 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                         return {"key": "parent1", "data": {"itemType": "journalArticle", "title": "父文献"}}
                     raise AssertionError(endpoint)
 
-                def index(self):
-                    raise AssertionError("pull must not call index")
-
-            manager = PullManager({"wiki_root": str(root)})
-            (root / "AGENTS.md").write_text("# wiki\n", encoding="utf-8")
-            for name in ("sources", "syntheses", "concepts", "entities", "reports", "raw"):
-                (root / name).mkdir(exist_ok=True)
-
-            result = manager.pull_note(note_key="note1")
+            notes = ZoteroNotes(root, PullClient({}))
+            self.prepare_wiki(root)
+            with patch.object(WikiSourceManager, "index", side_effect=AssertionError("pull must not call index")):
+                result = notes.pull_note(note_key="note1")
 
             self.assertTrue(result["success"])
             self.assertFalse(any(root.rglob("index.md")))
@@ -152,7 +150,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
 
-            class PullManager(WikiSourceManager):
+            class PullClient(ZoteroClient):
                 def zotero_web_get(self, endpoint):
                     if endpoint == "/items/note1":
                         return {"key": "note1", "data": {"itemType": "note", "parentItem": "parent1", "note": "<h1>阅读笔记</h1><p>证据内容</p>"}}
@@ -160,23 +158,24 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                         return {"key": "parent1", "data": {"itemType": "journalArticle", "title": "父文献"}}
                     raise AssertionError(endpoint)
 
-            manager = self.manager(root)
-            manager.__class__ = PullManager
+            self.prepare_wiki(root)
+            notes = ZoteroNotes(root, PullClient({}))
             write_page(root / "sources" / "parent.md", "source.parent")
             source_path = root / "sources" / "parent.md"
             source_path.write_text(source_path.read_text(encoding="utf-8").replace("title: 测试页面", "title: 测试页面\nzotero_item_key: parent1"), encoding="utf-8")
 
-            result = manager.pull_note(note_key="note1")
+            result = notes.pull_note(note_key="note1")
 
             self.assertTrue(result["success"])
             self.assertIn("证据内容", source_path.read_text(encoding="utf-8"))
+            self.assertFalse(any(root.rglob("index.md")))
             self.assertFalse(any((root / "syntheses").glob("*.md")))
 
     def test_source_template_has_no_index_navigation(self):
         with tempfile.TemporaryDirectory() as temp:
-            manager = self.manager(Path(temp))
+            items = ZoteroItems(Path(temp), ZoteroClient({}))
 
-            content = manager.source(
+            content = items.source(
                 source_id="source.demo",
                 page_title="测试来源",
                 paper_title="测试文献",
@@ -202,8 +201,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
     def test_source_template_meets_current_source_structure(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = self.manager(root)
-            content = manager.source(
+            self.prepare_wiki(root)
+            items = ZoteroItems(root, ZoteroClient({}))
+            content = items.source(
                 source_id="source.demo", page_title="测试来源", paper_title="测试文献",
                 item_key="ITEM1", citekey=None, attachment=None, item_type="journalArticle",
                 doi=None, raw_path=None, creators=[], year=None, publication=None,
@@ -259,38 +259,32 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
     def test_push_requires_explicit_lossy_confirmation(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = self.manager(root)
+            self.prepare_wiki(root)
+            notes = ZoteroNotes(root, ZoteroClient({}))
             page = root / "syntheses" / "table.md"
             page.write_text(
                 "---\npageType: synthesis\ntitle: 表格笔记\nzotero_parent_key: ITEM1\n---\n\n| A | B |\n|---|---|\n| 1 | 2 |\n",
                 encoding="utf-8",
             )
 
-            result = manager.push_note("syntheses/table.md", yes=True)
+            result = notes.push_note("syntheses/table.md", yes=True)
 
             self.assertFalse(result["success"])
             self.assertIn("unsupported_markdown", result)
 
     def test_manage_add_does_not_require_pull_only_argument(self):
-        calls = {}
-
-        class FakeManager:
-            def __init__(self, cfg):
-                pass
-
-            def add(self, **kwargs):
-                calls.update(kwargs)
-                return {"success": True}
-
         args = SimpleNamespace(
             manage_cmd="add", item_key="ITEM1", slug=None, title=None, note_title=None,
             no_fulltext=False, overwrite=False, dry_run=True,
         )
-        with patch("researcher.manage.WikiSourceManager", FakeManager):
+        with patch.object(ZoteroItems, "add", return_value={"success": True}) as add:
             result = cli.cmd_manage(args, {})
 
         self.assertTrue(result["success"])
-        self.assertEqual(calls["item_key"], "ITEM1")
+        add.assert_called_once_with(
+            item_key="ITEM1", slug=None, title=None, note_title=None,
+            fulltext=True, overwrite=False, dry_run=True,
+        )
 
     def test_manage_pull_defaults_to_item_property_preview(self):
         calls = {}
@@ -337,7 +331,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 "data": {"itemType": "journalArticle", "title": "one", "DOI": "10.1000/one", "tags": []},
                 "identifiers": {"doi": "10.1000/one", "arxiv": "", "pmid": "", "isbn": "", "citekey": "one2026"},
             }
-            manager.zotero_inventory = lambda collection_key=None: ([item, {**item, "key": "ITEM0002", "title": "orphan", "data": {"itemType": "book", "title": "orphan", "tags": []}}], {"zotero_access": "mock", "zotero_total": 2})
+            manager.zotero_items.zotero_inventory = lambda collection_key=None: ([item, {**item, "key": "ITEM0002", "title": "orphan", "data": {"itemType": "book", "title": "orphan", "tags": []}}], {"zotero_access": "mock", "zotero_total": 2})
 
             result = InteroperabilityManager(manager).audit(detailed=True)
 
@@ -361,7 +355,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 "zotero_type: paper\n---\n## 题录\n",
                 encoding="utf-8",
             )
-            manager.zotero_inventory = lambda collection_key=None: ([], {"zotero_access": "mock", "zotero_total": 0})
+            manager.zotero_items.zotero_inventory = lambda collection_key=None: ([], {"zotero_access": "mock", "zotero_total": 0})
 
             result = InteroperabilityManager(manager).audit(detailed=True)
 
@@ -490,7 +484,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 "key": "DUPL1234",
                 "data": {"key": "DUPL1234", "itemType": "journalArticle", "DOI": "10.1000/example", "title": "Example"},
             }
-            manager.zotero_web_get = lambda path: [match]
+            manager.zotero_items.client.zotero_web_get = lambda path: [match]
 
             duplicate = InteroperabilityManager(manager)._find_duplicate_item({"doi": "10.1000/example"})
 
@@ -503,7 +497,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 {"key": f"KEY{i:05d}", "data": {"key": f"KEY{i:05d}", "itemType": "journalArticle", "DOI": "10.2000/other"}}
                 for i in range(100)
             ]
-            manager.zotero_web_get = lambda path: rows
+            manager.zotero_items.client.zotero_web_get = lambda path: rows
 
             with self.assertRaisesRegex(RuntimeError, "分页重复"):
                 InteroperabilityManager(manager)._find_duplicate_item({"doi": "10.1000/example"})
@@ -526,7 +520,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 "data": {"itemType": "journalArticle", "title": "测试页面"},
                 "identifiers": {"doi": "", "arxiv": "", "pmid": "", "isbn": ""},
             }
-            manager.zotero_item = lambda key: item
+            manager.zotero_items.zotero_item = lambda key: item
 
             result = InteroperabilityManager(manager).bind(
                 "sources/example.md", "ABCD1234", dry_run=False, yes=True
@@ -549,7 +543,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 encoding="utf-8",
             )
             item = {"key": "ABCD1234", "title": "Example Study", "citekey": "example2026", "tags": [{"tag": "wiki:source.one"}], "data": {"itemType": "journalArticle", "title": "Example Study"}, "identifiers": {"doi": "", "arxiv": "", "pmid": "", "isbn": "", "citekey": "example2026"}}
-            manager.zotero_inventory = lambda collection_key=None: ([item], {"zotero_access": "mock", "zotero_total": 1})
+            manager.zotero_items.zotero_inventory = lambda collection_key=None: ([item], {"zotero_access": "mock", "zotero_total": 1})
 
             result = InteroperabilityManager(manager).audit()
 
@@ -603,67 +597,64 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
 
-            class FallbackManager(WikiSourceManager):
+            class FallbackItems(ZoteroItems):
                 def zotero_item(self, key):
                     return {"key": key, "data": {"itemType": "journalArticle", "title": "测试文献", "date": "2026"}}
-
-                def bib(self, key):
-                    return ""
 
                 def pdf(self, key):
                     return None
 
-            manager = FallbackManager({"wiki_root": str(root)})
+            items = FallbackItems(root, ZoteroClient({}))
             (root / "AGENTS.md").write_text("# wiki\n", encoding="utf-8")
             for name in ("sources", "syntheses", "concepts", "entities", "reports", "raw"):
                 (root / name).mkdir(exist_ok=True)
 
-            result = manager.add("ABCD1234", dry_run=True)
+            result = items.add("ABCD1234", dry_run=True)
 
             self.assertTrue(result["success"])
 
     def test_add_returns_structured_error_when_zotero_web_item_is_unavailable(self):
-        class UnavailableManager(WikiSourceManager):
+        class UnavailableItems(ZoteroItems):
             def zotero_item(self, key):
                 return None
 
         with tempfile.TemporaryDirectory() as temp:
-            result = UnavailableManager({"wiki_root": temp}).add("ABCD1234", dry_run=True)
+            result = UnavailableItems(Path(temp), ZoteroClient({})).add("ABCD1234", dry_run=True)
 
             self.assertFalse(result["success"])
             self.assertEqual(result["error"], "Zotero Web API item unavailable: ABCD1234")
 
     def test_add_rejects_unsupported_zotero_item_type_instead_of_calling_it_paper(self):
-        class UnsupportedManager(WikiSourceManager):
+        class UnsupportedItems(ZoteroItems):
             def zotero_item(self, key):
                 return {"key": key, "data": {"itemType": "blogPost", "title": "ACT-R software"}}
 
         with tempfile.TemporaryDirectory() as temp:
-            result = UnsupportedManager({"wiki_root": temp}).add("ABCD1234", dry_run=True)
+            result = UnsupportedItems(Path(temp), ZoteroClient({})).add("ABCD1234", dry_run=True)
 
         self.assertFalse(result["success"])
         self.assertEqual(result["code"], "unsupported-zotero-item-type")
 
     def test_strict_zotero_item_lookup_distinguishes_not_found_from_api_failure(self):
-        class LookupManager(WikiSourceManager):
-            def __init__(self, error):
-                super().__init__({"wiki_root": tempfile.gettempdir()})
-                self.error = error
-
-            def zotero_web_get(self, endpoint):
-                raise RuntimeError(self.error)
-
-        self.assertIsNone(LookupManager("Zotero Web API GET failed: HTTP 404: Not Found").zotero_item("ABCD1234", strict=True))
+        client = Mock(spec=ZoteroClient)
+        items = ZoteroItems(Path(tempfile.gettempdir()), client)
+        client.zotero_web_get.side_effect = [
+            RuntimeError("Zotero Web API GET failed: HTTP 404: Not Found"),
+            RuntimeError("Zotero Web API GET failed: HTTP 503: unavailable"),
+            RuntimeError("Zotero Web API GET failed: HTTP 503: body mentions HTTP 404: elsewhere"),
+        ]
+        self.assertIsNone(items.zotero_item("ABCD1234", strict=True))
         with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
-            LookupManager("Zotero Web API GET failed: HTTP 503: unavailable").zotero_item("ABCD1234", strict=True)
+            items.zotero_item("ABCD1234", strict=True)
         with self.assertRaisesRegex(RuntimeError, "HTTP 503"):
-            LookupManager("Zotero Web API GET failed: HTTP 503: body mentions HTTP 404: elsewhere").zotero_item("ABCD1234", strict=True)
+            items.zotero_item("ABCD1234", strict=True)
 
     def test_manager_has_no_zotero_local_api(self):
-        self.assertFalse(hasattr(WikiSourceManager, "zotero"))
+        for cls in (WikiSourceManager, ZoteroItems, ZoteroClient):
+            self.assertFalse(hasattr(cls, "zotero"))
 
     def test_pdf_and_fulltext_use_zotero_web_api(self):
-        class RemoteManager(WikiSourceManager):
+        class RemoteClient(ZoteroClient):
             def zotero_web_get(self, endpoint):
                 if endpoint == "/items/PARENT01/children":
                     return [{"key": "ATTACH01", "data": {"itemType": "attachment", "contentType": "application/pdf", "title": "PDF"}}]
@@ -673,9 +664,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = RemoteManager({"wiki_root": str(root)})
-            attachment = manager.pdf("PARENT01")
-            path, count = manager.text("ATTACH01", "remote", dry_run=True)
+            items = ZoteroItems(root, RemoteClient({}))
+            attachment = items.pdf("PARENT01")
+            path, count = items.text("ATTACH01", "remote", dry_run=True)
 
             self.assertEqual(attachment["key"], "ATTACH01")
             self.assertEqual(path, "raw/remote-zotero-fulltext.txt")
@@ -1297,14 +1288,14 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertNotIn("--regex", manage_action.choices["query"]._option_string_actions)
         self.assertNotIn("index", manage_action.choices)
 
-    @patch("researcher.summarize.summarizer.WikiSourceManager")
+    @patch("researcher.summarize.summarizer.ZoteroItems")
     @patch("researcher.summarize.summarizer.Summarizer._call_deepseek")
-    def test_summarize_returns_zotero_bibliography_and_deepseek_json(self, call_deepseek, manager_class):
+    def test_summarize_returns_zotero_bibliography_and_deepseek_json(self, call_deepseek, items_class):
         from researcher.summarize import Summarizer
 
-        manager = manager_class.return_value
-        manager.wiki_root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        manager.zotero_item.return_value = {
+        items = items_class.return_value
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        items.zotero_item.return_value = {
             "key": "ABCD1234",
             "citekey": "zhang2026memory",
             "identifiers": {"doi": "10.1000/demo", "isbn": "9787300000000"},
@@ -1318,13 +1309,13 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 "creators": [{"creatorType": "author", "firstName": "小明", "lastName": "张"}],
             },
         }
-        manager.pdf.return_value = {"key": "PDF12345", "title": "全文 PDF"}
+        items.pdf.return_value = {"key": "PDF12345", "title": "全文 PDF"}
         call_deepseek.return_value = {
             "one_sentence_summary": "网络使用与自传体记忆存在可检验的关联。",
             "key_points": ["研究聚焦网络使用。", "研究检验自传体记忆。"],
         }
 
-        result = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}}).summarize("abcd1234")
+        result = Summarizer({"wiki_root": root, "deepseek": {"api_key": "test-key", "model": "deepseek-flash"}}).summarize("abcd1234")
 
         self.assertTrue(result["success"])
         self.assertEqual(result["item_key"], "ABCD1234")
@@ -1342,13 +1333,13 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertEqual(len(result["key_points"]), 2)
         call_deepseek.assert_called_once()
 
-    @patch("researcher.summarize.summarizer.WikiSourceManager")
+    @patch("researcher.summarize.summarizer.ZoteroItems")
     @patch("researcher.summarize.summarizer.Summarizer._call_deepseek")
-    def test_summarize_rejects_unsupported_zotero_item_type(self, call_deepseek, manager_class):
+    def test_summarize_rejects_unsupported_zotero_item_type(self, call_deepseek, items_class):
         from researcher.summarize import Summarizer
 
-        manager = manager_class.return_value
-        manager.zotero_item.return_value = {
+        items = items_class.return_value
+        items.zotero_item.return_value = {
             "key": "ABCD1234",
             "data": {"title": "ACT-R software", "itemType": "blogPost", "abstractNote": "web page description"},
             "identifiers": {},
@@ -1359,5 +1350,5 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "unsupported-zotero-item-type")
         self.assertEqual(result["bibliography"]["zotero_item_type"], "blogPost")
-        manager.pdf.assert_not_called()
+        items.pdf.assert_not_called()
         call_deepseek.assert_not_called()

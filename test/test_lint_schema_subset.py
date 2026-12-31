@@ -122,10 +122,9 @@ class LintSchemaSubsetTests(unittest.TestCase):
         self.assertTrue(result["consistent"], result["issues"])
 
     def test_zotero_dataset_native_type_maps_to_dataset(self):
-        from researcher.manage.manager import WikiSourceManager
+        from researcher.extensions.zotero.items import item_kind
 
-        manager = WikiSourceManager({"wiki_root": str(self.root)})
-        self.assertEqual(manager.kind("dataset"), "dataset")
+        self.assertEqual(item_kind("dataset"), "dataset")
 
     def test_link_existence_without_target_content_check(self):
         valid = "title: Example\npageType: entity\nid: entity.example\ncreatedAt: 2026-10-18T10:00:00+08:00\nupdatedAt: 2026-10-18T10:00:00+08:00\nentityType: person"
