@@ -13,7 +13,8 @@ from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 from researcher._settings import DEFAULTS
 from researcher.configuration import config
-from researcher.manage import WikiSourceManager
+from researcher.extensions.zotero.client import ZoteroClient
+from researcher.extensions.zotero.items import ZoteroItems
 from researcher.paths import wiki_files, wiki_path, wiki_root
 from researcher.reading import layout, pdf, quality
 from researcher.reading.abstract import pdf_text_abstract, select_pdf_page_abstract
@@ -1248,18 +1249,18 @@ class Summarizer:
 
     def _bound_source_abstract(
         self,
-        manager: WikiSourceManager,
         item_key: str,
         allow_unlabelled: bool = True,
     ) -> dict[str, str | None] | None:
+        root = self.sources_dir.parent
         matches = [
-            source for source in list_sources(manager.wiki_root)
+            source for source in list_sources(root)
             if str(source.get("zotero_item_key") or "").upper() == item_key.upper()
         ]
         if len(matches) != 1:
             return None
 
-        source_path = wiki_path(manager.wiki_root, manager.sources_dir / matches[0]["file"], "sources", suffixes={".md"})
+        source_path = wiki_path(root, self.sources_dir / matches[0]["file"], "sources", suffixes={".md"})
         metadata, _ = frontmatter(source_path.read_text(encoding="utf-8"))
         title_candidates = [metadata.get("title"), matches[0].get("title")]
         aliases = metadata.get("aliases") or []
@@ -1272,7 +1273,6 @@ class Summarizer:
         if not raw_path or suffix not in {".pdf", ".txt", ".xml", ".nxml", ".jats"}:
             return None
 
-        root = manager.wiki_root
         if not self._valid_raw_path(raw_path):
             return None
         source_file = wiki_path(root, raw_path, "raw")
@@ -1461,8 +1461,9 @@ class Summarizer:
         if not requested_key:
             return {"success": False, "action": "summarize", "error": "Zotero item key is required"}
 
-        manager = WikiSourceManager(self.cfg)
-        item = manager.zotero_item(requested_key)
+        client = ZoteroClient(self.cfg.get("manage", self.cfg).get("zotero", {}))
+        items = ZoteroItems(self.sources_dir.parent, client)
+        item = items.zotero_item(requested_key)
         if not item:
             return {
                 "success": False,
@@ -1482,7 +1483,7 @@ class Summarizer:
                 "error": f"unsupported Zotero item type for academic source summary: {item_type}",
                 "errors": [{"code": "unsupported-zotero-item-type", "message": "该 Zotero 原生类型不支持生成学术 source 摘要"}],
             }
-        attachment = manager.pdf(item["key"])
+        attachment = items.pdf(item["key"])
         argument_abstract = quality.normalize_abstract(abstract)
         raw_zotero_abstract = (item.get("data") or {}).get("abstractNote")
         zotero_abstract_missing_sentinel = quality.is_abstract_sentinel(raw_zotero_abstract)
@@ -1506,7 +1507,6 @@ class Summarizer:
             or zotero_abstract_non_substantive or zotero_abstract_brief
         ):
             source_evidence = self._bound_source_abstract(
-                manager,
                 item["key"],
                 allow_unlabelled=True,
             )

@@ -99,12 +99,7 @@ class SummarizerXmlAbstractTests(unittest.TestCase):
                 "---\n",
                 encoding="utf-8",
             )
-            manager = SimpleNamespace(
-                wiki_root=root,
-                sources_dir=sources,
-            )
-
-            result = Summarizer({})._bound_source_abstract(manager, "ABCDEFGH")
+            result = Summarizer({"wiki_root": directory})._bound_source_abstract("ABCDEFGH")
 
         self.assertEqual(result["abstract"], ABSTRACT)
         self.assertEqual(result["path"], "raw/papers/article.xml")
@@ -142,14 +137,9 @@ class SummarizerXmlAbstractTests(unittest.TestCase):
                     "abstractNote": "",
                 },
             }
-            manager = SimpleNamespace(
-                wiki_root=root,
-                sources_dir=sources,
-                zotero_item=lambda key: item,
-                pdf=lambda key: None,
-            )
-            summarizer = Summarizer({})
-            with patch("researcher.summarize.summarizer.WikiSourceManager", return_value=manager):
+            items = SimpleNamespace(zotero_item=lambda key: item, pdf=lambda key: None)
+            summarizer = Summarizer({"wiki_root": directory})
+            with patch("researcher.summarize.summarizer.ZoteroItems", return_value=items):
                 with patch.object(
                     summarizer,
                     "_call_deepseek",

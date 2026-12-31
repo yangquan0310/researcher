@@ -136,10 +136,12 @@ def cmd_manage(args, cfg):
             sources = query.filter_sources(root, conditions)
         return {"success": True, "count": len(sources), "sources": sources}
 
-    from researcher.manage import WikiSourceManager
-    m = WikiSourceManager(cfg)
     if args.manage_cmd == "add":
-        return m.add(
+        from researcher.extensions.zotero.client import ZoteroClient
+        from researcher.extensions.zotero.items import ZoteroItems
+
+        client = ZoteroClient(cfg.get("manage", cfg).get("zotero", {}))
+        return ZoteroItems(wiki_root(cfg), client).add(
             item_key=args.item_key,
             slug=args.slug,
             title=args.title,
@@ -147,22 +149,6 @@ def cmd_manage(args, cfg):
             fulltext=not args.no_fulltext,
             overwrite=args.overwrite,
             dry_run=args.dry_run,
-        )
-    if args.manage_cmd == "pull":
-        return m.pull(
-            source_file=args.source_file,
-            item_key=args.item_key,
-            dry_run=args.dry_run or not args.yes,
-            yes=args.yes,
-        )
-    if args.manage_cmd == "push":
-        return m.push(
-            source_file=args.source_file,
-            item_key=args.item_key,
-            yes=args.yes,
-            dry_run=args.dry_run or not args.yes,
-            clear_fields=args.clear_field,
-            replace_issn=args.replace_issn,
         )
     if args.manage_cmd == "upload":
         from researcher.manage.attachments import AttachmentManager
@@ -188,6 +174,25 @@ def cmd_manage(args, cfg):
     if args.manage_cmd == "summarize":
         from researcher.summarize import Summarizer
         return Summarizer(cfg).summarize(args.item_key, abstract=args.abstract)
+
+    from researcher.manage import WikiSourceManager
+    m = WikiSourceManager(cfg)
+    if args.manage_cmd == "pull":
+        return m.pull(
+            source_file=args.source_file,
+            item_key=args.item_key,
+            dry_run=args.dry_run or not args.yes,
+            yes=args.yes,
+        )
+    if args.manage_cmd == "push":
+        return m.push(
+            source_file=args.source_file,
+            item_key=args.item_key,
+            yes=args.yes,
+            dry_run=args.dry_run or not args.yes,
+            clear_fields=args.clear_field,
+            replace_issn=args.replace_issn,
+        )
     from researcher.manage.interoperability import InteroperabilityManager
     interoperability = InteroperabilityManager(m)
     if args.manage_cmd == "audit":

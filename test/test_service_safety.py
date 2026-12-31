@@ -16,6 +16,8 @@ import pytest
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
+from researcher.extensions.zotero.client import ZoteroClient
+from researcher.extensions.zotero.items import ZoteroItems
 from researcher.manage.attachments import AttachmentManager, _OriginScopedRefererRedirectHandler
 from researcher.manage.interoperability import InteroperabilityManager
 from researcher.manage.manager import WikiSourceManager
@@ -101,18 +103,18 @@ def test_private_opener_rejects_redirects_and_http():
 ])
 def test_zotero_rejects_untrusted_destination_and_missing_credentials(cfg, changes):
     cfg["zotero"].update(changes)
-    manager = WikiSourceManager(cfg)
-    with patch("researcher.manage.manager.open_service") as request:
+    client = ZoteroClient(cfg["zotero"])
+    with patch("researcher.extensions.zotero.client.open_service") as request:
         with pytest.raises(ServiceConfigurationError):
-            manager.zotero_item("ABCDEFGH")
+            ZoteroItems(wiki_root(cfg), client).zotero_item("ABCDEFGH")
         with pytest.raises(ServiceConfigurationError):
-            manager.zotero_web_get_root("/itemTypes")
+            client.zotero_web_get_root("/itemTypes")
         request.assert_not_called()
 
 
 def test_private_response_never_echoed(cfg):
     cases = [
-        ("researcher.manage.manager", lambda: WikiSourceManager(cfg).zotero_web_get("/items")),
+        ("researcher.extensions.zotero.client", lambda: ZoteroClient(cfg["zotero"]).zotero_web_get("/items")),
         ("researcher.manage.attachments", lambda: AttachmentManager(cfg)._webdav_get("demo.zip")),
         ("researcher.summarize.summarizer", lambda: Summarizer._deepseek_completion("https://service.example", "fake", 10, {})),
     ]
@@ -168,7 +170,7 @@ def test_reject_ambiguous_names(cfg, name):
 
 def test_reports_and_source_previews_reject_other_directories_before_request(cfg):
     manager = WikiSourceManager(cfg)
-    with patch("researcher.manage.manager.open_service") as request:
+    with patch("researcher.extensions.zotero.client.open_service") as request:
         assert not InteroperabilityManager(manager).audit(report="sources/wrong.md")["success"]
         assert not manager.pull(source_file="reports/wrong.md")["success"]
         assert not manager.push(source_file="../wrong.md")["success"]
@@ -218,7 +220,7 @@ def test_raw_reference_and_markdown_links(cfg, tmp_path):
     for link in ("../../outside.txt", "..%2F..%2Foutside.txt", "../raw/file.txt", "file:///outside.txt"):
         assert not validation._link_target_exists(manager.wiki_root, "sources/page.md", link, set(), wikilink=False)
     with pytest.raises(ValueError, match="硬链接"):
-        Summarizer(cfg)._bound_source_abstract(manager, "ABCDEFGH")
+        Summarizer(cfg)._bound_source_abstract("ABCDEFGH")
 
 
 def test_validate_checks_root_and_comparison_wiki(cfg, tmp_path):

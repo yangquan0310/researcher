@@ -18,8 +18,9 @@ from pathlib import Path
 
 from researcher._settings import DEFAULTS
 from researcher.configuration import config
+from researcher.extensions.zotero.client import zotero_base
 from researcher.paths import local_input, wiki_path, wiki_root
-from researcher.transport import NoRedirect, https_url, open_service, public_url, zotero_base
+from researcher.transport import NoRedirect, https_url, open_service, public_url
 
 
 # 限制压缩包与展开文件各自的最大体积，避免一次读入过量的用户数据。

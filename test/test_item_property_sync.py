@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
+from researcher.extensions.zotero.client import ZoteroClient
 from researcher.manage.manager import WikiSourceManager
 from researcher.wiki.frontmatter import frontmatter
 
@@ -18,6 +19,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.manager = WikiSourceManager({"wiki_root": str(self.root)})
+        self.client = self.manager.zotero_items.client
         self.source = self.root / "sources" / "example.md"
         self.source.parent.mkdir(parents=True)
         self.source.write_text(
@@ -31,22 +33,19 @@ class ItemPropertySyncTests(unittest.TestCase):
             "key": "ABCDEFGH", "version": 3,
             "data": {"key": "ABCDEFGH", "itemType": "journalArticle", "title": "New title", "publicationTitle": "Journal of Examples", "DOI": "10.1234/new", "PMID": "", "ISSN": "", "url": "", "volume": "", "issue": "", "pages": "", "version": 3, "tags": []},
         }
-        self.manager.zotero_web_get = Mock(return_value=self.item)
-        self.manager.zotero_web_get_root = Mock(return_value=[])
-        self.manager.zotero_web_put = Mock(return_value={})
-        self.manager.zotero_web_patch = Mock(return_value={})
+        self.client.zotero_web_get = Mock(return_value=self.item)
+        self.client.zotero_web_get_root = Mock(return_value=[])
+        self.client.zotero_web_put = Mock(return_value={})
+        self.client.zotero_web_patch = Mock(return_value={})
 
     def test_zotero_web_patch_uses_version_guard_and_patch_method(self):
-        manager = WikiSourceManager({
-            "wiki_root": str(self.root),
-            "zotero": {"library_id": "123", "api_key": "test-key"},
-        })
+        client = ZoteroClient({"library_id": "123", "api_key": "test-key"})
         response = Mock()
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=False)
         response.read.return_value = b""
-        with patch("researcher.manage.manager.open_service", return_value=response) as urlopen:
-            result = manager.zotero_web_patch("/items/ABCDEFGH", {"volume": ""}, version=3)
+        with patch("researcher.extensions.zotero.client.open_service", return_value=response) as urlopen:
+            result = client.zotero_web_patch("/items/ABCDEFGH", {"volume": ""}, version=3)
 
         request = urlopen.call_args.args[0]
         self.assertEqual(request.get_method(), "PATCH")
@@ -55,16 +54,13 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertEqual(result, {})
 
     def test_zotero_root_schema_request_uses_api_root(self):
-        manager = WikiSourceManager({
-            "wiki_root": str(self.root),
-            "zotero": {"library_id": "123", "api_key": "test-key", "web_api_url": "https://api.zotero.org"},
-        })
+        client = ZoteroClient({"library_id": "123", "api_key": "test-key", "web_api_url": "https://api.zotero.org"})
         response = Mock()
         response.__enter__ = Mock(return_value=response)
         response.__exit__ = Mock(return_value=False)
         response.read.return_value = b'[{"field":"proceedingsTitle"}]'
-        with patch("researcher.manage.manager.open_service", return_value=response) as urlopen:
-            fields = manager.zotero_web_get_root("/itemTypeFields?itemType=conferencePaper")
+        with patch("researcher.extensions.zotero.client.open_service", return_value=response) as urlopen:
+            fields = client.zotero_web_get_root("/itemTypeFields?itemType=conferencePaper")
 
         request = urlopen.call_args.args[0]
         self.assertEqual(request.full_url, "https://api.zotero.org/itemTypeFields?itemType=conferencePaper")
@@ -290,7 +286,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             "itemType": "book", "creators": [], "title": "Old title",
             "publicationTitle": "Old Journal", "DOI": "10.1234/old",
         })
-        self.manager.zotero_web_get_root.return_value = [{"creatorType": "author"}, {"creatorType": "editor"}]
+        self.client.zotero_web_get_root.return_value = [{"creatorType": "author"}, {"creatorType": "editor"}]
         self.source.write_text(
             self.source.read_text(encoding="utf-8").replace(
                 "zotero_type: review", "zotero_type: book\nzotero_creators: " + json.dumps(creators)
@@ -302,7 +298,7 @@ class ItemPropertySyncTests(unittest.TestCase):
 
         self.assertTrue(result["success"], result)
         self.assertEqual(result["items"][0]["changes"]["creators"]["after"], creators)
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_push_writes_creators_with_version_guard_and_readback(self):
         creators = [{"creatorType": "editor", "firstName": "Jerome R.", "lastName": "Busemeyer"}]
@@ -310,7 +306,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             "itemType": "book", "creators": [], "title": "Old title",
             "publicationTitle": "Old Journal", "DOI": "10.1234/old",
         })
-        self.manager.zotero_web_get_root.return_value = [{"creatorType": "editor"}]
+        self.client.zotero_web_get_root.return_value = [{"creatorType": "editor"}]
         self.source.write_text(
             self.source.read_text(encoding="utf-8").replace(
                 "zotero_type: review", "zotero_type: book\nzotero_creators: " + json.dumps(creators)
@@ -318,12 +314,12 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
         updated = {**self.item, "version": 4, "data": {**self.item["data"], "creators": creators, "version": 4}}
-        self.manager.zotero_web_get.side_effect = [self.item, updated]
+        self.client.zotero_web_get.side_effect = [self.item, updated]
 
         result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
 
         self.assertTrue(result["success"], result)
-        args, kwargs = self.manager.zotero_web_patch.call_args
+        args, kwargs = self.client.zotero_web_patch.call_args
         self.assertEqual(args[1], {"creators": creators})
         self.assertEqual(kwargs["version"], 3)
 
@@ -334,7 +330,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             "itemType": "journalArticle", "creators": [], "title": "Old title",
             "publicationTitle": "Old Journal", "DOI": "10.1234/old",
         })
-        self.manager.zotero_web_get_root.return_value = [{"creatorType": "author"}]
+        self.client.zotero_web_get_root.return_value = [{"creatorType": "author"}]
         self.source.write_text(
             self.source.read_text(encoding="utf-8").replace(
                 "zotero_type: review", "zotero_type: review\nzotero_creators: " + json.dumps(source_creators, ensure_ascii=False)
@@ -342,17 +338,17 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
         updated = {**self.item, "version": 4, "data": {**self.item["data"], "creators": api_creators, "version": 4}}
-        self.manager.zotero_web_get.side_effect = [self.item, updated]
+        self.client.zotero_web_get.side_effect = [self.item, updated]
 
         result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
 
         self.assertTrue(result["success"], result)
         self.assertEqual(result["items"][0]["changes"]["creators"]["after"], api_creators)
-        self.assertEqual(self.manager.zotero_web_patch.call_args.args[1], {"creators": api_creators})
+        self.assertEqual(self.client.zotero_web_patch.call_args.args[1], {"creators": api_creators})
 
     def test_push_treats_single_field_last_name_as_zotero_name(self):
         api_creators = [{"creatorType": "author", "name": "章鹏程"}]
-        self.manager.zotero_web_get_root.return_value = [{"creatorType": "author"}]
+        self.client.zotero_web_get_root.return_value = [{"creatorType": "author"}]
         self.item["data"].update({
             "creators": api_creators,
             "title": "New title",
@@ -380,7 +376,7 @@ class ItemPropertySyncTests(unittest.TestCase):
 
     def test_push_rejects_creator_type_not_allowed_for_item_type(self):
         self.item["data"].update({"itemType": "book", "creators": []})
-        self.manager.zotero_web_get_root.return_value = [{"creatorType": "author"}]
+        self.client.zotero_web_get_root.return_value = [{"creatorType": "author"}]
         self.source.write_text(
             self.source.read_text(encoding="utf-8").replace(
                 "zotero_type: review", "zotero_type: book\nzotero_creators: [{creatorType: editor, name: Editor, fieldMode: 1}]"
@@ -392,7 +388,7 @@ class ItemPropertySyncTests(unittest.TestCase):
 
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "unsupported-zotero-creator-type")
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_pull_rejects_non_numeric_pubmed_id(self):
         original = self.source.read_text(encoding="utf-8")
@@ -414,7 +410,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertEqual(meta["zotero_type"], "review")
         self.assertEqual(meta["raw_path"], "raw/papers/example.pdf")
         self.assertIn("保持正文不变。", body)
-        self.manager.zotero_web_put.assert_not_called()
+        self.client.zotero_web_put.assert_not_called()
 
     def test_pull_reports_consistent_when_no_fields_need_alignment(self):
         text = self.source.read_text(encoding="utf-8")
@@ -473,7 +469,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertEqual(result["items"][0]["changes"]["title"]["after"], "Old title")
         self.assertEqual(result["items"][0]["changes"]["publicationTitle"]["after"], "Old Journal")
         self.assertEqual(result["items"][0]["changes"]["DOI"]["after"], "10.1234/old")
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_push_previews_zotero_date_without_inference(self):
         self.item["data"]["date"] = "2021"
@@ -488,7 +484,7 @@ class ItemPropertySyncTests(unittest.TestCase):
 
         self.assertTrue(result["success"])
         self.assertEqual(result["items"][0]["changes"]["date"]["after"], "2020-05")
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_push_previews_declared_thesis_fields(self):
         self.item["data"].update({"itemType": "thesis", "university": "旧学校", "thesisType": "硕士"})
@@ -505,7 +501,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         changes = result["items"][0]["changes"]
         self.assertEqual(changes["university"]["after"], "华中师范大学")
         self.assertEqual(changes["thesisType"]["after"], "博士")
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_push_writes_zotero_date_with_version_guard_and_readback(self):
         self.item["data"].update({"title": "Old title", "publicationTitle": "Old Journal", "DOI": "10.1234/old", "date": "2021"})
@@ -516,13 +512,13 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
         updated = {**self.item, "version": 4, "data": {**self.item["data"], "date": "2020-05", "version": 4}}
-        self.manager.zotero_web_get.side_effect = [self.item, updated]
+        self.client.zotero_web_get.side_effect = [self.item, updated]
 
         result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
 
         self.assertTrue(result["success"], result)
         self.assertTrue(result["stats"]["written"])
-        args, kwargs = self.manager.zotero_web_patch.call_args
+        args, kwargs = self.client.zotero_web_patch.call_args
         self.assertEqual(args[1], {"date": "2020-05"})
         self.assertEqual(kwargs["version"], 3)
 
@@ -536,7 +532,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         )
         self.source.write_text(text, encoding="utf-8")
         self.item["data"].update({"publicationTitle": "Journal of Examples", "pages": "430-432"})
-        self.manager.zotero_web_get_root.side_effect = [
+        self.client.zotero_web_get_root.side_effect = [
             [{"field": field} for field in ("title", "abstractNote", "proceedingsTitle", "conferenceName", "publisher", "place", "date", "eventPlace", "pages", "DOI", "ISBN", "url", "ISSN")],
             [{"field": field} for field in ("title", "abstractNote", "publicationTitle", "volume", "issue", "pages", "DOI", "ISBN", "url", "ISSN")],
         ]
@@ -550,7 +546,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertEqual(changes["conferenceName"]["after"], "Example Conference")
         self.assertEqual(changes["eventPlace"]["after"], "Enna, Italy")
         self.assertNotIn("publicationTitle", changes)
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_push_migrates_journal_article_to_book_section_and_preserves_creators(self):
         creators = [
@@ -576,7 +572,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             "volume": "532",
             "issue": "1",
         })
-        self.manager.zotero_web_get_root.side_effect = [
+        self.client.zotero_web_get_root.side_effect = [
             [{"field": field} for field in ("title", "bookTitle", "DOI", "ISBN", "publisher", "pages", "url", "date", "edition")],
             [{"field": field} for field in ("title", "publicationTitle", "volume", "issue", "DOI", "ISBN", "url", "pages")],
             [{"creatorType": role} for role in ("author", "editor")],
@@ -595,7 +591,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertEqual(changes["creators"]["after"], creators)
         self.assertNotIn("publicationTitle", changes)
         self.assertEqual(result["items"][0]["clear_fields"], ["zotero_volume", "zotero_issue"])
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_push_writes_native_type_change_with_version_guard_and_readback(self):
         text = self.source.read_text(encoding="utf-8").replace(
@@ -610,14 +606,14 @@ class ItemPropertySyncTests(unittest.TestCase):
         old_fields = [{"field": field} for field in ("title", "abstractNote", "publicationTitle", "volume", "issue", "pages", "DOI", "ISBN", "url", "ISSN")]
         updated_data = {**self.item["data"], "title": "Old title", "DOI": "10.1234/old", "itemType": "conferencePaper", "proceedingsTitle": "Journal of Examples", "conferenceName": "Example Conference", "eventPlace": "Enna, Italy", "version": 4}
         updated = {"key": "ABCDEFGH", "version": 4, "data": updated_data}
-        self.manager.zotero_web_get.side_effect = [self.item, updated]
-        self.manager.zotero_web_get_root.side_effect = [target_fields, old_fields]
+        self.client.zotero_web_get.side_effect = [self.item, updated]
+        self.client.zotero_web_get_root.side_effect = [target_fields, old_fields]
 
         result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
 
         self.assertTrue(result["success"], result)
         self.assertTrue(result["stats"]["written"])
-        args, kwargs = self.manager.zotero_web_patch.call_args
+        args, kwargs = self.client.zotero_web_patch.call_args
         self.assertEqual(args[1]["itemType"], "conferencePaper")
         self.assertEqual(args[1]["proceedingsTitle"], "Journal of Examples")
         self.assertEqual(kwargs["version"], 3)
@@ -630,7 +626,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         )
         self.source.write_text(text, encoding="utf-8")
         self.item["data"].update({"publicationTitle": "Journal of Examples", "issue": "2"})
-        self.manager.zotero_web_get_root.side_effect = [
+        self.client.zotero_web_get_root.side_effect = [
             [{"field": field} for field in ("title", "proceedingsTitle", "conferenceName", "publisher", "place", "date", "eventPlace", "pages", "DOI", "ISBN", "url", "ISSN")],
             [{"field": field} for field in ("title", "publicationTitle", "issue", "pages", "DOI", "ISBN", "url", "ISSN")],
         ]
@@ -640,7 +636,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "item-type-field-loss")
         self.assertIn("issue", [row["field"] for row in result["conflicts"]])
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_push_previews_pubmed_id(self):
         text = self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_pmid: 9248053\nzotero_doi:")
@@ -648,18 +644,18 @@ class ItemPropertySyncTests(unittest.TestCase):
         result = self.manager.push(source_file="sources/example.md")
         self.assertTrue(result["success"])
         self.assertEqual(result["items"][0]["changes"]["PMID"]["after"], "9248053")
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_push_writes_pubmed_id_with_version_guard_and_readback(self):
         text = self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_pmid: 9248053\nzotero_doi:")
         self.source.write_text(text, encoding="utf-8")
         self.item["data"].update({"title": "Old title", "publicationTitle": "Old Journal", "DOI": "10.1234/old"})
         updated = {**self.item, "version": 4, "data": {**self.item["data"], "PMID": "9248053", "version": 4}}
-        self.manager.zotero_web_get.side_effect = [self.item, updated]
+        self.client.zotero_web_get.side_effect = [self.item, updated]
         result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
         self.assertTrue(result["success"])
         self.assertTrue(result["stats"]["written"])
-        args, kwargs = self.manager.zotero_web_patch.call_args
+        args, kwargs = self.client.zotero_web_patch.call_args
         self.assertEqual(args[1], {"PMID": "9248053"})
         self.assertEqual(kwargs["version"], 3)
 
@@ -669,7 +665,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "invalid-pmid")
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_push_previews_explicit_field_clear(self):
         self.item["data"]["volume"] = "5"
@@ -678,7 +674,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertTrue(result["dry_run"])
         self.assertEqual(result["items"][0]["clear_fields"], ["zotero_volume"])
         self.assertEqual(result["items"][0]["changes"]["volume"], {"before": "5", "after": None, "source_field": "zotero_volume"})
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_push_clears_explicit_field_and_verifies_readback(self):
         self.source.write_text(self.source.read_text(encoding="utf-8").replace("zotero_publication_title: Old Journal", "zotero_publication_title: Journal of Examples"), encoding="utf-8")
@@ -686,11 +682,11 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.item["data"]["title"] = "Old title"
         self.item["data"]["DOI"] = "10.1234/old"
         updated = {**self.item, "version": 4, "data": {**self.item["data"], "version": 4, "volume": ""}}
-        self.manager.zotero_web_get.side_effect = [self.item, updated]
+        self.client.zotero_web_get.side_effect = [self.item, updated]
         result = self.manager.push(source_file="sources/example.md", clear_fields=["zotero_volume"], yes=True, dry_run=False)
         self.assertTrue(result["success"])
         self.assertTrue(result["stats"]["written"])
-        args, kwargs = self.manager.zotero_web_patch.call_args
+        args, kwargs = self.client.zotero_web_patch.call_args
         self.assertEqual(args[1], {"volume": ""})
         self.assertEqual(kwargs["version"], 3)
 
@@ -702,7 +698,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             "abstractNote": "Misfiled author biography",
         })
         updated = {**self.item, "version": 4, "data": {**self.item["data"], "version": 4, "abstractNote": ""}}
-        self.manager.zotero_web_get.side_effect = [self.item, updated]
+        self.client.zotero_web_get.side_effect = [self.item, updated]
 
         result = self.manager.push(
             source_file="sources/example.md",
@@ -713,7 +709,7 @@ class ItemPropertySyncTests(unittest.TestCase):
 
         self.assertTrue(result["success"], result)
         self.assertTrue(result["stats"]["written"])
-        args, kwargs = self.manager.zotero_web_patch.call_args
+        args, kwargs = self.client.zotero_web_patch.call_args
         self.assertEqual(args[1], {"abstractNote": ""})
         self.assertEqual(kwargs["version"], 3)
 
@@ -722,21 +718,21 @@ class ItemPropertySyncTests(unittest.TestCase):
         result = self.manager.push(source_file="sources/example.md", clear_fields=["zotero_volume"])
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "clear-field-not-empty-in-source")
-        self.manager.zotero_web_get.assert_not_called()
+        self.client.zotero_web_get.assert_not_called()
 
     def test_push_rejects_unmapped_clear_field(self):
         result = self.manager.push(source_file="sources/example.md", clear_fields=["zotero_item_key"])
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "unsupported-clear-field")
-        self.manager.zotero_web_get.assert_not_called()
+        self.client.zotero_web_get.assert_not_called()
 
     def test_push_uses_version_and_verifies_readback(self):
         updated = {**self.item, "version": 4, "data": {**self.item["data"], "title": "Old title", "publicationTitle": "Old Journal", "DOI": "10.1234/old", "version": 4}}
-        self.manager.zotero_web_get.side_effect = [self.item, updated]
+        self.client.zotero_web_get.side_effect = [self.item, updated]
         result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
         self.assertTrue(result["success"])
         self.assertTrue(result["stats"]["written"])
-        args, kwargs = self.manager.zotero_web_patch.call_args
+        args, kwargs = self.client.zotero_web_patch.call_args
         self.assertEqual(args[0], "/items/ABCDEFGH")
         self.assertEqual(args[1]["title"], "Old title")
         self.assertEqual(args[1]["publicationTitle"], "Old Journal")
@@ -749,14 +745,14 @@ class ItemPropertySyncTests(unittest.TestCase):
         result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "source-binding-not-unique")
-        self.manager.zotero_web_get.assert_not_called()
+        self.client.zotero_web_get.assert_not_called()
 
     def test_push_rejects_unsupported_item_field(self):
         del self.item["data"]["DOI"]
         result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "unsupported-zotero-fields")
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_note_item_cannot_be_used_for_property_sync(self):
         self.item["data"]["itemType"] = "note"
@@ -769,7 +765,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         result = self.manager.push(item_key="ABCDEFGH", yes=True, dry_run=False)
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "invalid-zotero-item")
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_pull_rejects_invalid_remote_doi(self):
         self.item["data"]["DOI"] = "not-a-doi"
@@ -803,7 +799,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         result = self.manager.push(item_key="ABCDEFGH")
         self.assertTrue(result["success"])
         self.assertNotIn("ISSN", result["items"][0]["changes"])
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_push_blocks_loss_of_multivalue_issn(self):
         self.source.write_text(self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_issn: 9999-9999\nzotero_doi:"), encoding="utf-8")
@@ -811,7 +807,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         result = self.manager.push(item_key="ABCDEFGH", yes=True, dry_run=False)
         self.assertFalse(result["success"])
         self.assertEqual(result["conflicts"][0]["issue"], "multivalue-issn-loss")
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_push_replaces_verified_multivalue_issn_only_with_explicit_flag(self):
         self.source.write_text(
@@ -828,7 +824,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertEqual(
             preview["items"][0]["changes"]["ISSN"]["after"], "0965-8211; 1464-0687"
         )
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_push_explicitly_replaces_duplicate_identical_issn_values(self):
         self.source.write_text(
@@ -845,7 +841,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertEqual(
             preview["items"][0]["changes"]["ISSN"]["after"], "2640-7922"
         )
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
     def test_push_does_not_replace_duplicate_issn_without_explicit_flag(self):
         self.source.write_text(
@@ -860,7 +856,7 @@ class ItemPropertySyncTests(unittest.TestCase):
 
         self.assertTrue(preview["success"])
         self.assertNotIn("ISSN", preview["items"][0]["changes"])
-        self.manager.zotero_web_patch.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
 
 
 if __name__ == "__main__":

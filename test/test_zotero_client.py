@@ -1,0 +1,111 @@
+"""离线核对 Zotero 请求、条目读写和普通笔记的确认条件。"""
+
+import io
+import json
+import os
+from pathlib import Path
+import sys
+from unittest.mock import Mock, patch
+
+import pytest
+
+sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
+
+
+def test_strict_lookup_only_treats_404_as_absent(tmp_path):
+    from researcher.extensions.zotero.items import ZoteroItems
+
+    client = Mock()
+    items = ZoteroItems(tmp_path, client)
+    client.zotero_web_get.side_effect = RuntimeError("Zotero Web API GET failed: HTTP 404: missing")
+    assert items.zotero_item("ABCD1234", strict=True) is None
+    client.zotero_web_get.side_effect = RuntimeError("unavailable")
+    with pytest.raises(RuntimeError, match="unavailable"):
+        items.zotero_item("ABCD1234", strict=True)
+
+
+def test_inventory_counts_children_and_advances_by_raw_page_size(tmp_path):
+    from researcher.extensions.zotero.client import ZoteroClient
+    from researcher.extensions.zotero.items import ZoteroItems
+
+    client = ZoteroClient({"api_key": "fake", "library_type": "groups", "library_id": "123"})
+    pages = [
+        [{"key": "ABCD1234", "data": {"itemType": "book"}}, {"itemType": "note"}],
+        [{"itemType": "annotation"}, {"itemType": "attachment"}, {"itemType": "book", "deleted": 1}],
+    ]
+    responses = []
+    for page in pages:
+        response = io.BytesIO(json.dumps(page).encode())
+        response.headers = {"Total-Results": "5"}
+        responses.append(response)
+    with patch("researcher.extensions.zotero.client.open_service", side_effect=responses) as request:
+        records, snapshot = ZoteroItems(tmp_path, client).zotero_inventory()
+
+    assert [call.args[0].full_url for call in request.call_args_list] == [
+        f"https://api.zotero.org/groups/123/items/top?limit=100&start={offset}" for offset in (0, 2)
+    ]
+    assert [record["key"] for record in records] == ["ABCD1234"]
+    assert snapshot == {
+        "zotero_access": "web", "zotero_total": 1, "zotero_api_total": 5,
+        "zotero_excluded": {"attachment": 1, "note": 1, "annotation": 1, "deleted": 1},
+        "collection_key": None,
+    }
+
+
+def test_note_preview_then_create_and_update_use_remote_version(tmp_path):
+    from researcher.extensions.zotero.client import ZoteroClient
+    from researcher.extensions.zotero.notes import ZoteroNotes
+    from researcher.wiki.frontmatter import frontmatter
+
+    client = ZoteroClient({})
+    client.zotero_web_post = Mock(return_value={"successful": {"0": {"key": "NOTE1234", "version": 7}}})
+    client.zotero_web_put = Mock(return_value={})
+    client.zotero_web_get = Mock(side_effect=[
+        {"version": version, "data": {"itemType": "note"}} for version in (7, 8, 9)
+    ])
+    notes = ZoteroNotes(tmp_path, client)
+    page = tmp_path / "syntheses" / "demo.md"
+    page.parent.mkdir()
+    before = "---\ntitle: A & B\nzotero_parent_key: ABCD1234\n---\n\n- **例子**\n"
+    page.write_text(before, encoding="utf-8")
+    plan = notes.push_note("syntheses/demo.md")["planned"]
+    assert plan["requires_yes"] and plan["action"] == "create"
+    assert "<h1>A &amp; B</h1>" in plan["html_preview"]
+    assert "<li><strong>例子</strong></li>" in plan["html_preview"]
+    client.zotero_web_post.assert_not_called()
+    assert page.read_text(encoding="utf-8") == before
+    assert notes.push_note("syntheses/demo.md", yes=True)["zotero_note_version"] == 7
+    client.zotero_web_post.assert_called_once_with(
+        "/items", [{"itemType": "note", "parentItem": "ABCD1234", "note": plan["html_preview"]}]
+    )
+    assert notes.push_note("syntheses/demo.md", yes=True)["zotero_note_version"] == 9
+    client.zotero_web_put.assert_called_once_with(
+        "/items/NOTE1234", {"itemType": "note", "parentItem": "ABCD1234", "note": plan["html_preview"]}, version=8
+    )
+    meta, body = frontmatter(page.read_text(encoding="utf-8"))
+    assert meta["zotero_note_key"] == "NOTE1234" and meta["zotero_note_version"] == 9
+    assert body.strip() == "- **例子**"
+
+
+def test_add_preserves_preview_and_overwrite_semantics(tmp_path):
+    from researcher.extensions.zotero.items import ZoteroItems
+
+    client = Mock()
+    item = {"key": "ABCD1234", "data": {"itemType": "book", "title": "Sample"}}
+    attachment = {"key": "ATTACH01", "data": {"itemType": "attachment", "contentType": "application/pdf"}}
+    client.zotero_web_get.side_effect = [
+        item, [attachment], {"content": "原文"}, item, [attachment], {"content": "原文"}, item, item, [],
+    ]
+    items = ZoteroItems(tmp_path, client)
+    plan = items.add("ABCD1234", slug="example", dry_run=True)
+    assert plan["success"] and plan["dry_run"] and plan["fulltext_chars"] == 2
+    assert not list(tmp_path.iterdir())
+    written = items.add("ABCD1234", slug="example")
+    assert written == {**plan, "dry_run": False}
+    page = tmp_path / "sources" / "example.md"
+    assert "zotero_item_key: ABCD1234" in page.read_text(encoding="utf-8")
+    assert (tmp_path / written["raw_path"]).read_text(encoding="utf-8") == "原文"
+    assert not items.add("ABCD1234", slug="example", title="Updated")["success"]
+    assert "Updated" not in page.read_text(encoding="utf-8")
+    assert items.add("ABCD1234", slug="example", title="Updated", overwrite=True)["success"]
+    assert 'title: "Updated"' in page.read_text(encoding="utf-8")

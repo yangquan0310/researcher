@@ -9,6 +9,9 @@ from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
+from researcher.extensions.zotero.client import ZoteroClient
+from researcher.extensions.zotero.items import ZoteroItems, item_kind
+from researcher.extensions.zotero.notes import ZoteroNotes
 from researcher.main import json_default
 from researcher.manage.manager import WikiSourceManager
 from researcher.manage.interoperability import InteroperabilityManager
@@ -302,8 +305,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "image_ocr": [],
         }
         generated = {"one_sentence_summary": "测试总结。", "key_points": ["关键点"]}
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(pdf, "extract_pdf", return_value=extracted), \
                 patch.object(summarizer, "_call_deepseek", return_value=generated):
             result = summarizer.summarize("ABCDEFGH")
@@ -353,8 +356,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "image_ocr": [],
         }
         generated = {"one_sentence_summary": "EM 通过交替步骤估计潜变量模型。", "key_points": ["交替执行期望与最大化步骤。"]}
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(pdf, "extract_pdf", return_value=extracted), \
                 patch.object(summarizer, "_call_deepseek", return_value=generated):
             result = summarizer.summarize("ABCDEFGH")
@@ -395,8 +398,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "identifiers": {"doi": "10.1234/example"},
         }
         generated = {"one_sentence_summary": "文章归纳两类阅读眼动指标。", "key_points": ["指标分为时间与空间维度。"]}
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(Summarizer, "_call_deepseek", return_value=generated):
             result = Summarizer(self.cfg).summarize("ABCDEFGH")
 
@@ -419,8 +422,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "zotero_item_key: ABCDEFGH\nraw_path: raw/papers/test.txt\n---\n",
             encoding="utf-8",
         )
-        manager = WikiSourceManager(self.cfg)
-        result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+        result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
 
         self.assertEqual(result["error_code"], "source-text-abstract-not-found")
         self.assertIsNone(result["abstract"])
@@ -445,11 +447,10 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "zotero_item_key: ABCDEFGH\nraw_path: raw/test.pdf\n---\n",
             encoding="utf-8",
         )
-        manager = WikiSourceManager(self.cfg)
         empty_pdf_text = {"success": True, "page_texts": [""], "layout_page_texts": []}
 
         with patch.object(pdf, "extract_pdf", return_value=empty_pdf_text) as extract_pdf:
-            result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
 
         self.assertEqual(result["source_type"], "text")
         self.assertEqual(result["path"], "raw/test-zotero-fulltext.txt")
@@ -476,11 +477,10 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "zotero_item_key: ABCDEFGH\nraw_path: raw/papers/test.pdf\n---\n",
             encoding="utf-8",
         )
-        manager = WikiSourceManager(self.cfg)
         empty_pdf_text = {"success": True, "page_texts": [""], "layout_page_texts": []}
 
         with patch.object(pdf, "extract_pdf", return_value=empty_pdf_text):
-            result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
 
         self.assertEqual(result["source_type"], "text")
         self.assertEqual(result["path"], "raw/papers/test-zotero-fulltext.txt")
@@ -497,10 +497,9 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "zotero_item_key: ABCDEFGH\nraw_path: raw/test.pdf\n---\n",
             encoding="utf-8",
         )
-        manager = WikiSourceManager(self.cfg)
         failure = {"success": False, "error": "PDF 读取失败"}
         with patch.object(pdf, "extract_pdf", return_value=failure) as extract:
-            result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
         extract.assert_called_once_with(str(path), max_pages=12)
         self.assertEqual(result["error_code"], "source-pdf-extraction-failed")
         self.assertEqual(result["error"], failure["error"])
@@ -514,7 +513,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             f"摘要\n{abstract}\n关键词：阅读", encoding="utf-8"
         )
         with patch.object(pdf, "extract_pdf", return_value=failure) as extract:
-            result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
         extract.assert_called_once_with(str(path), max_pages=12)
         self.assertEqual(result["abstract"], abstract)
         self.assertEqual(result["source_type"], "text")
@@ -549,11 +548,10 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "raw_path: raw/papers/test.pdf\n---\n",
             encoding="utf-8",
         )
-        manager = WikiSourceManager(self.cfg)
         empty_pdf_text = {"success": True, "page_texts": [""], "layout_page_texts": []}
 
         with patch.object(pdf, "extract_pdf", return_value=empty_pdf_text) as extract_pdf:
-            result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
 
         self.assertEqual(result["source_type"], "text")
         self.assertEqual(result["path"], "raw/papers/test-zotero-fulltext.txt")
@@ -571,7 +569,6 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "zotero_item_key: ABCDEFGH\nraw_path: raw/papers/test.pdf\n---\n",
             encoding="utf-8",
         )
-        manager = WikiSourceManager(self.cfg)
         zotero_abstract = "该研究检验自传体记忆的提取过程……"
         item = {
             "key": "ABCDEFGH",
@@ -588,8 +585,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "image_ocr": [],
         }
         generated = {"one_sentence_summary": "完整摘要总结。", "key_points": ["完整摘要关键发现。"]}
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(pdf, "extract_pdf", return_value=extracted), \
                 patch.object(summarizer := Summarizer(self.cfg), "_call_deepseek", return_value=generated) as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
@@ -638,8 +635,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         }
         generated = {"one_sentence_summary": "完整摘要总结。", "key_points": ["完整摘要关键发现。"]}
         summarizer = Summarizer(self.cfg)
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(pdf, "extract_pdf", return_value=extracted) as extract_pdf, \
                 patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
@@ -707,8 +704,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         generated = {"one_sentence_summary": "跨页摘要的完整结论。", "key_points": ["完整摘要结果。"]}
         summarizer = Summarizer(self.cfg)
         with (
-            patch.object(WikiSourceManager, "zotero_item", return_value=item),
-            patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}),
+            patch.object(ZoteroItems, "zotero_item", return_value=item),
+            patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}),
             patch.object(pdf, "extract_pdf", return_value=extracted),
             patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek,
         ):
@@ -735,8 +732,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         }
         generated = {"one_sentence_summary": "有效短摘要。", "key_points": ["依据短摘要整理。"]}
         summarizer = Summarizer(self.cfg)
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value=None), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value=None), \
                 patch.object(summarizer, "_call_deepseek", return_value=generated):
             result = summarizer.summarize("ABCDEFGH")
 
@@ -771,8 +768,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "key": "ABCDEFGH",
             "data": {"title": "Test", "itemType": "journalArticle", "abstractNote": "截断内容……"},
         }
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value=None), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value=None), \
                 patch.object(summarizer, "_call_deepseek") as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
@@ -794,8 +791,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
                     "key": "ABCDEFGH",
                     "data": {"title": "Test", "itemType": "journalArticle", "abstractNote": abstract},
                 }
-                with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                        patch.object(WikiSourceManager, "pdf", return_value=None), \
+                with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                        patch.object(ZoteroItems, "pdf", return_value=None), \
                         patch.object(summarizer, "_call_deepseek") as call_deepseek:
                     result = summarizer.summarize("ABCDEFGH")
 
@@ -815,8 +812,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "key": "ABCDEFGH",
             "data": {"title": "会议纪要", "itemType": "journalArticle", "abstractNote": abstract},
         }
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value=None), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value=None), \
                 patch.object(summarizer, "_call_deepseek") as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
@@ -868,8 +865,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "Nineteen participants estimated neutral and negative sounds while skin conductance was recorded."
         )
         generated = {"one_sentence_summary": "研究发现情绪注意改变时距判断。", "key_points": ["实验记录皮肤电反应。"]}
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(summarizer, "_bound_source_abstract", return_value={
                     "abstract": source_abstract,
                     "path": "raw/papers/test.pdf",
@@ -898,8 +895,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         }
         source_abstract = "This chapter explains effect size estimates for common study designs. It also describes when each metric is appropriate."
         generated = {"one_sentence_summary": "本章介绍效应量估计及适用条件。", "key_points": ["按研究设计选择估计公式。"]}
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(summarizer, "_bound_source_abstract", return_value={
                     "abstract": source_abstract,
                     "path": "raw/papers/test.pdf",
@@ -931,8 +928,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "It examines measurement, family relationships, development, and evidence from identity research."
         )
         generated = {"one_sentence_summary": "本章综述自我认同理论及身份地位研究。", "key_points": ["梳理理论与测量证据。"]}
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(summarizer, "_bound_source_abstract", return_value={
                     "abstract": source_abstract,
                     "path": "raw/books/chapter.pdf",
@@ -959,8 +956,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             },
             "identifiers": {},
         }
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value=None), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value=None), \
                 patch.object(summarizer, "_bound_source_abstract", return_value={
                     "abstract": None,
                     "path": "raw/books/chapter.pdf",
@@ -992,8 +989,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             },
             "identifiers": {},
         }
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(summarizer, "_bound_source_abstract", return_value={
                     "abstract": None,
                     "path": "raw/papers/test.pdf",
@@ -1024,8 +1021,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             },
             "identifiers": {},
         }
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value=None), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value=None), \
                 patch.object(summarizer, "_call_deepseek") as call_deepseek:
             result = summarizer.summarize("G88KQEWR")
 
@@ -1047,8 +1044,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         }
         source_abstract = "该研究比较拍摄照片与不拍照对记忆表现的影响。"
         generated = {"one_sentence_summary": "拍摄照片降低了测试中的记忆表现。", "key_points": ["该结果来自实验任务。"]}
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(summarizer, "_bound_source_abstract", return_value={
                     "abstract": source_abstract,
                     "path": "raw/papers/test.pdf",
@@ -1070,8 +1067,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "data": {"title": "Test", "itemType": "journalArticle", "abstractNote": "null"},
             "identifiers": {},
         }
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value=None), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value=None), \
                 patch.object(summarizer, "_call_deepseek") as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
@@ -1112,8 +1109,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "identifiers": {},
         }
         summarizer = Summarizer(self.cfg)
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value=None), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value=None), \
                 patch.object(summarizer, "_call_deepseek") as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
@@ -1124,8 +1121,6 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         call_deepseek.assert_not_called()
 
     def test_bound_pdf_abstract_prefers_candidate_with_recovered_word_boundaries(self):
-        from types import SimpleNamespace
-
         sources_dir = Path(self.temp_dir.name) / "sources"
         raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
         sources_dir.mkdir()
@@ -1143,12 +1138,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "pdfplumber_page_texts": ["Abstract\nThe age-related positivity effect might be driven by age differences.\nKeywords: memory"],
             "layout_page_texts": [],
         }
-        manager = SimpleNamespace(
-            sources_dir=sources_dir,
-            wiki_root=Path(self.temp_dir.name),
-        )
         with patch.object(pdf, "extract_pdf", return_value=extracted):
-            result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
 
         self.assertEqual(
             result["abstract"],
@@ -1156,8 +1147,6 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         )
 
     def test_bound_pdf_rejects_abstract_when_all_text_candidates_have_split_word_runs(self):
-        from types import SimpleNamespace
-
         sources_dir = Path(self.temp_dir.name) / "sources"
         raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
         sources_dir.mkdir()
@@ -1181,14 +1170,10 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "column_page_abstracts": [],
             "image_ocr": [],
         }
-        manager = SimpleNamespace(
-            sources_dir=sources_dir,
-            wiki_root=Path(self.temp_dir.name),
-        )
         summarizer = Summarizer(self.cfg)
         with patch.object(pdf, "extract_pdf", return_value=extracted), \
                 patch.object(summarizer, "_companion_source_text_abstract", return_value=None):
-            result = summarizer._bound_source_abstract(manager, "ABCDEFGH")
+            result = summarizer._bound_source_abstract("ABCDEFGH")
 
         self.assertIsNone(result["abstract"])
         self.assertEqual(result["error_code"], "source-pdf-text-spacing-corrupted")
@@ -1235,8 +1220,6 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         self.assertIn("According to Karl Popper", result["pdfplumber_page_texts"][0])
 
     def test_bound_pdf_abstract_searches_past_thesis_front_matter(self):
-        from types import SimpleNamespace
-
         sources_dir = Path(self.temp_dir.name) / "sources"
         raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
         sources_dir.mkdir()
@@ -1259,12 +1242,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "page_texts": ["论文封面与授权页"] * 5 + [abstract, "硕士学位论文正文不属于摘要。"],
             "layout_page_texts": [],
         }
-        manager = SimpleNamespace(
-            sources_dir=sources_dir,
-            wiki_root=Path(self.temp_dir.name),
-        )
         with patch.object(pdf, "extract_pdf", return_value=extracted) as extract_pdf:
-            result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
 
         self.assertEqual(result["abstract"].split("【关键字】")[0].strip(), abstract.split("摘 要\n", 1)[1].split("【关键字】", 1)[0].strip())
         self.assertNotIn("硕士学位论文正文", result["abstract"])
@@ -1346,8 +1325,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             ],
         }
         generated = {"one_sentence_summary": "测试总结。", "key_points": ["关键点"]}
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(
                     pdf,
                     "extract_pdf",
@@ -1445,8 +1424,6 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             self.assertFalse(Path(call.args[0][1]).parent.exists())
 
     def test_bound_pdf_abstract_reports_ocr_runtime_failure(self):
-        from types import SimpleNamespace
-
         sources_dir = Path(self.temp_dir.name) / "sources"
         raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
         sources_dir.mkdir()
@@ -1457,10 +1434,6 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "zotero_item_key: ABCDEFGH\nzotero_type: paper\n"
             "raw_path: raw/papers/scan.pdf\n---\n",
             encoding="utf-8",
-        )
-        manager = SimpleNamespace(
-            sources_dir=sources_dir,
-            wiki_root=Path(self.temp_dir.name),
         )
         plain_extraction = {
             "success": True,
@@ -1477,15 +1450,13 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "extract_pdf",
             side_effect=[plain_extraction, ocr_failure],
         ):
-            result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
 
         self.assertIsNone(result["abstract"])
         self.assertEqual(result["error"], ocr_failure["image_ocr_error"])
         self.assertEqual(result["error_code"], "source-pdf-ocr-failed")
 
     def test_bound_searchable_pdf_without_abstract_does_not_attempt_ocr(self):
-        from types import SimpleNamespace
-
         sources_dir = Path(self.temp_dir.name) / "sources"
         raw_dir = Path(self.temp_dir.name) / "raw" / "papers"
         sources_dir.mkdir()
@@ -1497,10 +1468,6 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "raw_path: raw/papers/searchable.pdf\n---\n",
             encoding="utf-8",
         )
-        manager = SimpleNamespace(
-            sources_dir=sources_dir,
-            wiki_root=Path(self.temp_dir.name),
-        )
         body_text = "This searchable PDF contains ordinary body text, but no abstract. " * 8
         text_extraction = {
             "success": True,
@@ -1509,7 +1476,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "layout_page_texts": [body_text],
         }
         with patch.object(pdf, "extract_pdf", return_value=text_extraction) as extract_pdf:
-            result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+            result = Summarizer(self.cfg)._bound_source_abstract("ABCDEFGH")
 
         extract_pdf.assert_called_once_with(
             str(raw_dir / "searchable.pdf"), max_pages=pdf.PDF_ABSTRACT_SCAN_PAGES
@@ -1555,8 +1522,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "identifiers": {"doi": "10.1234/example"},
         }
         generated = {"one_sentence_summary": "测试总结。", "key_points": ["关键点"]}
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(
                     pdf,
                     "extract_pdf",
@@ -1956,8 +1923,8 @@ heoretical structures within cognitive science come in different forms and intro
             "data": {"title": "Test article", "itemType": "journalArticle", "abstractNote": ""},
             "identifiers": {},
         }
-        with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
-                patch.object(WikiSourceManager, "pdf", return_value=None), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=item), \
+                patch.object(ZoteroItems, "pdf", return_value=None), \
                 patch.object(pdf, "extract_pdf") as extract_pdf:
             result = summarizer.summarize("ABCDEFGH")
 
@@ -1966,9 +1933,9 @@ heoretical structures within cognitive science come in different forms and intro
         extract_pdf.assert_not_called()
 
     def test_manage_add_source_does_not_emit_source_ids(self):
-        manager = WikiSourceManager(self.cfg)
+        items = ZoteroItems(Path(self.temp_dir.name), ZoteroClient({}))
 
-        result = manager.source(
+        result = items.source(
             source_id="source.test",
             page_title="Test article",
             paper_title="Test article",
@@ -1992,14 +1959,14 @@ heoretical structures within cognitive science come in different forms and intro
         self.assertIn("zotero_item_key: ABCDEFGH", result)
 
     def test_zotero_note_import_does_not_emit_source_ids(self):
-        manager = WikiSourceManager(self.cfg)
+        notes = ZoteroNotes(Path(self.temp_dir.name), ZoteroClient({}))
         note = {"key": "NOTEKEY1", "data": {"note": "Imported note"}}
         parent = {
             "key": "ABCDEFGH",
             "data": {"title": "Parent article", "itemType": "journalArticle", "DOI": "10.1234/example"},
         }
 
-        result = manager.zotero_note_synthesis(note, parent, "Imported synthesis")
+        result = notes.zotero_note_synthesis(note, parent, "Imported synthesis")
 
         self.assertNotIn("sourceIds:", result)
         self.assertIn("zotero_refs:", result)
@@ -2047,9 +2014,9 @@ heoretical structures within cognitive science come in different forms and intro
     def test_book_section_and_report_are_not_classified_as_papers(self):
         wiki = WikiSourceManager(self.cfg)
         manager = InteroperabilityManager(wiki)
-        self.assertEqual(wiki.kind("bookSection"), "book-chapter")
-        self.assertEqual(wiki.kind("report"), "report")
-        self.assertEqual(wiki.kind("thesis"), "thesis")
+        self.assertEqual(item_kind("bookSection"), "book-chapter")
+        self.assertEqual(item_kind("report"), "report")
+        self.assertEqual(item_kind("thesis"), "thesis")
         item = {
             "key": "ABCDEFGH",
             "title": "Book chapter",
@@ -2070,7 +2037,7 @@ heoretical structures within cognitive science come in different forms and intro
             "identifiers": {"doi": ""},
         }
 
-        self.assertIsNone(wiki.kind("blogPost"))
+        self.assertIsNone(item_kind("blogPost"))
         self.assertNotIn("zotero_type", manager._zotero_fields(item))
         self.assertIsNone(Summarizer._source_type("blogPost"))
 

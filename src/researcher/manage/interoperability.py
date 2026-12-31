@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+from researcher.extensions.zotero.items import is_top_level, item_kind, item_year, zotero_record
 from researcher.paths import local_input, wiki_path
 from researcher.wiki.frontmatter import frontmatter
 from researcher.wiki.notes import atomic_write
@@ -111,6 +113,8 @@ class InteroperabilityManager:
 
     def __init__(self, manager):
         self.m = manager
+        self.items = manager.zotero_items
+        self.client = self.items.client
 
     def binding_sources(self) -> list[dict]:
         """读取绑定字段；只检查题录中的明确来源性质行以识别非学术豁免。"""
@@ -151,7 +155,7 @@ class InteroperabilityManager:
                 "file": self.m.rel(path), "path": path, "id": clean(meta.get("id")),
                 "title": clean(meta.get("title")), "zotero_item_key": normalize_key(meta.get("zotero_item_key")),
                 "metadata": meta, "body": body, "identifiers": identifiers(meta, body),
-                "year": self.m.year(meta.get("year") or meta.get("date")),
+                "year": item_year(meta.get("year") or meta.get("date")),
                 "first_author": self._first_author(meta),
             })
         return rows
@@ -212,7 +216,7 @@ class InteroperabilityManager:
             zotero = []
             try:
                 for key in sorted(active_keys):
-                    item = self.m.zotero_item(key, strict=True)
+                    item = self.items.zotero_item(key, strict=True)
                     if item and (not collection_key or collection_key in (item.get("data") or {}).get("collections", [])):
                         zotero.append(item)
             except Exception as exc:
@@ -226,7 +230,7 @@ class InteroperabilityManager:
             }
         else:
             try:
-                zotero, snapshot = self.m.zotero_inventory(collection_key=collection_key)
+                zotero, snapshot = self.items.zotero_inventory(collection_key=collection_key)
             except RuntimeError as exc:
                 return self._result("audit", scope, False, errors=[{"code": "blocked", "message": str(exc)}], stats={"zotero_access": "blocked"})
             by_key = {item["key"]: item for item in zotero}
@@ -341,7 +345,7 @@ class InteroperabilityManager:
         rows = []
         for key in sorted(keys):
             try:
-                rows.append(self.m.add(key, dry_run=dry_run))
+                rows.append(self.items.add(key, dry_run=dry_run))
             except Exception as exc:
                 rows.append({"success": False, "key": key, "error": str(exc)})
         return self._result("backfill", scope, all(row.get("success") for row in rows), dry_run=dry_run, items=rows, stats={"planned": len(keys)})
@@ -350,7 +354,7 @@ class InteroperabilityManager:
         source = self._source_file(source_file)
         if source.get("success") is False:
             return source | {"action": "bind", "dry_run": dry_run}
-        item = self.m.zotero_item(item_key)
+        item = self.items.zotero_item(item_key)
         if not item:
             return self._result("bind", "source", False, dry_run=dry_run, errors=[{"code": "invalid-item-key", "message": item_key}])
         conflicts = self._metadata_conflicts(source, item)
@@ -382,7 +386,7 @@ class InteroperabilityManager:
             return self._result("reparent", "zotero-attachments", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "改挂附件前必须显式使用 --yes"}])
 
         try:
-            attachment = self.m.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
+            attachment = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
             data = attachment.get("data", attachment) if isinstance(attachment, dict) else {}
             if not data or data.get("itemType") != "attachment":
                 return self._result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "not-an-attachment", "message": f"{attachment_key} 不是 Zotero 附件"}])
@@ -390,8 +394,8 @@ class InteroperabilityManager:
             if current_parent != from_key:
                 return self._result("reparent", "zotero-attachments", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "attachment-parent-mismatch", "attachment_key": attachment_key, "expected_parent_item_key": from_key, "actual_parent_item_key": current_parent}])
 
-            old_parent = self.m.zotero_item(from_key, strict=True)
-            new_parent = self.m.zotero_item(parent_key, strict=True)
+            old_parent = self.items.zotero_item(from_key, strict=True)
+            new_parent = self.items.zotero_item(parent_key, strict=True)
             if not old_parent or not new_parent:
                 return self._result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "parent-item-not-found", "message": "当前父项或目标父项不存在、已删除或不是顶层书目"}])
             version = attachment.get("version") if isinstance(attachment, dict) else None
@@ -411,12 +415,12 @@ class InteroperabilityManager:
             if dry_run:
                 return self._result("reparent", "zotero-attachments", True, dry_run=True, consistent=True, items=[preview])
 
-            self.m.zotero_web_patch(
+            self.client.zotero_web_patch(
                 f"/items/{urllib.parse.quote(attachment_key)}",
                 {"parentItem": parent_key},
                 version=version,
             )
-            updated = self.m.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
+            updated = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
             updated_data = updated.get("data", updated) if isinstance(updated, dict) else {}
             actual_parent = normalize_key(updated_data.get("parentItem"))
             if actual_parent != parent_key:
@@ -441,7 +445,7 @@ class InteroperabilityManager:
             return self._result("detach", "zotero-attachments", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "解绑附件前必须显式使用 --yes"}])
 
         try:
-            attachment = self.m.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
+            attachment = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
             data = attachment.get("data", attachment) if isinstance(attachment, dict) else {}
             if not data or data.get("itemType") != "attachment":
                 return self._result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "not-an-attachment", "message": f"{attachment_key} 不是 Zotero 附件"}])
@@ -457,7 +461,7 @@ class InteroperabilityManager:
             if current_parent != from_key:
                 return self._result("detach", "zotero-attachments", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "attachment-parent-mismatch", "attachment_key": attachment_key, "expected_parent_item_key": from_key, "actual_parent_item_key": current_parent or None}])
 
-            old_parent = self.m.zotero_item(from_key, strict=True)
+            old_parent = self.items.zotero_item(from_key, strict=True)
             if not old_parent:
                 return self._result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "parent-item-not-found", "message": "当前父项不存在、已删除或不是顶层书目"}])
             version = attachment.get("version") if isinstance(attachment, dict) else None
@@ -476,12 +480,12 @@ class InteroperabilityManager:
             if dry_run:
                 return self._result("detach", "zotero-attachments", True, dry_run=True, consistent=True, items=[preview])
 
-            self.m.zotero_web_patch(
+            self.client.zotero_web_patch(
                 f"/items/{urllib.parse.quote(attachment_key)}",
                 {"parentItem": False},
                 version=version,
             )
-            updated = self.m.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
+            updated = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
             updated_data = updated.get("data", updated) if isinstance(updated, dict) else {}
             parent_value = updated_data.get("parentItem")
             actual_parent = "" if parent_value is None or parent_value is False or parent_value == "" else normalize_key(parent_value)
@@ -500,8 +504,8 @@ class InteroperabilityManager:
             return self._result("remove", "zotero-items", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "删除前必须显式使用 --yes"}])
 
         try:
-            keep = self.m.zotero_item(keep_key, strict=True)
-            remove = self.m.zotero_item(remove_key, strict=True)
+            keep = self.items.zotero_item(keep_key, strict=True)
+            remove = self.items.zotero_item(remove_key, strict=True)
             if not keep or not remove:
                 raise RuntimeError("一条或两条 item 不存在、已删除或不是顶层书目")
             keep_data, remove_data = keep["data"], remove["data"]
@@ -520,7 +524,7 @@ class InteroperabilityManager:
                 differing = sorted(key for key in set(keep_fields) | set(remove_fields) if keep_fields.get(key) != remove_fields.get(key))
                 return self._result("remove", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "editable-fields-differ", "keep_item_key": keep_key, "remove_item_key": remove_key, "evidence": {"fields": differing}}])
 
-            children = self.m.zotero_web_get(f"/items/{urllib.parse.quote(remove_key)}/children")
+            children = self.client.zotero_web_get(f"/items/{urllib.parse.quote(remove_key)}/children")
             if not isinstance(children, list) or children:
                 return self._result("remove", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "remove-item-has-children", "remove_item_key": remove_key, "evidence": {"child_count": len(children) if isinstance(children, list) else None}}])
 
@@ -531,10 +535,10 @@ class InteroperabilityManager:
             plan = {"keep_item_key": keep_key, "remove_item_key": remove_key, "shared_identifiers": shared, "version": remove.get("version"), "operation": "delete"}
             if dry_run:
                 return self._result("remove", "zotero-items", True, dry_run=True, items=[plan])
-            self.m.zotero_web_delete(f"/items/{urllib.parse.quote(remove_key)}", remove.get("version"))
-            active = self.m.zotero_web_get(f"/items?itemKey={urllib.parse.quote(remove_key)}")
+            self.client.zotero_web_delete(f"/items/{urllib.parse.quote(remove_key)}", remove.get("version"))
+            active = self.client.zotero_web_get(f"/items?itemKey={urllib.parse.quote(remove_key)}")
             active_keys = {normalize_key(row.get("key") or row.get("data", {}).get("key")) for row in active} if isinstance(active, list) else set()
-            deleted = self.m.zotero_web_get("/deleted?since=0")
+            deleted = self.client.zotero_web_get("/deleted?since=0")
             deleted_keys = {normalize_key(key) for key in (deleted.get("items") or [])} if isinstance(deleted, dict) else set()
             if remove_key in active_keys or remove_key not in deleted_keys:
                 raise RuntimeError("Zotero 删除回读未能确认活动项已移除且删除记录已登记")
@@ -564,8 +568,8 @@ class InteroperabilityManager:
             return self._result("merge", "zotero-items", False, dry_run=dry_run, errors=[{"code": "field-resolution-conflict", "message": "同一字段不能同时选择保留项和移除项"}])
 
         try:
-            keep = self.m.zotero_item(keep_key, strict=True)
-            remove = self.m.zotero_item(remove_key, strict=True)
+            keep = self.items.zotero_item(keep_key, strict=True)
+            remove = self.items.zotero_item(remove_key, strict=True)
             if not keep or not remove:
                 raise RuntimeError("一条或两条 item 不存在、已删除或不是顶层书目")
             keep_data, remove_data = keep["data"], remove["data"]
@@ -580,7 +584,7 @@ class InteroperabilityManager:
             if not shared:
                 return self._result("merge", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "no-shared-strong-identifier", "keep_item_key": keep_key, "remove_item_key": remove_key}])
 
-            children = self.m.zotero_web_get(f"/items/{urllib.parse.quote(remove_key)}/children")
+            children = self.client.zotero_web_get(f"/items/{urllib.parse.quote(remove_key)}/children")
             if not isinstance(children, list) or children:
                 return self._result("merge", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "merge-item-has-children", "remove_item_key": remove_key, "evidence": {"child_count": len(children) if isinstance(children, list) else None}}])
             bound_sources = [row["file"] for row in self.binding_sources() if row["zotero_item_key"] == remove_key]
@@ -629,8 +633,8 @@ class InteroperabilityManager:
                 keep_version = keep.get("version") or keep_data.get("version")
                 if keep_version is None:
                     return self._result("merge", "zotero-items", False, dry_run=True, errors=[{"code": "missing-keep-version", "message": "保留 item 缺少版本号，禁止合并写入"}], items=[plan])
-                self.m.zotero_web_patch(f"/items/{urllib.parse.quote(keep_key)}", patch, version=keep_version)
-                kept_after = self.m.zotero_web_get(f"/items/{urllib.parse.quote(keep_key)}")
+                self.client.zotero_web_patch(f"/items/{urllib.parse.quote(keep_key)}", patch, version=keep_version)
+                kept_after = self.client.zotero_web_get(f"/items/{urllib.parse.quote(keep_key)}")
                 kept_data = kept_after.get("data", kept_after) if isinstance(kept_after, dict) else {}
                 mismatches = [field for field, value in patch.items() if kept_data.get(field) != value]
                 if mismatches:
@@ -639,10 +643,10 @@ class InteroperabilityManager:
             remove_version = remove.get("version") or remove_data.get("version")
             if remove_version is None:
                 return self._result("merge", "zotero-items", False, dry_run=False, items=[plan | {"keep_updated": bool(patch), "verified_merged": True, "remove_deleted": False}], errors=[{"code": "missing-remove-version", "message": "移除 item 缺少版本号；保留项已合并，重复项未删除"}])
-            self.m.zotero_web_delete(f"/items/{urllib.parse.quote(remove_key)}", remove_version)
-            active = self.m.zotero_web_get(f"/items?itemKey={urllib.parse.quote(remove_key)}")
+            self.client.zotero_web_delete(f"/items/{urllib.parse.quote(remove_key)}", remove_version)
+            active = self.client.zotero_web_get(f"/items?itemKey={urllib.parse.quote(remove_key)}")
             active_keys = {normalize_key(row.get("key") or row.get("data", {}).get("key")) for row in active} if isinstance(active, list) else set()
-            deleted = self.m.zotero_web_get("/deleted?since=0")
+            deleted = self.client.zotero_web_get("/deleted?since=0")
             deleted_keys = {normalize_key(key) for key in (deleted.get("items") or [])} if isinstance(deleted, dict) else set()
             if remove_key in active_keys or remove_key not in deleted_keys:
                 return self._result("merge", "zotero-items", False, dry_run=False, items=[plan | {"keep_updated": bool(patch), "verified_merged": True, "remove_deleted": False}], errors=[{"code": "merge-delete-readback-failed", "message": "主项合并已回读，重复项删除状态未能验证"}])
@@ -739,7 +743,7 @@ class InteroperabilityManager:
             return self._result("refresh", "source", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "写入前必须使用 --yes"}])
         rows = []
         for source in targets:
-            item = self.m.zotero_item(source["zotero_item_key"])
+            item = self.items.zotero_item(source["zotero_item_key"])
             if not item:
                 rows.append({"file": source["file"], "success": False, "error": "invalid zotero item"})
                 continue
@@ -753,7 +757,7 @@ class InteroperabilityManager:
         source = self._source_file(source_file)
         if source.get("success") is False:
             return source | {"action": "publish", "dry_run": dry_run}
-        if source["zotero_item_key"] and self.m.zotero_item(source["zotero_item_key"]):
+        if source["zotero_item_key"] and self.items.zotero_item(source["zotero_item_key"]):
             return self._result("publish", "source", False, dry_run=dry_run, conflicts=[self._issue("duplicate", "source-already-has-valid-zotero-item", source=source, key=source["zotero_item_key"], recommendation="无需重复创建；如需修复请使用 refresh 或 bind")])
         if not (ris or bibtex):
             return self._result("publish", "source", False, dry_run=dry_run, errors=[{"code": "verified-metadata-required", "message": "publish 需要经核验的 RIS 或 BibTeX；正文候选标识符不能创建 Zotero 条目"}])
@@ -778,11 +782,11 @@ class InteroperabilityManager:
             return self._result("publish", "source", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "写入前必须使用 --yes"}], items=[{"payload": payload}])
         if dry_run:
             return self._result("publish", "source", True, dry_run=True, items=[{"file": source["file"], "payload": payload}])
-        created = self.m.zotero_create_item(payload)
+        created = self.items.zotero_create_item(payload)
         key = normalize_key(created.get("key"))
         if not key:
             return self._result("publish", "source", False, dry_run=False, errors=[{"code": "zotero-create-no-key", "message": "Zotero 已响应但未返回 item key", "response": created}])
-        item = self.m.zotero_item(key)
+        item = self.items.zotero_item(key)
         try:
             self._update_source(source["path"], self._zotero_fields(item, source))
         except Exception as exc:
@@ -799,7 +803,7 @@ class InteroperabilityManager:
             seen_pages: set[tuple[str, ...]] = set()
             while True:
                 query = urllib.parse.urlencode({"q": identifier, "qmode": "everything", "limit": 100, "start": start})
-                rows = self.m.zotero_web_get(f"/items?{query}")
+                rows = self.client.zotero_web_get(f"/items?{query}")
                 if not isinstance(rows, list):
                     raise RuntimeError(f"Zotero 对 {field} 查询返回了非列表数据")
                 keys = tuple(clean(row.get("key")) for row in rows if isinstance(row, dict))
@@ -807,9 +811,9 @@ class InteroperabilityManager:
                     raise RuntimeError(f"Zotero 对 {field} 查询分页重复，无法确认无重复项")
                 seen_pages.add(keys)
                 for row in rows:
-                    if not isinstance(row, dict) or not self.m._top_level(row):
+                    if not isinstance(row, dict) or not is_top_level(row):
                         continue
-                    record = self.m._zotero_record(row)
+                    record = zotero_record(row)
                     if record["identifiers"].get(field) == identifier:
                         return record
                 if len(rows) < 100:
@@ -830,7 +834,7 @@ class InteroperabilityManager:
             source = next((x for x in self.sources() if x["file"] == row["file"]), None)
             tag = f"wiki:source.{source['id'].removeprefix('source.')}" if source else ""
             if not dry_run:
-                self.m.zotero_add_tag(row["key"], tag)
+                self.items.zotero_add_tag(row["key"], tag)
             output.append({"success": True, "key": row["key"], "tag": tag})
         return self._result("tag", "all", True, dry_run=dry_run, items=output)
 
@@ -891,7 +895,7 @@ class InteroperabilityManager:
             return self._result("source", "source", False, errors=[{"code": "source-not-found", "message": "需要 sources/ 中的普通 Markdown 文件"}])
         text = path.read_text(encoding="utf-8-sig", errors="ignore")
         meta, body = frontmatter(text)
-        return {"file": self.m.rel(path), "path": path, "id": clean(meta.get("id")), "title": clean(meta.get("title")), "zotero_item_key": normalize_key(meta.get("zotero_item_key")), "metadata": meta, "body": body, "identifiers": identifiers(meta, body), "year": self.m.year(meta.get("year") or meta.get("date")), "first_author": self._first_author(meta)}
+        return {"file": self.m.rel(path), "path": path, "id": clean(meta.get("id")), "title": clean(meta.get("title")), "zotero_item_key": normalize_key(meta.get("zotero_item_key")), "metadata": meta, "body": body, "identifiers": identifiers(meta, body), "year": item_year(meta.get("year") or meta.get("date")), "first_author": self._first_author(meta)}
 
     def _update_source(self, path, changes):
         path = wiki_path(self.m.wiki_root, path, "sources", suffixes={".md"})
@@ -915,7 +919,7 @@ class InteroperabilityManager:
         data = item.get("data", item)
         ids = item["identifiers"]
         item_type = data.get("itemType")
-        kind = self.m.kind(item_type)
+        kind = item_kind(item_type)
         existing = clean((source or {}).get("metadata", {}).get("zotero_type"))
         compatible = {
             "journalArticle": {"paper", "review", "meta-analysis"},

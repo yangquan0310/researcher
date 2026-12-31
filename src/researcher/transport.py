@@ -6,7 +6,7 @@ import http.client
 import re
 import urllib.error
 import urllib.request
-from urllib.parse import unquote, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
 
 def https_url(value: str, *, base: bool = False) -> str:
@@ -34,25 +34,6 @@ def public_url(value: str) -> str:
 
 class ServiceConfigurationError(RuntimeError):
     """配置问题不能被上层误判为文献不存在。"""
-
-
-def zotero_base(base: str, library_type: str, library_id: str, key: str) -> str:
-    if not re.fullmatch(r"https://api\.zotero\.org(?::443)?", base, re.I):
-        raise ServiceConfigurationError("Zotero 密钥仅限官方 Web API")
-    if library_type not in {"users", "groups"} or not re.fullmatch(r"[0-9]+", library_id):
-        raise ServiceConfigurationError("Zotero Web API 需要有效的库类型和 ZOTERO_USER_ID")
-    if not key or key.startswith("${"):
-        raise ServiceConfigurationError("Zotero Web API 需要 ZOTERO_API_KEY")
-    return f"{base}/{library_type}/{library_id}"
-
-
-def zotero_url(base: str, path: str) -> str:
-    """拒绝将条目标识符解释为其他 API 路径。"""
-    segment = unquote(path.split("?", 1)[0])
-    if (not segment.startswith("/") or "//" in segment or "\\" in segment
-            or any(part in (".", "..") for part in segment.split("/")) or "#" in path):
-        raise ValueError("Zotero API 路径不合法")
-    return base + path
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

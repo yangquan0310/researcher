@@ -3,16 +3,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
+from researcher.extensions.zotero.items import ZoteroItems
 from researcher.reading import pdf
 from researcher.reading.abstract import select_pdf_abstract_candidate_pair
 from researcher.reading.quality import abstract_appears_ocr_corrupted, repair_pdf_glyph_artifacts
 from researcher.summarize.summarizer import Summarizer
-from researcher.summarize.summarizer import WikiSourceManager
 
 
 CORRUPTED_ABSTRACT = (
@@ -49,8 +48,8 @@ class SummarizerOcrCorruptionTests(unittest.TestCase):
             if source_abstract
             else {"abstract": None, "error": "No clean abstract", "error_code": "source-pdf-abstract-not-found"}
         )
-        with patch.object(WikiSourceManager, "zotero_item", return_value=self.item), \
-                patch.object(WikiSourceManager, "pdf", return_value=None), \
+        with patch.object(ZoteroItems, "zotero_item", return_value=self.item), \
+                patch.object(ZoteroItems, "pdf", return_value=None), \
                 patch.object(self.summarizer, "_bound_source_abstract", return_value=evidence), \
                 patch.object(self.summarizer, "_yaml", return_value={"zotero_item_key": "ABCDEFGH"}), \
                 patch.object(self.summarizer, "_call_deepseek", return_value={
@@ -127,10 +126,7 @@ class SummarizerOcrCorruptionTests(unittest.TestCase):
             )
             pdf_path = root / "raw" / "papers" / "example.pdf"
             pdf_path.write_bytes(b"%PDF-test")
-            manager = SimpleNamespace(
-                sources_dir=root / "sources",
-                wiki_root=root,
-            )
+            summarizer = Summarizer({"wiki_root": temp_dir})
             extracted = {
                 "success": True,
                 "page_texts": [corrupted],
@@ -140,7 +136,7 @@ class SummarizerOcrCorruptionTests(unittest.TestCase):
             }
             ocr = {"success": True, "image_ocr": [{"text": clean}]}
             with patch.object(pdf, "extract_pdf", side_effect=[extracted, ocr]) as extract:
-                result = self.summarizer._bound_source_abstract(manager, "ABCDEFGH")
+                result = summarizer._bound_source_abstract("ABCDEFGH")
 
         self.assertEqual(extract.call_count, 2)
         self.assertTrue(extract.call_args_list[1].kwargs["ocr"])
