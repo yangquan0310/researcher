@@ -14,6 +14,12 @@ from researcher.reading.abstract import (
     select_pdf_text_abstract,
     structured_abstract_section,
 )
+from researcher.reading.layout import (
+    labeled_layout_abstract,
+    pdf_column_abstract,
+    unlabelled_front_page_abstract,
+    unlabelled_pdf_abstract_with_continuation,
+)
 from researcher.reading.quality import (
     abstract_appears_ocr_corrupted,
     abstract_text_quality,
@@ -21,7 +27,6 @@ from researcher.reading.quality import (
     is_non_substantive_abstract,
 )
 from researcher.reading.text import unlabelled_text_front_page_abstract
-from researcher.summarize.summarizer import Summarizer
 
 
 class SummarizerPdfAbstractTests(unittest.TestCase):
@@ -245,6 +250,9 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         )
 
         class Crop:
+            def close(self):
+                self.closed = True
+
             def extract_text(self, **kwargs):
                 return f"Abstract {abstract}\nKeywords ADHD; Circadian"
 
@@ -265,7 +273,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
                 return Crop()
 
         page = Page()
-        self.assertEqual(Summarizer._pdf_column_abstract(page), abstract)
+        self.assertEqual(pdf_column_abstract(page), abstract)
         self.assertAlmostEqual(page.crop_bbox[2], page.width / 2)
 
     def test_extracts_spaced_abstract_label_sharing_row_with_article_info(self):
@@ -288,6 +296,9 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         ])
 
         class Crop:
+            def close(self):
+                self.closed = True
+
             def extract_text(self, **kwargs):
                 return f"a b s t r a c t\n{abstract}\n© 2009 Elsevier Inc. All rights reserved.\n1. Introduction\nBody text."
 
@@ -303,7 +314,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
                 return Crop()
 
         page = Page()
-        self.assertEqual(Summarizer._pdf_column_abstract(page), abstract)
+        self.assertEqual(pdf_column_abstract(page), abstract)
         self.assertLess(page.crop_bbox[0], 200)
         self.assertEqual(page.crop_bbox[2], page.width)
 
@@ -348,6 +359,9 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         ])
 
         class Crop:
+            def close(self):
+                self.closed = True
+
             def __init__(self, bbox):
                 self.bbox = bbox
 
@@ -365,7 +379,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             def crop(self, bbox):
                 return Crop(bbox)
 
-        self.assertEqual(Summarizer._pdf_column_abstract(Page()), abstract)
+        self.assertEqual(pdf_column_abstract(Page()), abstract)
 
     def test_prefers_complete_page_abstract_over_truncated_column_crop(self):
         complete = (
@@ -429,7 +443,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "         Some are lions in sheep's clothing; poems written by a Ghanaian author.\n"
         )
 
-        self.assertEqual(Summarizer._labeled_layout_abstract(layout_text, layout_text), abstract)
+        self.assertEqual(labeled_layout_abstract(layout_text, layout_text), abstract)
 
     def test_extracts_unlabelled_apa_abstract_before_public_significance_statement(self):
         title = (
@@ -522,7 +536,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "Survey items can be understood as tools for collecting public opinion.\n"
         )
 
-        extracted = Summarizer._unlabelled_pdf_abstract_with_continuation(
+        extracted = unlabelled_pdf_abstract_with_continuation(
             first_page, next_page_text, next_page_layout, title
         )
 
@@ -546,7 +560,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         )
 
         self.assertIsNone(
-            Summarizer._unlabelled_pdf_abstract_with_continuation(
+            unlabelled_pdf_abstract_with_continuation(
                 first_page,
                 "2 Author Names\nThis is a new paragraph, not a continuation.\nBody text.\n",
                 "2 Author Names\nThis is a new paragraph, not a continuation.\n\nBody text.\n",
@@ -554,7 +568,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             )
         )
         self.assertIsNone(
-            Summarizer._unlabelled_pdf_abstract_with_continuation(
+            unlabelled_pdf_abstract_with_continuation(
                 first_page,
                 "2 Author Names\nfabric continues the abstract. Body text begins without a paragraph break.\n",
                 "2 Author Names\nfabric continues the abstract. Body text begins without a paragraph break.\n",
@@ -662,7 +676,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             f"       {introduction}\n"
             "       Such theories and hypotheses are frequently viewed in terms of plausibility.\n"
         )
-        self.assertIsNone(Summarizer._unlabelled_front_page_abstract(layout_text, title))
+        self.assertIsNone(unlabelled_front_page_abstract(layout_text, title))
 
     def test_rejects_future_plan_introduction_in_realistic_pdf_layout(self):
         title = "A Theory of Social Comparison Processes"
@@ -685,7 +699,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "       one’s intuition or one’s common sense.\n"
         )
 
-        self.assertIsNone(Summarizer._unlabelled_front_page_abstract(layout_text, title))
+        self.assertIsNone(unlabelled_front_page_abstract(layout_text, title))
 
     def test_extracts_unlabelled_abstract_whose_scope_signal_is_experiment_results(self):
         title = "Feeling Close: Emotional Intensity Reduces Perceived Psychological Distance"
@@ -942,7 +956,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
 Introduction This body paragraph begins after the abstract and continues with background literature, conceptual distinctions, and prior theoretical work in the field.
 """
 
-        self.assertEqual(Summarizer._unlabelled_front_page_abstract(layout_text, title), abstract)
+        self.assertEqual(unlabelled_front_page_abstract(layout_text, title), abstract)
 
     def test_does_not_treat_a_glossary_as_an_unlabelled_abstract(self):
         title = "Social Networks, Support, and Integration"
@@ -982,7 +996,7 @@ Social relations are a critical element in adaptation and well-being. This artic
 
         Introduction
         Social relations are a critical element in adaptation and well-being. This article provides an overview of theories, methods, and empirical evidence."""
-        self.assertIsNone(Summarizer._unlabelled_front_page_abstract(layout_text, title))
+        self.assertIsNone(unlabelled_front_page_abstract(layout_text, title))
 
     def test_extracts_kroger_layout_with_keywords_before_lowercase_abstract_label(self):
         abstract = (

@@ -11,6 +11,34 @@ from researcher.reading.quality import (
     repair_pdf_glyph_artifacts,
 )
 
+NON_ABSTRACT_HEADING = re.compile(
+    r"(?i)^\s*(?:glossary|contents|table\s+of\s+contents|further\s+reading|"
+    r"references?|reference\s+list|bibliography)\s*:?\s*$"
+)
+
+
+def title_line_matches(lines: list[str], title: str) -> list[tuple[int, int]]:
+    """返回题名候选的起止行，调用方限定文本或版面的查找范围。"""
+    def normalize(value: str) -> str:
+        return re.sub(r"[^a-z0-9\u4e00-\u9fff]", "", value.casefold())
+
+    normalized_title = normalize(title)
+    if not normalized_title:
+        return []
+    matches = []
+    for start in range(len(lines)):
+        parts = []
+        for end in range(start, min(start + 12, len(lines))):
+            if lines[end].strip():
+                parts.append(lines[end].strip())
+            candidate = normalize(" ".join(parts))
+            if normalized_title in candidate:
+                matches.append((start, end))
+                break
+            if len(candidate) > len(normalized_title) + 40:
+                break
+    return matches
+
 
 def is_future_plan_introduction(text: str) -> bool:
     future_plan = re.search(
@@ -269,6 +297,7 @@ def select_pdf_page_abstract(
     layout_pages: list[str],
     column_abstracts: list[str | None],
 ) -> str | None:
+    """按页比较两种文本层与分栏候选，第二组使用 pdfplumber 的普通文本。"""
     page_count = max(len(text_pages), len(layout_pages), len(column_abstracts))
     for page_index in range(page_count):
         text = abstract_section(text_pages[page_index]) if page_index < len(text_pages) else None

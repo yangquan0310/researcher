@@ -15,14 +15,9 @@ from researcher._settings import DEFAULTS
 from researcher.utils import config, frontmatter, wiki_root
 from researcher.manage import WikiSourceManager
 from researcher.paths import wiki_files, wiki_path
-from researcher.reading import quality
-from researcher.reading.abstract import (
-    abstract_section,
-    is_future_plan_introduction,
-    pdf_text_abstract,
-    select_pdf_page_abstract,
-)
-from researcher.reading.text import text_file_abstract, unlabelled_text_front_page_abstract
+from researcher.reading import layout, pdf, quality
+from researcher.reading.abstract import pdf_text_abstract, select_pdf_page_abstract
+from researcher.reading.text import text_file_abstract
 from researcher.reading.xml import xml_file_abstract
 from researcher.transport import https_url, open_service
 
@@ -30,7 +25,6 @@ from researcher.transport import https_url, open_service
 class Summarizer:
     """读取 Zotero 条目，并以 DeepSeek 生成 source 页面所需的结构化摘要。"""
 
-    PDF_ABSTRACT_SCAN_PAGES = 12
     SUMMARY_TARGET_CHARS = 60
     SUMMARY_MAX_CHARS = 80
     SUMMARY_COMPRESSION_RETRIES = 3
@@ -1219,510 +1213,6 @@ class Summarizer:
         text = str(value).strip() if value is not None else ""
         return text if text else fallback
 
-    @staticmethod
-    def _pdf_column_abstract(page) -> str | None:
-        """Extract a labeled abstract from its own column when page text interleaves columns."""
-        try:
-            words = page.extract_words(x_tolerance=1.5)
-        except Exception:
-            return None
-        midpoint = float(page.width) / 2
-        labels = [
-            word for word in words
-            if re.match(r"(?i)^abstract(?:[—–-].*)?$", str(word.get("text", "")).strip())
-            and float(word.get("top", page.height)) < float(page.height) * 0.55
-        ]
-        spaced_letters = [
-            word for word in words
-            if len(str(word.get("text", "")).strip()) == 1
-            and str(word.get("text", "")).strip().isalpha()
-            and float(word.get("top", page.height)) < float(page.height) * 0.55
-        ]
-        rows: list[dict] = []
-        for word in sorted(spaced_letters, key=lambda item: (float(item.get("top", 0)), float(item.get("x0", 0)))):
-            word_top = float(word.get("top", 0))
-            row = next((item for item in rows if abs(word_top - item["top"]) <= 2.5), None)
-            if row is None:
-                row = {"top": word_top, "words": []}
-                rows.append(row)
-            row["words"].append(word)
-        for row in rows:
-            row_words = sorted(row["words"], key=lambda item: float(item.get("x0", 0)))
-            for start in range(len(row_words) - 7):
-                sequence = row_words[start:start + 8]
-                if "".join(str(word.get("text", "")).strip().casefold() for word in sequence) != "abstract":
-                    continue
-                if any(
-                    float(current.get("x0", 0)) - float(previous.get("x1", 0)) > 20
-                    for previous, current in zip(sequence, sequence[1:])
-                ):
-                    continue
-                labels.append({
-                    "text": "Abstract",
-                    "x0": float(sequence[0].get("x0", 0)),
-                    "top": min(float(word.get("top", 0)) for word in sequence),
-                    "bottom": max(float(word.get("bottom", word.get("top", 0))) for word in sequence),
-                    "spaced_label": True,
-                })
-                break
-        for label in sorted(labels, key=lambda word: float(word.get("top", 0))):
-            is_left = float(label.get("x0", 0)) < midpoint
-            if label.get("spaced_label"):
-                column_words = [
-                    word for word in words
-                    if float(word.get("x0", 0)) >= float(label.get("x0", 0)) - 2
-                    and float(word.get("top", 0)) >= float(label.get("top", 0))
-                ]
-            else:
-                column_words = [
-                    word for word in words
-                    if (float(word.get("x0", 0)) < midpoint) == is_left
-                    and float(word.get("top", 0)) >= float(label.get("top", 0))
-                ]
-            keyword_words = [
-                word for word in column_words
-                if float(word.get("top", 0)) > float(label.get("top", 0))
-                and re.fullmatch(
-                    r"(?:keywords?|key\s+words?|key\s+points?)",
-                    str(word.get("text", "")).strip().rstrip(":：").casefold(),
-                )
-            ]
-            if not keyword_words:
-                boundary = None
-            else:
-                boundary = min(keyword_words, key=lambda word: float(word.get("top", 0)))
-
-            end_top = float(boundary.get("top", 0)) if boundary else float(page.height)
-            abstract_words = [word for word in column_words if float(word.get("top", 0)) < end_top]
-            line_tops: list[float] = []
-            for word in sorted(abstract_words, key=lambda item: float(item.get("top", 0))):
-                top = float(word.get("top", 0))
-                if not line_tops or top - line_tops[-1] > 2.5:
-                    line_tops.append(top)
-            line_gaps = [
-                current - previous
-                for previous, current in zip(line_tops, line_tops[1:])
-                if 2.5 < current - previous <= 24
-            ]
-            paragraph_top = None
-            if line_gaps:
-                typical_gap = sorted(line_gaps)[len(line_gaps) // 2]
-                gap_threshold = max(16.0, typical_gap * 1.8)
-                for previous, current in zip(line_tops, line_tops[1:]):
-                    if current - previous <= gap_threshold:
-                        continue
-                    preceding = " ".join(
-                        str(word.get("text", ""))
-                        for word in abstract_words
-                        if float(word.get("top", 0)) < current
-                    )
-                    word_count = len(re.findall(r"[A-Za-z]+", preceding))
-                    sentence_count = len(re.findall(r"[.!?](?:\s|$)", preceding))
-                    if word_count >= 40 and sentence_count >= 2:
-                        paragraph_top = current
-                        break
-
-            if label.get("spaced_label"):
-                x0, x1 = max(0, float(label.get("x0", 0)) - 2), float(page.width)
-            else:
-                x0, x1 = (0, midpoint) if is_left else (midpoint, float(page.width))
-            top = max(0, float(label.get("top", 0)) - 1)
-            if paragraph_top is not None:
-                bottom = max(top + 1, paragraph_top - 1)
-            elif boundary:
-                bottom = min(float(page.height), float(boundary.get("bottom", boundary.get("top", 0))) + 1)
-            elif label.get("spaced_label"):
-                bottom = float(page.height)
-            else:
-                continue
-            try:
-                text = page.crop((x0, top, x1, bottom)).extract_text(x_tolerance=1.5) or ""
-            except Exception:
-                continue
-            abstract = abstract_section(
-                text + ("\nKeywords:" if paragraph_top is not None else "")
-            )
-            if abstract:
-                return abstract
-        return None
-
-    def _extract_pdf(self, pdf_path: str, ocr: bool = False, max_pages: int | None = None) -> dict:
-        p = Path(pdf_path)
-        if not p.exists():
-            return {"success": False, "error": f"PDF not found: {pdf_path}"}
-        try:
-            from pypdf import PdfReader
-
-            reader = PdfReader(str(p))
-            pages = reader.pages[:max_pages] if max_pages is not None else reader.pages
-            page_texts = [page.extract_text() or "" for page in pages]
-            result = {
-                "success": True,
-                "page_count": len(page_texts),
-                "file_size_kb": p.stat().st_size / 1024,
-                "page_texts": page_texts,
-                "pdfplumber_page_texts": [],
-                "image_ocr": [],
-                "column_page_abstracts": [],
-            }
-            try:
-                import pdfplumber
-
-                with pdfplumber.open(p) as pdf:
-                    layout_pages = pdf.pages[:max_pages] if max_pages is not None else pdf.pages
-                    result["pdfplumber_page_texts"] = [
-                        page.extract_text(x_tolerance=1.5) or "" for page in layout_pages
-                    ]
-                    result["layout_page_texts"] = [
-                        page.extract_text(layout=True) or "" for page in layout_pages
-                    ]
-                    result["column_page_abstracts"] = [
-                        self._pdf_column_abstract(page) for page in layout_pages
-                    ]
-            except Exception:
-                result["pdfplumber_page_texts"] = []
-                result["layout_page_texts"] = []
-                result["column_page_abstracts"] = []
-            if ocr and page_texts:
-                try:
-                    import shutil
-                    import subprocess
-                    import tempfile
-
-                    tesseract_executable = shutil.which("tesseract")
-                    if not tesseract_executable:
-                        result["image_ocr_error"] = (
-                            "未找到 Tesseract OCR 可执行文件；请安装 Tesseract，"
-                            "或传入已核验的 --abstract。"
-                        )
-                        return result
-
-                    import pypdfium2 as pdfium
-
-                    languages_result = subprocess.run(
-                        [tesseract_executable, "--list-langs"],
-                        capture_output=True,
-                        text=True,
-                        timeout=10,
-                    )
-                    if languages_result.returncode != 0:
-                        message = languages_result.stderr.strip() or "无法读取 Tesseract 语言包"
-                        raise RuntimeError(message)
-                    available_languages = {
-                        line.strip()
-                        for line in languages_result.stdout.splitlines()
-                        if re.fullmatch(r"[A-Za-z0-9_]+", line.strip())
-                    }
-                    languages = [
-                        language for language in ("chi_sim", "eng")
-                        if language in available_languages
-                    ]
-                    if not languages:
-                        raise RuntimeError("Tesseract 未安装 chi_sim 或 eng 语言数据")
-                    ocr_language = "+".join(languages)
-
-                    pdf = pdfium.PdfDocument(str(p))
-                    page_limit = min(len(pdf), max_pages) if max_pages is not None else len(pdf)
-                    for page_idx in range(page_limit):
-                        page = pdf[page_idx]
-                        bitmap = page.render(scale=1.5)
-                        img = bitmap.to_pil()
-                        with tempfile.TemporaryDirectory() as temp_dir:
-                            image_path = Path(temp_dir) / "page.png"
-                            img.save(image_path)
-                            proc = subprocess.run(
-                                [tesseract_executable, str(image_path), "stdout", "-l", ocr_language],
-                                capture_output=True,
-                                text=True,
-                                timeout=30,
-                            )
-                            if proc.returncode != 0:
-                                raise RuntimeError(proc.stderr.strip() or "Tesseract OCR 失败")
-                            if proc.stdout.strip():
-                                result["image_ocr"].append(
-                                    {"page": page_idx + 1, "text": proc.stdout.strip()[:2000]}
-                                )
-                except FileNotFoundError as e:
-                    missing = Path(str(e.filename or "")).name.lower()
-                    if missing in {"tesseract", "tesseract.exe"}:
-                        result["image_ocr_error"] = (
-                            "未找到 Tesseract OCR 可执行文件；请安装 Tesseract，"
-                            "或传入已核验的 --abstract。"
-                        )
-                    else:
-                        result["image_ocr_error"] = str(e)
-                except Exception as e:
-                    result["image_ocr_error"] = str(e)
-            return result
-        except Exception as e:
-            return {"success": False, "error": str(e)}
-
-    @staticmethod
-    def _labeled_layout_abstract(text_layer: str, layout_text: str) -> str | None:
-        """Extract a labeled abstract ending at the first clear two-column transition."""
-        layout_lines = (layout_text or "").splitlines()
-        start = next(
-            (
-                index for index, line in enumerate(layout_lines)
-                if re.fullmatch(r"\s*abstract\s*", line, re.I)
-            ),
-            None,
-        )
-        if start is None:
-            return None
-
-        layout_line_count = 0
-        for line in layout_lines[start + 1:]:
-            stripped = line.strip()
-            if not stripped:
-                continue
-            columns = [part.strip() for part in re.split(r"\s{3,}", stripped) if part.strip()]
-            if len(columns) >= 2 and min(map(len, columns[:2])) >= 12:
-                break
-            if re.match(
-                r"(?i)^(?:keywords?|key\s+words?|introduction|background|methods?|results?|discussion|conclusions?)\b",
-                stripped,
-            ):
-                break
-            layout_line_count += 1
-        if layout_line_count == 0:
-            return None
-
-        text_lines = (text_layer or "").splitlines()
-        text_start = next(
-            (index for index, line in enumerate(text_lines) if re.fullmatch(r"\s*abstract\s*", line, re.I)),
-            None,
-        )
-        if text_start is None:
-            return None
-        body_lines = []
-        for line in text_lines[text_start + 1:]:
-            if line.strip():
-                body_lines.append(line.strip())
-            if len(body_lines) >= layout_line_count:
-                break
-        if len(body_lines) != layout_line_count:
-            return None
-
-        abstract = " ".join(body_lines)
-        abstract = re.sub(r"(?<=\w)-\s+(?=\w)", "", abstract)
-        abstract = re.sub(r"\s+", " ", abstract).strip()
-        words = re.findall(r"\b[A-Za-z]+\b", abstract)
-        cjk = re.findall(r"[\u4e00-\u9fff]", abstract)
-        sentences = re.findall(r"[.!?。！？](?:\s|$)", abstract)
-        adequate_length = 40 <= len(words) <= 250 or 80 <= len(cjk) <= 600
-        if not (adequate_length and len(sentences) >= 2):
-            return None
-        if not re.search(
-            r"\b(?:study|studies|participants?|results?|findings?|we\s+(?:show|find|found|report|argue|propose)|suggests?|indicates?)\b|研究|参与者|结果|发现|表明|提出",
-            abstract,
-            re.I,
-        ):
-            return None
-        return abstract
-
-    @staticmethod
-    def _unlabelled_pdf_abstract_with_continuation(
-        first_page_text: str,
-        next_page_text: str,
-        next_page_layout: str,
-        title: str,
-    ) -> str | None:
-        """Join an unlabelled abstract only across a clear page continuation."""
-        abstract = unlabelled_text_front_page_abstract(first_page_text, title)
-        if not abstract or re.search(r"[.!?。！？][\"'’”）)\]]?\s*$", abstract):
-            return abstract
-
-        lines = (next_page_layout or "").splitlines()
-        first = next((index for index, line in enumerate(lines) if line.strip()), None)
-        if first is None:
-            return None
-
-        if re.match(r"^\d{1,3}\s+[A-Z][A-Za-z,.'’& -]{4,}$", lines[first].strip()):
-            first += 1
-        while first < len(lines) and not lines[first].strip():
-            first += 1
-        if first >= len(lines) or not re.match(r"^[\"'“‘(]*[a-z]", lines[first].strip()):
-            return None
-
-        continuation_layout_lines = []
-        index = first
-        while index < len(lines) and lines[index].strip():
-            continuation_layout_lines.append(lines[index].strip())
-            index += 1
-        if index >= len(lines) or not any(line.strip() for line in lines[index + 1:]):
-            return None
-
-        text_lines = (next_page_text or "").splitlines()
-        text_first = next((i for i, line in enumerate(text_lines) if line.strip()), None)
-        if text_first is None:
-            return None
-        if re.match(r"^\d{1,3}\s+[A-Z][A-Za-z,.'’& -]{4,}$", text_lines[text_first].strip()):
-            text_first += 1
-        text_continuation_lines = []
-        for line in text_lines[text_first:]:
-            if line.strip():
-                text_continuation_lines.append(line.strip())
-            if len(text_continuation_lines) == len(continuation_layout_lines):
-                break
-        if len(text_continuation_lines) != len(continuation_layout_lines):
-            return None
-
-        continuation = " ".join(text_continuation_lines)
-        continuation = re.sub(r"(?<=\w)-\s+(?=\w)", "", continuation)
-        if not re.search(r"[.!?。！？][\"'’”）)\]]?\s*$", continuation):
-            return None
-
-        combined = re.sub(r"\s+", " ", f"{abstract.rstrip()} {continuation}").strip()
-        words = re.findall(r"\b[A-Za-z]+\b", combined)
-        cjk_count = len(re.findall(r"[\u4e00-\u9fff]", combined))
-        sentence_count = len(re.findall(r"[.!?。！？](?:\s|$)", combined))
-        if not (60 <= len(words) <= 250 or 100 <= cjk_count <= 600) or sentence_count < 3:
-            return None
-        return combined
-
-    @staticmethod
-    def _unlabelled_front_page_abstract(layout_text: str, title: str) -> str | None:
-        """Accept a long abstract block only when layout marks a clear body transition."""
-        lines = (layout_text or "").splitlines()
-        normalize = lambda value: re.sub(r"[^a-z0-9\u4e00-\u9fff]", "", value.casefold())
-        normalized_title = normalize(title)
-        if not normalized_title:
-            return None
-
-        title_ends = []
-        for start in range(len(lines)):
-            candidate_lines = []
-            for end in range(start, min(start + 12, len(lines))):
-                if lines[end].strip():
-                    candidate_lines.append(lines[end].strip())
-                candidate = normalize(" ".join(candidate_lines))
-                if normalized_title in candidate:
-                    title_ends.append(end)
-                    break
-                if len(candidate) > len(normalized_title) + 40:
-                    break
-        if not title_ends:
-            return None
-        # A running header may repeat the title before references carried over
-        # from the previous entry; use the later title block on the first page.
-        title_end = max(title_ends)
-
-        non_abstract_heading = re.compile(
-            r"(?i)^\s*(?:glossary|contents|table\s+of\s+contents|further\s+reading|"
-            r"references?|reference\s+list|bibliography)\s*:?\s*$"
-        )
-        abstract_start = None
-        abstract_markers = re.compile(
-            r"\b(?:investigat\w*|examin\w*|stud(?:y|ies)|experiments?|participants?|results?|findings?|"
-            r"we (?:show|find|report|argue|propose)|propos\w*|present\w*|develop\w*|formulat\w*|"
-            r"theor\w*|model|framework|this (?:paper|article))\b|研究|实验|参与者|结果|发现|显示|提出|理论|模型",
-            re.I,
-        )
-        for index in range(title_end + 1, len(lines)):
-            line = lines[index].strip()
-            if non_abstract_heading.fullmatch(line):
-                return None
-            words = re.findall(r"[A-Za-z]+", line)
-            cjk_chars = re.findall(r"[\u4e00-\u9fff]", line)
-            marker_line = next(
-                (i for i in range(index, min(index + 4, len(lines))) if abstract_markers.search(lines[i])),
-                None,
-            )
-            if marker_line is not None:
-                line_indent = len(lines[index]) - len(lines[index].lstrip())
-                marker_indent = len(lines[marker_line]) - len(lines[marker_line].lstrip())
-                has_enough_text = len(words) >= 10 or len(cjk_chars) >= 30
-                if len(line) >= 70 and has_enough_text and abs(line_indent - marker_indent) <= 2:
-                    abstract_start = index
-                    break
-        if abstract_start is None:
-            return None
-
-        abstract_indent = len(lines[abstract_start]) - len(lines[abstract_start].lstrip())
-        body_start = None
-        for index in range(abstract_start + 1, len(lines) - 1):
-            if lines[index].strip() or lines[index + 1].strip():
-                continue
-            candidate = " ".join(
-                line.strip() for line in lines[abstract_start:index] if line.strip()
-            )
-            candidate = re.sub(r"(?<=\w)-\s+(?=\w)", "", candidate)
-            candidate = re.sub(r"\s+", " ", candidate).strip()
-            words = re.findall(r"\b[A-Za-z]+\b", candidate)
-            cjk_chars = re.findall(r"[\u4e00-\u9fff]", candidate)
-            sentence_count = len(re.findall(r"[.!?。！？](?:\s|$)", candidate))
-            if (60 <= len(words) <= 250 or 100 <= len(cjk_chars) <= 600) and sentence_count >= 2:
-                body_start = index
-                break
-        if body_start is None:
-            for index in range(abstract_start + 1, len(lines) - 1):
-                fragment = re.sub(r"[^A-Za-z]", "", lines[index].strip())
-                following = lines[index + 1].strip()
-                candidate = " ".join(
-                    line.strip() for line in lines[abstract_start:index] if line.strip()
-                )
-                candidate = re.sub(r"(?<=\w)-\s+(?=\w)", "", candidate)
-                words = re.findall(r"\b[A-Za-z]+\b", candidate)
-                sentence_count = len(re.findall(r"[.!?。！？](?:\s|$)", candidate))
-                if (
-                    len(fragment) <= 2
-                    and following[:1].islower()
-                    and 60 <= len(words) <= 250
-                    and sentence_count >= 2
-                ):
-                    body_start = index
-                    break
-        for index in range(abstract_start + 1, len(lines)):
-            if body_start is not None:
-                break
-            line = lines[index]
-            indent = len(line) - len(line.lstrip())
-            columns = [part.strip() for part in re.split(r"\s{3,}", line.strip())]
-            two_column_line = len([part for part in columns if len(part) >= 20]) >= 2
-            if indent <= abstract_indent - 3 and (len(line.strip()) >= 80 or two_column_line):
-                body_start = index
-                break
-        if body_start is None:
-            return None
-
-        candidate_lines = lines[abstract_start:body_start]
-        if any(
-            len([part for part in re.split(r"\s{3,}", line.strip()) if len(part) >= 20]) >= 2
-            for line in candidate_lines
-        ):
-            return None
-        if any(
-            line.strip()
-            and len(line) - len(line.lstrip()) > abstract_indent + 12
-            for line in candidate_lines
-        ):
-            return None
-        abstract = " ".join(line.strip() for line in candidate_lines if line.strip())
-        abstract = re.sub(r"(?<=\w)-\s+(?=\w)", "", abstract)
-        abstract = abstract.translate(str.maketrans({"ﬁ": "fi", "ﬂ": "fl", "ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl"}))
-        abstract = re.sub(r"\s+", " ", abstract).strip()
-        words = re.findall(r"\b[A-Za-z]+\b", abstract)
-        cjk_chars = re.findall(r"[\u4e00-\u9fff]", abstract)
-        markers = re.search(
-            r"\b(?:investigat\w*|examin\w*|stud(?:y|ies)|experiments?|participants?|results?|findings?|"
-            r"we (?:show|find|report|argue|propose)|propos\w*|present\w*|develop\w*|formulat\w*|"
-            r"theor\w*|model|framework|this (?:paper|article))\b",
-            abstract,
-            re.I,
-        ) or re.search(r"研究|实验|参与者|结果|发现|显示|提出|理论|模型", abstract)
-        adequate_length = 60 <= len(words) <= 250 or 100 <= len(cjk_chars) <= 600
-        sentence_count = len(re.findall(r"[.!?。！？](?:\s|$)", abstract))
-        if not (adequate_length and sentence_count >= 2 and markers):
-            return None
-        has_keyword_boundary = any(
-            re.match(r"(?i)^\s*(?:keywords?|key\s+words|关键词|关键字)\s*[:：]", line)
-            for line in lines[abstract_start:body_start]
-        )
-        if is_future_plan_introduction(abstract) and not has_keyword_boundary:
-            return None
-        return abstract
-
     def _companion_source_text_abstract(
         self,
         source: dict,
@@ -1803,8 +1293,8 @@ class Summarizer:
                 return None
             return candidate
 
-        extracted = self._extract_pdf(
-            str(source_file), max_pages=self.PDF_ABSTRACT_SCAN_PAGES
+        extracted = pdf.extract_pdf(
+            str(source_file), max_pages=pdf.PDF_ABSTRACT_SCAN_PAGES
         )
         if not extracted.get("success"):
             text_fallback = self._companion_source_text_abstract(
@@ -1819,69 +1309,51 @@ class Summarizer:
                 "error_code": "source-pdf-extraction-failed",
             }
         spacing_corrupted = False
-        text_layer_pages = [
-            *(extracted.get("page_texts") or []),
-            *(extracted.get("pdfplumber_page_texts") or []),
-            *(extracted.get("layout_page_texts") or []),
-        ]
-        has_readable_text_layer = any(
-            len(re.findall(r"[A-Za-z0-9]", str(page))) >= 40
-            or len(re.findall(r"[\u4e00-\u9fff]", str(page))) >= 20
-            for page in text_layer_pages
-        )
+
+        def discard_spacing_artifact(candidate: str | None) -> str | None:
+            nonlocal spacing_corrupted
+            if candidate and quality.has_suspicious_latin_letter_spacing(candidate):
+                spacing_corrupted = True
+                return None
+            return candidate
+
+        page_texts = extracted.get("page_texts") or []
+        pdfplumber_page_texts = extracted.get("pdfplumber_page_texts") or []
+        layout_pages = extracted.get("layout_page_texts") or []
         abstract = select_pdf_page_abstract(
-            extracted.get("page_texts") or [],
-            extracted.get("pdfplumber_page_texts") or [],
+            page_texts,
+            pdfplumber_page_texts,
             extracted.get("column_page_abstracts") or [],
         )
-        abstract = discard_mapping_artifact(abstract)
-        if abstract and quality.has_suspicious_latin_letter_spacing(abstract):
-            spacing_corrupted = True
-            abstract = None
-        if not abstract:
-            layout_pages = extracted.get("layout_page_texts") or []
-            text_pages = extracted.get("pdfplumber_page_texts") or extracted.get("page_texts") or []
-            if layout_pages and text_pages:
-                abstract = self._labeled_layout_abstract(text_pages[0], layout_pages[0])
-                abstract = discard_mapping_artifact(abstract)
-        if abstract and quality.has_suspicious_latin_letter_spacing(abstract):
-            spacing_corrupted = True
-            abstract = None
+        abstract = discard_spacing_artifact(discard_mapping_artifact(abstract))
+        text_pages = pdfplumber_page_texts or page_texts
+        if not abstract and layout_pages and text_pages:
+            abstract = layout.labeled_layout_abstract(text_pages[0], layout_pages[0])
+            abstract = discard_spacing_artifact(discard_mapping_artifact(abstract))
         if not abstract and allow_unlabelled:
-            page_texts = extracted.get("page_texts") or []
-            layout_pages = extracted.get("layout_page_texts") or []
             for page_index, page_text in enumerate(page_texts):
+                following = page_index + 1
                 for title in titles:
-                    abstract = unlabelled_text_front_page_abstract(page_text, title)
-                    if abstract and not re.search(r"[.!?。！？][\"'’”）)\]]?\s*$", abstract):
-                        if page_index + 1 < len(layout_pages):
-                            abstract = self._unlabelled_pdf_abstract_with_continuation(
-                                page_text,
-                                page_texts[page_index + 1],
-                                layout_pages[page_index + 1],
-                                title,
-                            )
-                        else:
-                            abstract = None
+                    abstract = layout.unlabelled_pdf_abstract_with_continuation(
+                        page_text,
+                        page_texts[following] if following < len(page_texts) else "",
+                        layout_pages[following] if following < len(layout_pages) else "",
+                        title,
+                    )
                     abstract = discard_mapping_artifact(abstract)
                     if abstract:
                         break
                 if abstract:
                     break
-        if abstract and quality.has_suspicious_latin_letter_spacing(abstract):
-            spacing_corrupted = True
-            abstract = None
-        if not abstract and allow_unlabelled:
-            layout_pages = extracted.get("layout_page_texts") or []
-            if layout_pages:
-                for title in titles:
-                    abstract = self._unlabelled_front_page_abstract(layout_pages[0], title)
-                    abstract = discard_mapping_artifact(abstract)
-                    if abstract:
-                        break
-        if abstract and quality.has_suspicious_latin_letter_spacing(abstract):
-            spacing_corrupted = True
-            abstract = None
+            abstract = discard_spacing_artifact(abstract)
+        if not abstract and allow_unlabelled and layout_pages:
+            for title in titles:
+                abstract = layout.unlabelled_front_page_abstract(layout_pages[0], title)
+                abstract = discard_mapping_artifact(abstract)
+                if abstract:
+                    break
+            abstract = discard_spacing_artifact(abstract)
+
         ocr_result = None
         if not abstract:
             text_fallback = self._companion_source_text_abstract(
@@ -1892,9 +1364,9 @@ class Summarizer:
                 if clean_fallback:
                     return text_fallback
 
-        if not abstract and (spacing_corrupted or mapping_corrupted or not has_readable_text_layer):
-            ocr_result = self._extract_pdf(
-                str(source_file), ocr=True, max_pages=self.PDF_ABSTRACT_SCAN_PAGES
+        if not abstract and (spacing_corrupted or mapping_corrupted or not pdf.has_readable_text_layer(extracted)):
+            ocr_result = pdf.extract_pdf(
+                str(source_file), ocr=True, max_pages=pdf.PDF_ABSTRACT_SCAN_PAGES
             )
             if not ocr_result.get("success"):
                 error_code = "source-pdf-text-mapping-corrupted" if mapping_corrupted else "source-pdf-ocr-failed"
@@ -1911,10 +1383,7 @@ class Summarizer:
                 str(page.get("text") or "") for page in ocr_result.get("image_ocr") or []
             ]
             abstract = pdf_text_abstract(ocr_pages)
-            abstract = discard_mapping_artifact(abstract)
-            if abstract and quality.has_suspicious_latin_letter_spacing(abstract):
-                spacing_corrupted = True
-                abstract = None
+            abstract = discard_spacing_artifact(discard_mapping_artifact(abstract))
         if not abstract:
             if mapping_corrupted:
                 ocr_note = str((ocr_result or {}).get("image_ocr_error") or "")

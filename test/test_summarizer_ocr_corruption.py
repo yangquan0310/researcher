@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
+from researcher.reading import pdf
 from researcher.reading.abstract import select_pdf_abstract_candidate_pair
 from researcher.reading.quality import abstract_appears_ocr_corrupted, repair_pdf_glyph_artifacts
 from researcher.summarize.summarizer import Summarizer
@@ -138,7 +139,7 @@ class SummarizerOcrCorruptionTests(unittest.TestCase):
                 "column_page_abstracts": [None],
             }
             ocr = {"success": True, "image_ocr": [{"text": clean}]}
-            with patch.object(self.summarizer, "_extract_pdf", side_effect=[extracted, ocr]) as extract:
+            with patch.object(pdf, "extract_pdf", side_effect=[extracted, ocr]) as extract:
                 result = self.summarizer._bound_source_abstract(manager, "ABCDEFGH")
 
         self.assertEqual(extract.call_count, 2)

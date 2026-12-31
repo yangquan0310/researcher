@@ -12,6 +12,7 @@ sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).
 from researcher.main import json_default
 from researcher.manage.manager import WikiSourceManager
 from researcher.manage.interoperability import InteroperabilityManager
+from researcher.reading import layout, pdf
 from researcher.reading.abstract import abstract_section
 from researcher.reading.quality import abstract_appears_truncated, is_non_substantive_abstract
 from researcher.reading.text import unlabelled_text_front_page_abstract
@@ -303,7 +304,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         generated = {"one_sentence_summary": "测试总结。", "key_points": ["关键点"]}
         with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
                 patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
-                patch.object(Summarizer, "_extract_pdf", return_value=extracted), \
+                patch.object(pdf, "extract_pdf", return_value=extracted), \
                 patch.object(summarizer, "_call_deepseek", return_value=generated):
             result = summarizer.summarize("ABCDEFGH")
 
@@ -354,7 +355,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         generated = {"one_sentence_summary": "EM 通过交替步骤估计潜变量模型。", "key_points": ["交替执行期望与最大化步骤。"]}
         with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
                 patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
-                patch.object(Summarizer, "_extract_pdf", return_value=extracted), \
+                patch.object(pdf, "extract_pdf", return_value=extracted), \
                 patch.object(summarizer, "_call_deepseek", return_value=generated):
             result = summarizer.summarize("ABCDEFGH")
 
@@ -447,7 +448,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         manager = WikiSourceManager(self.cfg)
         empty_pdf_text = {"success": True, "page_texts": [""], "layout_page_texts": []}
 
-        with patch.object(Summarizer, "_extract_pdf", return_value=empty_pdf_text) as extract_pdf:
+        with patch.object(pdf, "extract_pdf", return_value=empty_pdf_text) as extract_pdf:
             result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
 
         self.assertEqual(result["source_type"], "text")
@@ -478,12 +479,46 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         manager = WikiSourceManager(self.cfg)
         empty_pdf_text = {"success": True, "page_texts": [""], "layout_page_texts": []}
 
-        with patch.object(Summarizer, "_extract_pdf", return_value=empty_pdf_text):
+        with patch.object(pdf, "extract_pdf", return_value=empty_pdf_text):
             result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
 
         self.assertEqual(result["source_type"], "text")
         self.assertEqual(result["path"], "raw/papers/test-zotero-fulltext.txt")
         self.assertIn("digital tools change the situations", result["abstract"])
+
+    def test_unopenable_pdf_only_tries_companion_text(self):
+        root = Path(self.temp_dir.name)
+        (root / "sources").mkdir()
+        (root / "raw").mkdir()
+        path = root / "raw" / "test.pdf"
+        path.write_bytes(b"invalid pdf")
+        (root / "sources" / "test.md").write_text(
+            "---\ntitle: Test article\npageType: source\nid: source.test\n"
+            "zotero_item_key: ABCDEFGH\nraw_path: raw/test.pdf\n---\n",
+            encoding="utf-8",
+        )
+        manager = WikiSourceManager(self.cfg)
+        failure = {"success": False, "error": "PDF 读取失败"}
+        with patch.object(pdf, "extract_pdf", return_value=failure) as extract:
+            result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+        extract.assert_called_once_with(str(path), max_pages=12)
+        self.assertEqual(result["error_code"], "source-pdf-extraction-failed")
+        self.assertEqual(result["error"], failure["error"])
+        self.assertIsNone(result["abstract"])
+
+        abstract = (
+            "研究比较了不同阅读任务中受试者对词语的回忆表现。"
+            "结果显示，受试者在延迟测验中的回忆成绩与阅读时间相关。"
+        )
+        (root / "raw" / "test-zotero-fulltext.txt").write_text(
+            f"摘要\n{abstract}\n关键词：阅读", encoding="utf-8"
+        )
+        with patch.object(pdf, "extract_pdf", return_value=failure) as extract:
+            result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
+        extract.assert_called_once_with(str(path), max_pages=12)
+        self.assertEqual(result["abstract"], abstract)
+        self.assertEqual(result["source_type"], "text")
+        self.assertEqual(result["path"], "raw/test-zotero-fulltext.txt")
 
     def test_bound_pdf_legacy_fulltext_txt_extracts_unlabelled_abstract_with_author_markers(self):
         sources_dir = Path(self.temp_dir.name) / "sources"
@@ -517,7 +552,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         manager = WikiSourceManager(self.cfg)
         empty_pdf_text = {"success": True, "page_texts": [""], "layout_page_texts": []}
 
-        with patch.object(Summarizer, "_extract_pdf", return_value=empty_pdf_text) as extract_pdf:
+        with patch.object(pdf, "extract_pdf", return_value=empty_pdf_text) as extract_pdf:
             result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
 
         self.assertEqual(result["source_type"], "text")
@@ -555,7 +590,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         generated = {"one_sentence_summary": "完整摘要总结。", "key_points": ["完整摘要关键发现。"]}
         with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
                 patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
-                patch.object(Summarizer, "_extract_pdf", return_value=extracted), \
+                patch.object(pdf, "extract_pdf", return_value=extracted), \
                 patch.object(summarizer := Summarizer(self.cfg), "_call_deepseek", return_value=generated) as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
@@ -605,7 +640,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         summarizer = Summarizer(self.cfg)
         with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
                 patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
-                patch.object(Summarizer, "_extract_pdf", return_value=extracted) as extract_pdf, \
+                patch.object(pdf, "extract_pdf", return_value=extracted) as extract_pdf, \
                 patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek:
             result = summarizer.summarize("ABCDEFGH")
 
@@ -674,7 +709,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         with (
             patch.object(WikiSourceManager, "zotero_item", return_value=item),
             patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}),
-            patch.object(Summarizer, "_extract_pdf", return_value=extracted),
+            patch.object(pdf, "extract_pdf", return_value=extracted),
             patch.object(summarizer, "_call_deepseek", return_value=generated) as call_deepseek,
         ):
             result = summarizer.summarize("ABCDEFGH")
@@ -1113,7 +1148,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             sources_dir=sources_dir,
             wiki_root=Path(self.temp_dir.name),
         )
-        with patch.object(Summarizer, "_extract_pdf", return_value=extracted):
+        with patch.object(pdf, "extract_pdf", return_value=extracted):
             result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
 
         self.assertEqual(
@@ -1153,7 +1188,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             wiki_root=Path(self.temp_dir.name),
         )
         summarizer = Summarizer(self.cfg)
-        with patch.object(Summarizer, "_extract_pdf", return_value=extracted), \
+        with patch.object(pdf, "extract_pdf", return_value=extracted), \
                 patch.object(summarizer, "_companion_source_text_abstract", return_value=None):
             result = summarizer._bound_source_abstract(manager, "ABCDEFGH")
 
@@ -1186,14 +1221,16 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
                 return None
 
         pypdf = ModuleType("pypdf")
-        pypdf.PdfReader = lambda _path: SimpleNamespace(
-            pages=[SimpleNamespace(extract_text=lambda: "Abstract\nAccordingto Karl Popper")]
-        )
+        reader = MagicMock()
+        reader.__enter__.return_value.pages = [
+            SimpleNamespace(extract_text=lambda: "Abstract\nAccordingto Karl Popper")
+        ]
+        pypdf.PdfReader = lambda _path: reader
         pdfplumber = ModuleType("pdfplumber")
         pdfplumber.open = lambda _path: PdfDocument()
 
         with patch.dict(sys.modules, {"pypdf": pypdf, "pdfplumber": pdfplumber}):
-            result = Summarizer(self.cfg)._extract_pdf(str(pdf_path), max_pages=1)
+            result = pdf.extract_pdf(str(pdf_path), max_pages=1)
 
         self.assertTrue(result["success"])
         self.assertEqual(tolerances, [1.5])
@@ -1229,7 +1266,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             sources_dir=sources_dir,
             wiki_root=Path(self.temp_dir.name),
         )
-        with patch.object(Summarizer, "_extract_pdf", return_value=extracted) as extract_pdf:
+        with patch.object(pdf, "extract_pdf", return_value=extracted) as extract_pdf:
             result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
 
         self.assertEqual(result["abstract"].split("【关键字】")[0].strip(), abstract.split("摘 要\n", 1)[1].split("【关键字】", 1)[0].strip())
@@ -1315,8 +1352,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
                 patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(
-                    Summarizer,
-                    "_extract_pdf",
+                    pdf,
+                    "extract_pdf",
                     side_effect=[plain_extraction, ocr_extraction],
                 ) as extract_pdf, \
                 patch.object(summarizer, "_call_deepseek", return_value=generated):
@@ -1338,8 +1375,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         with pdf_path.open("wb") as stream:
             writer.write(stream)
 
-        with patch("shutil.which", return_value=None):
-            result = Summarizer(self.cfg)._extract_pdf(str(pdf_path), ocr=True, max_pages=1)
+        with patch("researcher.reading.pdf.which", return_value=None):
+            result = pdf.extract_pdf(str(pdf_path), ocr=True, max_pages=1)
 
         self.assertTrue(result["success"])
         self.assertIn("未找到 Tesseract OCR 可执行文件", result["image_ocr_error"])
@@ -1357,19 +1394,33 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         with pdf_path.open("wb") as stream:
             writer.write(stream)
 
+        closed = []
+
         class FakeImage:
+            def close(self):
+                closed.append("image")
+
             def save(self, path):
                 Path(path).write_bytes(b"image")
 
         class FakeBitmap:
+            def close(self):
+                closed.append("bitmap")
+
             def to_pil(self):
                 return FakeImage()
 
         class FakePage:
+            def close(self):
+                closed.append("page")
+
             def render(self, scale):
                 return FakeBitmap()
 
         class FakePdfiumDocument(list):
+            def close(self):
+                closed.append("document")
+
             def __init__(self, _path):
                 super().__init__([FakePage() for _ in range(4)])
 
@@ -1382,14 +1433,15 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             SimpleNamespace(returncode=0, stdout="摘要页一", stderr=""),
             SimpleNamespace(returncode=0, stdout="摘要页二", stderr=""),
         ]
-        with patch("shutil.which", return_value="tesseract"), patch.dict(
+        with patch("researcher.reading.pdf.which", return_value="tesseract"), patch.dict(
             sys.modules,
             {"pypdfium2": SimpleNamespace(PdfDocument=FakePdfiumDocument)},
-        ), patch("subprocess.run", side_effect=responses) as run:
-            result = Summarizer(self.cfg)._extract_pdf(str(pdf_path), ocr=True, max_pages=2)
+        ), patch("researcher.reading.pdf.run_process", side_effect=responses) as run:
+            result = pdf.extract_pdf(str(pdf_path), ocr=True, max_pages=2)
 
         self.assertEqual(result["page_count"], 2)
         self.assertEqual([page["page"] for page in result["image_ocr"]], [1, 2])
+        self.assertEqual(closed, ["image", "bitmap", "page"] * 2 + ["document"])
         self.assertEqual(run.call_count, 3)
         for call in run.call_args_list[1:]:
             self.assertEqual(call.args[0][-2:], ["-l", "chi_sim+eng"])
@@ -1425,8 +1477,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "image_ocr_error": "Tesseract 未安装 chi_sim 或 eng 语言数据",
         }
         with patch.object(
-            Summarizer,
-            "_extract_pdf",
+            pdf,
+            "extract_pdf",
             side_effect=[plain_extraction, ocr_failure],
         ):
             result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
@@ -1461,11 +1513,11 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "pdfplumber_page_texts": [body_text],
             "layout_page_texts": [body_text],
         }
-        with patch.object(Summarizer, "_extract_pdf", return_value=text_extraction) as extract_pdf:
+        with patch.object(pdf, "extract_pdf", return_value=text_extraction) as extract_pdf:
             result = Summarizer(self.cfg)._bound_source_abstract(manager, "ABCDEFGH")
 
         extract_pdf.assert_called_once_with(
-            str(raw_dir / "searchable.pdf"), max_pages=Summarizer.PDF_ABSTRACT_SCAN_PAGES
+            str(raw_dir / "searchable.pdf"), max_pages=pdf.PDF_ABSTRACT_SCAN_PAGES
         )
         self.assertIsNone(result["abstract"])
         self.assertEqual(result["error_code"], "source-pdf-abstract-not-found")
@@ -1511,8 +1563,8 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
                 patch.object(WikiSourceManager, "pdf", return_value={"key": "ATTACH01"}), \
                 patch.object(
-                    Summarizer,
-                    "_extract_pdf",
+                    pdf,
+                    "extract_pdf",
                     return_value={
                         "success": True,
                         "page_count": 1,
@@ -1845,7 +1897,7 @@ The main text begins here and is not part of the abstract.
             ]
         )
 
-        result = Summarizer._unlabelled_front_page_abstract(layout_text, "Test article")
+        result = layout.unlabelled_front_page_abstract(layout_text, "Test article")
 
         self.assertIsNone(result)
 
@@ -1862,7 +1914,7 @@ The main text begins here and is not part of the abstract.
             ]
         )
 
-        result = Summarizer._unlabelled_front_page_abstract(layout_text, "自我参照与个人信息编码")
+        result = layout.unlabelled_front_page_abstract(layout_text, "自我参照与个人信息编码")
 
         self.assertIsNotNone(result)
         self.assertIn("两项实验", result)
@@ -1880,7 +1932,7 @@ T
 heoretical structures within cognitive science come in different forms and introduce the main text.
 """
 
-        result = Summarizer._unlabelled_front_page_abstract(
+        result = layout.unlabelled_front_page_abstract(
             layout_text,
             "The episodic buffer: a new component of working memory",
         )
@@ -1911,7 +1963,7 @@ heoretical structures within cognitive science come in different forms and intro
         }
         with patch.object(WikiSourceManager, "zotero_item", return_value=item), \
                 patch.object(WikiSourceManager, "pdf", return_value=None), \
-                patch.object(Summarizer, "_extract_pdf") as extract_pdf:
+                patch.object(pdf, "extract_pdf") as extract_pdf:
             result = summarizer.summarize("ABCDEFGH")
 
         self.assertFalse(result["success"])
