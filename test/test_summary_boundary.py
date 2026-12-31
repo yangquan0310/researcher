@@ -37,6 +37,8 @@ _TEXT = (
     "The findings support an association between reading time and recall accuracy."
 )
 _COMPANION = "raw/study-zotero-fulltext.txt"
+_PDF = "raw/study.pdf"
+_SPACED = _TEXT.replace("memory", "m e m o r y")
 _FAILED = {"success": False, "error": "无法读取 PDF"}
 _READABLE = {"success": True, "page_texts": ["Introduction\nThis page provides background and discusses related work."]}
 
@@ -54,6 +56,16 @@ def _text(root, path, abstract):
     target = root / path
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(f"Abstract\n{abstract}\nKeywords: study\n", encoding="utf-8")
+
+
+def _page(abstract):
+    return f"Abstract\n{abstract}\nKeywords: study"
+
+
+def _bind_pdf(root):
+    _bind(root, "study.md", _PDF)
+    (root / "raw").mkdir(exist_ok=True)
+    (root / _PDF).write_bytes(b"fixture")
 
 
 def _run(root, zotero="", explicit=None):
@@ -119,6 +131,28 @@ def test_corrupt_companion_cannot_replace_brief_zotero_abstract(tmp_path, extrac
     assert result["source_abstract_ocr_corrupted"] and not result["zotero_abstract_incomplete_vs_source"]
     model.assert_called_once_with(short, _SETTINGS)
     extract.assert_called_once()
+
+
+@pytest.mark.parametrize("ocr", [
+    {"success": True, "image_ocr": []},
+    {"success": True, "image_ocr_error": "OCR unavailable"},
+    {"success": False, "error": "OCR failed"},
+    {"success": True, "image_ocr": [{"text": _page(_SPACED)}]},
+], ids=["empty", "unavailable", "failed", "corrupt"])
+def test_pdf_spacing_failure_preserves_diagnostic(tmp_path, ocr):
+    _bind_pdf(tmp_path)
+    extracted = {"success": True, "page_texts": [_page(_SPACED)]}
+    with patch.object(pdf, "extract_pdf", side_effect=[extracted, ocr]) as extract:
+        result, model = _run(tmp_path)
+    model.assert_not_called()
+    assert extract.call_count == 2 and extract.call_args.kwargs["ocr"] is True
+    assert not result["success"] and result["abstract"] is None
+    assert result["errors"][-1]["code"] == "source-pdf-text-spacing-corrupted"
+    assert result["source_abstract_ocr_corrupted"] is True
+    assert result["abstract_evidence_path"] == _PDF
+    note = ocr.get("error") or ocr.get("image_ocr_error")
+    if note:
+        assert note in result["errors"][-1]["message"]
 
 
 def test_explicit_abstract_skips_bound_file(tmp_path):

@@ -102,20 +102,15 @@ def _pdf_error(raw_path: str, code: str, message: str) -> dict:
 
 def _ocr_evidence(source_file: Path, raw_path: str, damage: str | None) -> dict:
     result = pdf.extract_pdf(str(source_file), ocr=True, max_pages=pdf.PDF_ABSTRACT_SCAN_PAGES)
-    if not result.get("success"):
-        message = str(result.get("error") or "PDF OCR 失败")
-        if damage == "mapping":
-            return _pdf_error(
-                raw_path, "source-pdf-text-mapping-corrupted",
-                f"PDF 摘要文本疑似含有字体映射数字残留，OCR 回退失败：{message}",
-            )
-        return _pdf_error(raw_path, "source-pdf-ocr-failed", message)
-
-    abstract = pdf_text_abstract([str(page.get("text") or "") for page in result.get("image_ocr") or []])
+    if result.get("success"):
+        abstract = pdf_text_abstract([str(page.get("text") or "") for page in result.get("image_ocr") or []])
+        note = str(result.get("image_ocr_error") or "")
+    else:
+        abstract = None
+        note = str(result.get("error") or "PDF OCR 失败")
     ocr_damage = _corruption(abstract)
     if abstract and not ocr_damage:
         return _pdf_evidence(abstract, raw_path)
-    note = str(result.get("image_ocr_error") or "")
     if "mapping" in (damage, ocr_damage):
         code = "source-pdf-text-mapping-corrupted"
         message = "PDF 摘要文本疑似含有字体映射数字残留；未将损坏候选交给模型。"
@@ -521,7 +516,9 @@ class Summarizer:
             candidate = self._bound_source_abstract(source, allow_unlabelled=True)
             source_evidence = _checked_source(candidate or {})
         bound = source_evidence.get("abstract")
-        source_corrupted = source_evidence.get("error_code") == "source-abstract-ocr-corrupted"
+        source_corrupted = source_evidence.get("error_code") in {
+            "source-abstract-ocr-corrupted", "source-pdf-text-spacing-corrupted",
+        }
         richer = bool(usable and bound and quality.source_abstract_is_materially_richer(bound, usable))
 
         evidence = argument or usable
