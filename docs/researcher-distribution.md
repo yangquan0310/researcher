@@ -4,12 +4,12 @@
 
 ## 发布物
 
-同一源码生成两个版本一致的包。插件采用语义版本 `0.3.0-beta.4`，对应的 Python 预发布版本为 `0.3.0b4`。此次 beta 将相同版本配套使用。`schema_version` 只描述命令结果。
+同一源码生成两个版本一致的包。插件采用语义版本 `0.3.0-beta.5`，对应的 Python 预发布版本为 `0.3.0b5`。此次 beta 将相同版本配套使用。`schema_version` 只描述命令结果。
 
 | 文件 | 内容 |
 |---|---|
-| `researcher_workbench-0.3.0b4-py3-none-any.whl` | CLI、共享代码、MCP 入口、默认配置、wiki 指南模板和版本 |
-| `researcher-0.3.0-beta.4.zip` | 可直接解压至插件目录，根层包含 `plugin.json`、`mcp.json`、`.codex-plugin/`、`.mcp.json`、`skills/` 和 `assets/` |
+| `researcher_workbench-0.3.0b5-py3-none-any.whl` | CLI、共享代码、MCP 入口、默认配置、wiki 指南模板和版本 |
+| `researcher-0.3.0-beta.5.zip` | 可直接解压至插件目录，根层包含 `plugin.json`、`mcp.json`、`.codex-plugin/`、`.mcp.json`、`skills/` 和 `assets/` |
 | `SHA256SUMS` | 两个文件的 SHA-256，校对时须同时核实下载来源 |
 
 ## 从本地发布物安装
@@ -17,10 +17,10 @@
 使用 Python 3.11 或更新版本。以下示例从仓库根目录使用本地发布物。先将两个文件的散列与本次发布的可信清单逐一核对，再安装。跨平台自行构建时，wheel 可能因 ZIP 创建系统标记不同而产生不同的散列。校验下载包时，任何散列差异都应先停止安装并确认来源。
 
 ```powershell
-$release = "./dist/0.3.0-beta.4"
+$release = "./dist/0.3.0-beta.5"
 Get-Content "$release/SHA256SUMS"
 Get-FileHash "$release/*.whl","$release/*.zip" -Algorithm SHA256
-uv tool install "$release/researcher_workbench-0.3.0b4-py3-none-any.whl[mcp]"
+uv tool install "$release/researcher_workbench-0.3.0b5-py3-none-any.whl[mcp]"
 Get-Command researcher,researcher-mcp
 researcher --version
 researcher config status
@@ -33,7 +33,7 @@ researcher config status
 确保启动宿主的环境能找到 `researcher-mcp`。首次安装先运行 `researcher config init` 核对用户目录，确认后运行 `researcher config init --yes` 创建受限的配置目录。再在与发布物对应的干净 Git 工作树中运行以下命令，对照已提交的代码、插件和依赖锁核对发布物，将 ZIP 解到新的本机目录，并在其中生成本地市场。市场路径必须保留，日常加载不依赖开发目录。
 
 ```powershell
-$market = "$HOME/.researcher/releases/0.3.0-beta.4/marketplace"
+$market = "$HOME/.researcher/releases/0.3.0-beta.5/marketplace"
 python tools/stage_plugin.py --release $release --target $market
 codex plugin marketplace add $market
 codex plugin add researcher@researcher-local --json
@@ -79,7 +79,7 @@ uv run --no-sync python tools/verify_release.py --codex
 
 ### 基础安装和本地笔记
 
-基础 CLI 与启用 MCP 的 wheel 必须分别在干净环境安装。在无宿主、无扩展配置、无 uv 可执行文件的环境中，检查初始化预览、授权后补缺、重复执行不覆盖、笔记写入与关键词查询、结构校验和查询脱敏。插件需要的指南、图标和连接声明按文件清单逐项核对。旧版审计背景见[审计修复记录](researcher-audit-remediation-2026-09-17.md)。
+同一 wheel 分别在干净环境中安装基础 CLI 和带 `[mcp]` 的版本。两种安装都用正常摘要和词内插入数字的损坏摘要检查本地阅读模块，逐字节比对初始化生成的 `AGENTS.md` 与包内 `researcher/wiki/wiki-guide.md`。在无宿主、无扩展配置、无 uv 可执行文件的环境中，检查初始化预览、授权后补缺、重复执行不覆盖、笔记写入与关键词查询、结构校验和查询脱敏。基础安装须确认没有 MCP 依赖，带 `[mcp]` 的安装另检查 11 个只读工具、越权参数拒绝及 `wiki_stats` 与 CLI 的统计一致性。插件需要的指南、图标和连接声明按文件清单逐项核对。旧版审计背景见[审计修复记录](researcher-audit-remediation-2026-09-17.md)。
 
 ### Zotero 与来源页互通
 
