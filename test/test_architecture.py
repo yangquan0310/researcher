@@ -1,4 +1,4 @@
-"""固定 CLI、MCP 和分层迁移期间的导入约束。"""
+"""固定 CLI、MCP 和基础模块与扩展之间的导入约束。"""
 
 import argparse
 import ast
@@ -16,7 +16,7 @@ from researcher import main as cli
 
 
 _ENTRY_POINTS = {"researcher.main", "researcher.mcp_server", "researcher.mcp_tools"}
-_EXTENSIONS = {"researcher.extensions", "researcher.manage", "researcher.summarize"}
+_RETIRED = {"researcher.manage", "researcher.summarize", "researcher.utils"}
 
 
 def forbidden_imports(source: str, package: str) -> set[str]:
@@ -31,12 +31,13 @@ def forbidden_imports(source: str, package: str) -> set[str]:
             names.update(f"{module}.{alias.name}" for alias in node.names)
     roots = {".".join(name.split(".")[:2]) for name in names}
     if package == "researcher.extensions" or package.startswith("researcher.extensions."):
-        return roots & _ENTRY_POINTS
-    return roots & (_ENTRY_POINTS | _EXTENSIONS)
+        return roots & (_ENTRY_POINTS | _RETIRED)
+    return roots & (_ENTRY_POINTS | _RETIRED | {"researcher.extensions"})
 
 
 def test_dependency_guard_resolves_relative_imports():
     assert forbidden_imports("from ..extensions import webdav", "researcher.wiki") == {"researcher.extensions"}
+    assert forbidden_imports("from researcher import utils", "researcher.extensions") == {"researcher.utils"}
     assert forbidden_imports("import researcher.mcp_server", "researcher.reading") == {"researcher.mcp_server"}
     assert forbidden_imports("from . import local", "researcher.search") == set()
 
@@ -70,17 +71,26 @@ import researcher.mcp_tools
 
 def test_dependency_direction_in_existing_packages():
     root = Path(cli.__file__).resolve().parent
+    paths = [root / "download.py"]
     for name in ("search", "reading", "wiki", "extensions"):
         directory = root / name
-        if name != "search" and not directory.exists():
-            continue
+        assert directory.is_dir(), name
         assert (directory / "__init__.py").is_file(), name
-        paths = sorted(directory.rglob("*.py"))
-        assert any(path.name != "__init__.py" for path in paths), name
-        for path in paths:
-            package = ".".join(path.parent.relative_to(root.parent).parts)
-            violations = forbidden_imports(path.read_text(encoding="utf-8"), package)
-            assert not violations, (path.relative_to(root), violations)
+        modules = sorted(directory.rglob("*.py"))
+        assert any(path.name != "__init__.py" for path in modules), name
+        paths.extend(modules)
+    for path in paths:
+        package = ".".join(path.parent.relative_to(root.parent).parts)
+        violations = forbidden_imports(path.read_text(encoding="utf-8"), package)
+        assert not violations, (path.relative_to(root), violations)
+
+
+def test_retired_packages_have_no_source():
+    root = Path(cli.__file__).resolve().parent
+    for module in _RETIRED:
+        name = module.split(".")[-1]
+        assert not (root / f"{name}.py").exists(), name
+        assert not list((root / name).rglob("*.py")), name
 
 
 def _subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:

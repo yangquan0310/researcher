@@ -225,9 +225,15 @@ class ZoteroItems:
         path = f"/items/{item_key}"
         try:
             item = self.client.zotero_web_get(path)
-            data = item.get("data", item) if isinstance(item, dict) else {}
-            if data and data.get("itemType") not in {"attachment", "note", "annotation"}:
+            if item == {}:
+                return None
+            # 规范化只保留书目字段，先检查响应外层和 data 内的键、归属及删除标记。
+            data, issues = check_item(item, item_key.upper())
+            if not issues:
                 return zotero_record(item)
+            # 只有键匹配的附件、笔记和批注可以按非书目项忽略。
+            if strict and ("key" in issues or data.get("itemType") not in ("attachment", "note", "annotation")):
+                raise RuntimeError("Zotero 响应未能确认同一顶层书目条目")
         except ServiceConfigurationError:
             raise
         except RuntimeError as exc:
@@ -948,7 +954,7 @@ class ZoteroItems:
         source = bindings.source_file(source_file)
         if source.get("success") is False:
             return source | {"action": "publish", "dry_run": dry_run}
-        if source["zotero_item_key"] and self.zotero_item(source["zotero_item_key"]):
+        if source["zotero_item_key"] and self.zotero_item(source["zotero_item_key"], strict=True):
             return operation_result("publish", "source", False, dry_run=dry_run, conflicts=[issue_row("duplicate", "source-already-has-valid-zotero-item", source=source, key=source["zotero_item_key"], recommendation="无需重复创建；如需修复请使用 refresh 或 bind")])
         if not (ris or bibtex):
             return operation_result("publish", "source", False, dry_run=dry_run, errors=[{"code": "verified-metadata-required", "message": "publish 需要经核验的 RIS 或 BibTeX；正文候选标识符不能创建 Zotero 条目"}])

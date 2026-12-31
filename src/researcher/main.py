@@ -198,7 +198,7 @@ def cmd_manage(args, cfg):
     if args.manage_cmd in {"upload", "download"}:
         return _transfer(args, cfg)
     if args.manage_cmd == "summarize":
-        from researcher.summarize import Summarizer
+        from researcher.extensions.summarize import Summarizer
         return Summarizer(cfg).summarize(args.item_key, abstract=args.abstract)
 
     from researcher.extensions.zotero.client import ZoteroClient

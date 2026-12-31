@@ -1,14 +1,13 @@
 import json
 import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
-from researcher.summarize.summarizer import Summarizer
+from researcher.extensions import deepseek
 
 
 class SummarizeCoreConclusionPromptTests(unittest.TestCase):
@@ -16,19 +15,19 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         abstract = "Participants completed a survey examining social support and anxiety symptoms."
 
         self.assertTrue(
-            Summarizer._has_unsupported_causal_language(
+            deepseek._has_unsupported_causal_language(
                 abstract,
                 ["社会支持可有效降低焦虑症状。", "心理资本能够改善心理健康。"],
             )
         )
         self.assertFalse(
-            Summarizer._has_unsupported_causal_language(
+            deepseek._has_unsupported_causal_language(
                 abstract,
                 ["社会支持与较低焦虑相关。", "社会支持可以正向预测幸福感。"],
             )
         )
         self.assertFalse(
-            Summarizer._has_unsupported_causal_language(
+            deepseek._has_unsupported_causal_language(
                 "Participants completed a randomized experiment testing an intervention.",
                 ["该干预降低了焦虑症状。"],
             )
@@ -42,7 +41,7 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
             "can also impact employee well-being indirectly by contributing to negative health behaviors."
         )
         self.assertFalse(
-            Summarizer._has_unsupported_causal_language(
+            deepseek._has_unsupported_causal_language(
                 abstract,
                 ["综述工作压力与健康结局的关联，并讨论其对员工福祉和健康行为的潜在影响。"],
             )
@@ -57,14 +56,14 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         )
 
         self.assertFalse(
-            Summarizer._has_unsupported_causal_language(
+            deepseek._has_unsupported_causal_language(
                 abstract,
                 ["该理论模型提出，将互联网用于增进关系可能减少孤独感。"],
             )
         )
 
     def test_review_with_proposed_effect_does_not_trigger_observational_repair(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         abstract = (
             "Drawing conclusions is difficult because cross-sectional studies dominate the literature, "
             "making causation difficult to establish. In this review, we present our theoretical model "
@@ -76,8 +75,8 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
             "key_points": ["作者提出孤独感与社交互联网使用存在双向动态关系。"],
         }, ensure_ascii=False)}}]}
 
-        with patch.object(Summarizer, "_deepseek_completion", return_value=response) as complete:
-            result = summarizer._call_deepseek(abstract)
+        with patch.object(deepseek, "_completion", return_value=response) as complete:
+            result = deepseek.generate(abstract, settings)
 
         self.assertEqual(complete.call_count, 1)
         self.assertIn("可能减少孤独感", result["one_sentence_summary"])
@@ -90,13 +89,13 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         ):
             with self.subTest(abstract=abstract):
                 self.assertTrue(
-                    Summarizer._has_unsupported_causal_language(
+                    deepseek._has_unsupported_causal_language(
                         abstract, ["工作压力降低员工焦虑。"]
                     )
                 )
 
     def test_review_abstract_with_association_and_impact_language_needs_no_repair(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         abstract = (
             "This article introduces key concepts of work-related stress relevant to psychosomatic "
             "medicine. According to the Japanese National Survey of Health, the most frequent stressors "
@@ -110,14 +109,14 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
             "key_points": ["工作压力与心血管疾病、失眠、抑郁及焦虑等不良健康结果相关。"],
         }, ensure_ascii=False)}}]}
 
-        with patch.object(Summarizer, "_deepseek_completion", return_value=response) as complete:
-            result = summarizer._call_deepseek(abstract)
+        with patch.object(deepseek, "_completion", return_value=response) as complete:
+            result = deepseek.generate(abstract, settings)
 
         self.assertEqual(complete.call_count, 1)
         self.assertIn("潜在影响", result["one_sentence_summary"])
 
     def test_repairs_causal_language_in_observational_summary(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         abstract = "Participants completed a cross-sectional survey of psychological capital and anxiety."
         causal = {"choices": [{"message": {"content": json.dumps({
             "one_sentence_summary": "心理资本可有效降低焦虑。",
@@ -128,8 +127,8 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
             "key_points": ["心理资本在统计模型中呈现与焦虑相关的间接路径。"],
         }, ensure_ascii=False)}}]}
 
-        with patch.object(Summarizer, "_deepseek_completion", side_effect=[causal, corrected]) as complete:
-            result = summarizer._call_deepseek(abstract)
+        with patch.object(deepseek, "_completion", side_effect=[causal, corrected]) as complete:
+            result = deepseek.generate(abstract, settings)
 
         self.assertEqual(complete.call_count, 2)
         self.assertEqual(result["one_sentence_summary"], "心理资本与较低焦虑相关。")
@@ -141,7 +140,7 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         self.assertNotIn("不得改变结论、范围或事实", repair_system)
 
     def test_normalizes_mediation_percentage_without_causal_retry(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         abstract = (
             "This cross-sectional study tested whether smartphone addiction mediates the association "
             "between sleep quality and depressive symptoms."
@@ -154,8 +153,8 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
             ],
         }, ensure_ascii=False)}}]}
 
-        with patch.object(Summarizer, "_deepseek_completion", return_value=response) as complete:
-            result = summarizer._call_deepseek(abstract)
+        with patch.object(deepseek, "_completion", return_value=response) as complete:
+            result = deepseek.generate(abstract, settings)
 
         self.assertEqual(complete.call_count, 1)
         self.assertEqual(
@@ -173,47 +172,47 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
 
     def test_observational_mediation_normalizer_does_not_allow_causal_sentence(self):
         evidence = "This cross-sectional study tested mediation between sleep quality and depression."
-        summary, points = Summarizer._normalize_observational_mediation_effects(
+        summary, points = deepseek._normalize_observational_mediation_effects(
             evidence,
             "睡眠质量间接影响抑郁症状。",
             ["睡眠质量间接影响抑郁症状。"],
         )
 
         self.assertEqual(summary, "睡眠质量间接影响抑郁症状。")
-        self.assertTrue(Summarizer._has_unsupported_causal_language(evidence, [summary, *points]))
+        self.assertTrue(deepseek._has_unsupported_causal_language(evidence, [summary, *points]))
 
     def test_observational_gate_ignores_prevention_noun_but_not_causal_verb(self):
         evidence = "Participants completed a cross-sectional survey about health."
 
         self.assertFalse(
-            Summarizer._has_unsupported_causal_language(
+            deepseek._has_unsupported_causal_language(
                 evidence,
                 ["未来研究可开发有效的预防和治疗方案。"],
             )
         )
         self.assertTrue(
-            Summarizer._has_unsupported_causal_language(
+            deepseek._has_unsupported_causal_language(
                 evidence,
                 ["该方案预防了抑郁症状。"],
             )
         )
 
     def test_rejects_observational_causal_claim_after_repair_retries(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         abstract = "Participants completed a cross-sectional survey of psychological capital and anxiety."
         response = {"choices": [{"message": {"content": json.dumps({
             "one_sentence_summary": "心理资本可有效降低焦虑。",
             "key_points": ["心理资本会减少焦虑症状。"],
         }, ensure_ascii=False)}}]}
 
-        with patch.object(Summarizer, "_deepseek_completion", side_effect=[response] * 4) as complete:
+        with patch.object(deepseek, "_completion", side_effect=[response] * 4) as complete:
             with self.assertRaisesRegex(RuntimeError, "after two regular and one final evidence-grounded repair"):
-                summarizer._call_deepseek(abstract)
+                deepseek.generate(abstract, settings)
 
         self.assertEqual(complete.call_count, 4)
 
     def test_final_repair_overrides_causal_claims_in_survey_abstract(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         abstract = (
             "Participants completed a cross-sectional survey. Both psychological capital and social support "
             "effectively reduce anxiety symptoms."
@@ -228,9 +227,9 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         }, ensure_ascii=False)}}]}
 
         with patch.object(
-            Summarizer, "_deepseek_completion", side_effect=[causal, causal, causal, corrected]
+            deepseek, "_completion", side_effect=[causal, causal, causal, corrected]
         ) as complete:
-            result = summarizer._call_deepseek(abstract)
+            result = deepseek.generate(abstract, settings)
 
         self.assertEqual(complete.call_count, 4)
         self.assertEqual(result["one_sentence_summary"], "心理资本与社会支持均与较低焦虑相关。")
@@ -239,7 +238,7 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         self.assertIn("即使原摘要作者使用降低、减少、改善或影响等因果措辞", final_prompt)
 
     def test_prompt_preserves_mediation_path_structure_and_study_design_limits(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         response = MagicMock()
         response.__enter__.return_value = response
         response.read.return_value = json.dumps({
@@ -254,8 +253,8 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
             "social support was not significant."
         )
 
-        with patch("researcher.summarize.summarizer.open_service", return_value=response) as call:
-            summarizer._call_deepseek(abstract)
+        with patch("researcher.extensions.deepseek.open_service", return_value=response) as call:
+            deepseek.generate(abstract, settings)
 
         payload = json.loads(call.call_args.args[0].data.decode("utf-8"))
         system_prompt = payload["messages"][0]["content"]
@@ -264,25 +263,25 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         self.assertIn("问卷调查或观察性证据默认只表述关联或预测", system_prompt)
 
     def test_prompt_prioritizes_findings_over_topic_or_design(self):
-        with tempfile.TemporaryDirectory() as wiki_root:
-            summarizer = Summarizer({"wiki_root": wiki_root, "deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
-            response = MagicMock()
-            response.__enter__.return_value = response
-            response.read.return_value = json.dumps({
-                "choices": [{
-                    "message": {
-                        "content": json.dumps({
-                            "one_sentence_summary": "辅助技术可能降低诵读门槛并改变灵性体验。",
-                            "key_points": ["摘要指出技术辅助可能影响用户体验与灵性参与。"],
-                        }, ensure_ascii=False)
-                    }
-                }]
-            }, ensure_ascii=False).encode("utf-8")
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.read.return_value = json.dumps({
+            "choices": [{
+                "message": {
+                    "content": json.dumps({
+                        "one_sentence_summary": "辅助技术可能降低诵读门槛并改变灵性体验。",
+                        "key_points": ["摘要指出技术辅助可能影响用户体验与灵性参与。"],
+                    }, ensure_ascii=False)
+                }
+            }]
+        }, ensure_ascii=False).encode("utf-8")
 
-            with patch("researcher.summarize.summarizer.open_service", return_value=response) as call:
-                result = summarizer._call_deepseek(
-                    "We compared four methods. Results suggest that technology lowers barriers and reshapes spiritual engagement. In the social evaluation literature, assertiveness is a facet of agency."
-                )
+        with patch("researcher.extensions.deepseek.open_service", return_value=response) as call:
+            result = deepseek.generate(
+                "We compared four methods. Results suggest that technology lowers barriers and reshapes spiritual engagement. In the social evaluation literature, assertiveness is a facet of agency.",
+                settings,
+            )
 
         self.assertIn("降低诵读门槛", result["one_sentence_summary"])
         request = call.call_args.args[0]
@@ -297,7 +296,7 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         self.assertIn("不得译为“自信”", system_prompt)
 
     def test_overlong_one_sentence_summary_is_compressed_without_truncation(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         long_summary = "本研究的结果显示多个风险因素与学习倦怠之间存在显著关联，且相关心理变量可能发挥中介作用。" * 2
         expected = "累积生态风险可经消极自我图式和网络成瘾关联高职生学习倦怠。"
         responses = [
@@ -311,12 +310,12 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
             }, ensure_ascii=False)}}]},
         ]
 
-        with patch.object(Summarizer, "_deepseek_completion", side_effect=responses) as complete:
-            result = summarizer._call_deepseek("已核验摘要")
+        with patch.object(deepseek, "_completion", side_effect=responses) as complete:
+            result = deepseek.generate("已核验摘要", settings)
 
         self.assertEqual(complete.call_count, 2)
         self.assertEqual(result["one_sentence_summary"], expected)
-        self.assertLessEqual(Summarizer._summary_character_count(result["one_sentence_summary"]), 80)
+        self.assertLessEqual(deepseek._summary_character_count(result["one_sentence_summary"]), 80)
         repair_request = complete.call_args_list[1].args[3]
         repair_prompt = "\n".join(message["content"] for message in repair_request["messages"])
         self.assertIn("目标不超过 60 个非空白字符", repair_prompt)
@@ -324,7 +323,7 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         self.assertNotEqual(result["one_sentence_summary"], long_summary[:80])
 
     def test_overlong_summary_recovers_after_two_unsuccessful_compression_retries(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         long_summary = "本研究调查发现风险因素与心理健康结果之间存在广泛且复杂的关联。" * 3
         long_response = {"choices": [{"message": {"content": json.dumps({
             "one_sentence_summary": long_summary,
@@ -337,17 +336,17 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         }, ensure_ascii=False)}}]}
 
         with patch.object(
-            Summarizer,
-            "_deepseek_completion",
+            deepseek,
+            "_completion",
             side_effect=[long_response, long_response, long_response, valid_response],
         ) as complete:
-            result = summarizer._call_deepseek("已核验摘要")
+            result = deepseek.generate("已核验摘要", settings)
 
         self.assertEqual(complete.call_count, 4)
         self.assertEqual(result["one_sentence_summary"], expected)
 
     def test_overlong_summary_is_rejected_after_all_compression_retries(self):
-        summarizer = Summarizer({"deepseek": {"api_key": "test-key", "model": "deepseek-flash"}})
+        settings = {"api_key": "test-key", "model": "deepseek-flash"}
         long_summary = "本研究调查发现风险因素与心理健康结果之间存在广泛且复杂的关联。" * 3
         response = {"choices": [{"message": {"content": json.dumps({
             "one_sentence_summary": long_summary,
@@ -355,12 +354,12 @@ class SummarizeCoreConclusionPromptTests(unittest.TestCase):
         }, ensure_ascii=False)}}]}
 
         with patch.object(
-            Summarizer,
-            "_deepseek_completion",
+            deepseek,
+            "_completion",
             side_effect=[response] * 7,
         ) as complete:
             with self.assertRaisesRegex(RuntimeError, "after 3 regular and 3 final compression retries"):
-                summarizer._call_deepseek("已核验摘要")
+                deepseek.generate("已核验摘要", settings)
 
         self.assertEqual(complete.call_count, 7)
 

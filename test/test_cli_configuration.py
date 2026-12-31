@@ -364,7 +364,7 @@ def test_selected_extension_and_config_checks_still_reject_invalid_settings(home
     assert execute(["manage", "stats"])[0] == 0
     target = {
         "audit": "researcher.extensions.zotero.client.ZoteroClient",
-        "summarize": "researcher.summarize.Summarizer",
+        "summarize": "researcher.extensions.summarize.Summarizer",
         "upload": "researcher.extensions.webdav.WebDAV",
     }[command[0]]
     with patch(target) as service:

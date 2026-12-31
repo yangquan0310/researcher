@@ -8,8 +8,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
+from researcher.extensions import deepseek
+from researcher.extensions.summarize import Summarizer
 from researcher.reading.xml import xml_file_abstract
-from researcher.summarize.summarizer import Summarizer
 
 
 ABSTRACT = (
@@ -99,7 +100,8 @@ class SummarizerXmlAbstractTests(unittest.TestCase):
                 "---\n",
                 encoding="utf-8",
             )
-            result = Summarizer({"wiki_root": directory})._bound_source_abstract("ABCDEFGH")
+            summarizer = Summarizer({"wiki_root": directory})
+            result = summarizer._bound_source_abstract(summarizer._unique_source("ABCDEFGH"))
 
         self.assertEqual(result["abstract"], ABSTRACT)
         self.assertEqual(result["path"], "raw/papers/article.xml")
@@ -139,10 +141,10 @@ class SummarizerXmlAbstractTests(unittest.TestCase):
             }
             items = SimpleNamespace(zotero_item=lambda key: item, pdf=lambda key: None)
             summarizer = Summarizer({"wiki_root": directory})
-            with patch("researcher.summarize.summarizer.ZoteroItems", return_value=items):
+            with patch("researcher.extensions.summarize.ZoteroItems", return_value=items):
                 with patch.object(
-                    summarizer,
-                    "_call_deepseek",
+                    deepseek,
+                    "generate",
                     return_value={"one_sentence_summary": "结构化 XML 摘要测试。", "key_points": []},
                 ):
                     result = summarizer.summarize("ABCDEFGH")
