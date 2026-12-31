@@ -11,6 +11,8 @@ _HOME = tempfile.TemporaryDirectory(prefix="researcher-tests-")
 for _name in tuple(os.environ):
     if _name.startswith(("ZOTERO_", "SEMANTIC_SCHOLAR_", "SUMMARIZE_", "WFDATA_", "WIKI_", "RESEARCHER_")) and _name != "RESEARCHER_PACKAGE_ROOT":
         os.environ.pop(_name)
+os.environ.pop("VALIDATION_FORBIDDEN_ROOT_ITEMS", None)
+os.environ.pop("ARXIV_REQUEST_INTERVAL", None)
 _ENV = Path(_HOME.name) / "test.env"
 _ENV.touch()
 os.environ.update(HOME=_HOME.name, USERPROFILE=_HOME.name, RESEARCHER_ENV=str(_ENV))
