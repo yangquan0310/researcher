@@ -127,6 +127,13 @@ class ZoteroAttachments:
             except Exception:
                 # 其中一个对象无法恢复时，仍尝试还原另一个。
                 restored = False
+        # 两次恢复操作都结束后，逐个核对原始字节或原本缺失的状态。
+        for remote_path, content in zip(paths, previous):
+            try:
+                if self.webdav.get(remote_path) != content:
+                    restored = False
+            except Exception:
+                restored = False
         return restored
 
     def upload(

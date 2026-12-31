@@ -26,6 +26,21 @@ def upload_path(file_path: str) -> Path:
     return path
 
 
+class _AuthenticatedDownload:
+    """仅为已核准的单一 URL 添加认证头，不处理认证挑战或重定向。"""
+
+    def __init__(self, remote_url: str, authorization: str):
+        self.target = remote_url
+        self.authorization = authorization
+        self.opener = urllib.request.build_opener(NoRedirect())
+
+    def open(self, request: urllib.request.Request, *, timeout: int):
+        if request.full_url != self.target or request.get_method() != "GET":
+            raise ValueError("WebDAV 下载请求与核准的目标不符")
+        request.add_unredirected_header("Authorization", self.authorization)
+        return self.opener.open(request, timeout=timeout)
+
+
 class WebDAV:
     def __init__(self, webdav_cfg: dict):
         self.base_url = str(webdav_cfg.get("url") or "").rstrip("/")
@@ -52,10 +67,7 @@ class WebDAV:
             return None
         if self.reserved_path(urllib.parse.urlparse(remote_url).path):
             raise ValueError("reserved Zotero WebDAV attachment path")
-        self.require_credentials()
-        passwords = urllib.request.HTTPPasswordMgrWithDefaultRealm()
-        passwords.add_password(None, remote_url, self.username, self.password)
-        return urllib.request.build_opener(urllib.request.HTTPBasicAuthHandler(passwords), NoRedirect())
+        return _AuthenticatedDownload(remote_url, self._headers()["Authorization"])
 
     def reserved_path(self, remote_path: str) -> bool:
         value = str(remote_path or "").strip()

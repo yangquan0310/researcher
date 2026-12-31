@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import sys
 import os
 import hashlib
@@ -1099,14 +1100,23 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             "password": "TEST-PASS-NOT-REAL",
         })
 
-        opener = dav.auth_opener("https://dav.example/dav/raw/paper.pdf")
+        target = "https://dav.example/dav/raw/paper.pdf"
+        opener = dav.auth_opener(target)
         self.assertIsNotNone(opener)
-        handler = next(h for h in opener.handlers if isinstance(h, urllib.request.HTTPBasicAuthHandler))
-        self.assertEqual(
-            handler.passwd.find_user_password(None, "https://dav.example/dav/raw/paper.pdf"),
-            ("TEST-USER-NOT-REAL", "TEST-PASS-NOT-REAL"),
-        )
-        self.assertEqual(handler.passwd.find_user_password(None, "https://attacker.example/paper.pdf"), (None, None))
+        with patch("urllib.request.OpenerDirector.open", return_value=BytesIO(b"demo")) as send:
+            request = urllib.request.Request(target)
+            opener.open(request, timeout=1)
+            token = base64.b64encode(b"TEST-USER-NOT-REAL:TEST-PASS-NOT-REAL").decode("ascii")
+            self.assertEqual(send.call_args.args[0].get_header("Authorization"), f"Basic {token}")
+            for other in (
+                "https://attacker.example/paper.pdf", "https://dav.example/dav/other.pdf",
+                "http://dav.example/dav/raw/paper.pdf", target + "?query=other",
+            ):
+                unexpected = urllib.request.Request(other)
+                with self.assertRaises(ValueError):
+                    opener.open(unexpected, timeout=1)
+                self.assertIsNone(unexpected.get_header("Authorization"))
+            send.assert_called_once()
         self.assertIsNone(dav.auth_opener("https://dav.example/dav-elsewhere/paper.pdf"))
 
     def test_zotero_pdf_attachment_download_rejects_non_pdf_bytes(self):

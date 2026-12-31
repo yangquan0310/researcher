@@ -88,14 +88,14 @@ def within_directory(remote_url: str, base_url: str) -> bool:
         return False
     target = urllib.parse.urlsplit(remote_url)
 
-    def normalized(path: str) -> str:
+    def checked_path(path: str) -> str:
         decoded = urllib.parse.unquote(path, errors="strict")
-        if ("\\" in decoded or ".." in decoded.split("/") or re.search(r"%2[fF]", path)
-                or re.search(r"%[0-9a-fA-F]{2}|[\x00-\x1f\x7f]", decoded)):
+        if ("\\" in decoded or "//" in decoded or any(part in {".", ".."} for part in decoded.split("/"))
+                or re.search(r"%2[fF]", path) or re.search(r"%[0-9a-fA-F]{2}|[\x00-\x1f\x7f]", decoded)):
             raise ValueError("下载路径无效")
-        return posixpath.normpath("/" + decoded.lstrip("/"))
+        return decoded.rstrip("/") or "/"
 
-    folder, file = normalized(base.path), normalized(target.path)
+    folder, file = checked_path(base.path), checked_path(target.path)
     return file == folder or file.startswith(folder.rstrip("/") + "/")
 
 

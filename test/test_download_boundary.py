@@ -1,5 +1,6 @@
 """下载、远程凭据选用和附件恢复的离线边界。"""
 
+import base64
 import io
 import json
 import os
@@ -29,6 +30,7 @@ def test_referer_rejected_before_request():
 
 
 DAV = "https://dav.example.test/private"
+AUTH = "Basic " + base64.b64encode(b"dav-test-user:dav-test-password").decode("ascii")
 CREDENTIALS = {
     "RESEARCHER_WEBDAV_URL": DAV,
     "RESEARCHER_WEBDAV_USER": "dav-test-user",
@@ -69,7 +71,7 @@ def test_download_validates_only_the_selected_service(wiki, monkeypatch, url):
             from researcher.transport import NoRedirect
 
             assert any(isinstance(h, NoRedirect) for h in handlers)
-            assert auth[0].passwd.find_user_password(None, url) == ("dav-test-user", "dav-test-password")
+            assert not auth and request.get_header("Authorization") == AUTH
         else:
             assert not auth and not request.has_header("Authorization")
         assert execute(["config", "status"])[0] == 1
@@ -164,6 +166,7 @@ def test_write_failure_keeps_original_and_removes_partial_file(wiki):
 @pytest.mark.parametrize("path", [
     "/private/ATTACH01.zip", "/private/%41TTACH01.prop", "/private/%252e%252e/file",
     "/private/../file", "/private/%2e%2e/file", "/private/a%5cb",
+    "/private/./file", "/private/%2e/file", "/private/%2E/file", "/private//file", "//private/file",
 ])
 def test_reserved_or_ambiguous_webdav_path_is_rejected_before_download(wiki, path):
     with patch.dict(os.environ, CREDENTIALS), patch("urllib.request.build_opener") as opener:
@@ -171,6 +174,7 @@ def test_reserved_or_ambiguous_webdav_path_is_rejected_before_download(wiki, pat
         code, result = fetch("https://dav.example.test" + path)
         assert code == 1 and not result["success"]
         opener.return_value.open.assert_not_called()
+        assert not (wiki / "raw/result.txt").exists()
 
 
 def test_attachment_uses_client_version_and_attachment_timeout_after_readback(wiki):
@@ -245,8 +249,8 @@ def test_same_directory_uses_normalized_paths_without_auth_downgrade(wiki, base,
         code, result = fetch(target)
         if authorized:
             assert code == 0 and result["success"]
-            auth = [h for h in opener.call_args.args if isinstance(h, urllib.request.HTTPBasicAuthHandler)]
-            assert auth and auth[0].passwd.find_user_password(None, target) == ("dav-test-user", "dav-test-password")
+            request = opener.return_value.open.call_args.args[0]
+            assert request.full_url == target and request.get_header("Authorization") == AUTH
         else:
             assert code == 1 and not result["success"]
             opener.return_value.open.assert_not_called()
@@ -328,3 +332,76 @@ def test_public_redirect_cannot_enter_protected_directory(wiki):
         assert not allowed.has_header("Referer") and not allowed.has_header("Authorization")
         opener.assert_called_once()
         opener.return_value.open.assert_called_once()
+
+
+@pytest.mark.parametrize("status, protected", [(200, True), (302, True), (401, True), (403, True), (200, False)])
+def test_webdav_authenticates_the_first_https_request_without_resending(wiki, status, protected):
+    from email.message import Message
+
+    target = DAV + ("/protected.txt?file=sample" if protected else "-public/file.txt")
+    sent = []
+
+    def respond(request):
+        sent.append((request.full_url, request.get_header("Authorization")))
+        response = io.BytesIO(b"private" if sent[-1][1] == AUTH else b"guest")
+        response.code = response.status = status
+        response.msg = "fixture"
+        response.headers = Message()
+        response.headers["Location"] = "https://other.example.test/target"
+        response.headers["WWW-Authenticate"] = 'Basic realm="example"'
+        response.info = lambda: response.headers
+        return response
+
+    with patch.dict(os.environ, CREDENTIALS), patch("urllib.request.HTTPSHandler.https_open", side_effect=respond):
+        code, result = fetch(target)
+    assert sent == [(target, AUTH if protected else None)]
+    assert code == (0 if status == 200 else 1)
+    assert result["success"] is (status == 200)
+    assert AUTH not in str(result)
+    if status == 200:
+        assert (wiki / "raw/result.txt").read_bytes() == (b"private" if protected else b"guest")
+    else:
+        assert not (wiki / "raw/result.txt").exists()
+
+
+@pytest.mark.parametrize("problem", ["original-corrupt", "delete-ignored", "unreadable"])
+def test_failed_recovery_is_never_reported_as_verified(wiki, problem):
+    from researcher.extensions.webdav import WebDAV
+    from researcher.extensions.zotero.attachments import ZoteroAttachments
+    from researcher.extensions.zotero.client import ZoteroClient
+
+    dav = WebDAV({"url": DAV, "username": "demo", "password": "fixture"})
+    manager = ZoteroAttachments(wiki, ZoteroClient({}), dav)
+    path = wiki / "file.txt"
+    path.write_bytes(b"new")
+    remote = {"ATTACH01.zip": b"original-archive"}
+    if problem == "original-corrupt":
+        remote["ATTACH01.prop"] = b"original-prop"
+    reads = []
+
+    def read(name):
+        reads.append(name)
+        if problem == "unreadable" and len(reads) == 5:
+            raise RuntimeError("模拟回滚读取失败")
+        return remote.get(name)
+
+    def write(name, data):
+        remote[name] = b"broken" if name.endswith(".prop") else data
+
+    def delete(name):
+        if problem != "delete-ignored":
+            remote.pop(name, None)
+
+    item = {"key": "ATTACH01", "version": 9, "data": {"filename": "file.txt"}}
+    with (
+        patch.object(manager, "_zotero_attachment", return_value=item),
+        patch.object(manager, "_zotero_update_attachment") as update,
+        patch.object(dav, "get", side_effect=read),
+        patch.object(dav, "put", side_effect=write) as put,
+        patch.object(dav, "delete", side_effect=delete) as remove,
+    ):
+        result = manager.upload(str(path), "ATTACH01", yes=True)
+        assert not result["success"] and result["recovered"] is False
+        assert reads == ["ATTACH01.zip", "ATTACH01.prop"] * 3
+        assert put.call_count + remove.call_count == 4
+        update.assert_not_called()
