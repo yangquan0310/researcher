@@ -18,6 +18,8 @@
     "src/researcher/paths.py",
     "src/researcher/reading/__init__.py",
     "src/researcher/reading/abstract.py",
+    "src/researcher/reading/layout.py",
+    "src/researcher/reading/pdf.py",
     "src/researcher/reading/quality.py",
     "src/researcher/reading/text.py",
     "src/researcher/reading/xml.py",

@@ -20,8 +20,8 @@
 | 项目与前置 | 分支及工作树目录名 | 执行者与独立核查人 | 交付证据 | 状态 |
 |---|---|---|---|---|
 | T1 ← P0 | `feature/refactor-baseline` · `refactor-baseline` | 契约执行者、接口核查人 | 命令、工具、依赖和运行权限基线。签收 ccf57e6bd5。实现 0ae036d，集成 523dc30，独立核查及回收前后 905 项与 36 个子测试 通过 | 已验收 |
-| T2 ← T1 | `feature/refactor-reading-text` · `refactor-reading-text` | 文本执行者、证据核查人 | 本地文本和 XML 解析、质量测试。签收 523dc30557 | 进行中 |
-| T3 ← T2 | `feature/refactor-reading` · `refactor-reading` | PDF 执行者、版面核查人 | 页序、版面、伴随文本和 OCR 回归 | 未启动 |
+| T2 ← T1 | `feature/refactor-reading-text` · `refactor-reading-text` | 文本执行者、证据核查人 | 本地文本和 XML 解析、质量测试。签收 523dc30557。实现 a6c47d1，集成 f52fd49，独立核查及回收前后 908 项与 36 个子测试 通过。首审发现长文扫描测试仍依赖旧模块，已迁移补丁并验证旧引用移除后用例独立通过 | 已验收 |
+| T3 ← T2 | `feature/refactor-reading` · `refactor-reading` | PDF 执行者、版面核查人 | 页序、版面、伴随文本和 OCR 回归。签收 f52fd49b66 | 进行中 |
 | T4 ← T3 | `feature/refactor-wiki` · `refactor-wiki` | Wiki 执行者、安全核查人 | 本地隔离、指南路径、源码与归档许可范围 | 未启动 |
 | T5 ← T4 | `feature/refactor-zotero-client` · `refactor-zotero-client` | 客户端执行者、传输核查人 | 条目读取与笔记转换测试，摘要调用者同步 | 未启动 |
 | T6 ← T5 | `feature/refactor-zotero` · `refactor-zotero` | 绑定执行者、同步核查人 | 重复绑定拒绝、字段与正文保护、版本回读 | 未启动 |
