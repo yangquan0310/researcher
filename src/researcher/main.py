@@ -136,20 +136,6 @@ def cmd_manage(args, cfg):
             sources = query.filter_sources(root, conditions)
         return {"success": True, "count": len(sources), "sources": sources}
 
-    if args.manage_cmd == "add":
-        from researcher.extensions.zotero.client import ZoteroClient
-        from researcher.extensions.zotero.items import ZoteroItems
-
-        client = ZoteroClient(cfg.get("manage", cfg).get("zotero", {}))
-        return ZoteroItems(wiki_root(cfg), client).add(
-            item_key=args.item_key,
-            slug=args.slug,
-            title=args.title,
-            note_title=args.note_title,
-            fulltext=not args.no_fulltext,
-            overwrite=args.overwrite,
-            dry_run=args.dry_run,
-        )
     if args.manage_cmd == "upload":
         from researcher.manage.attachments import AttachmentManager
         manager = AttachmentManager(cfg)
@@ -175,32 +161,23 @@ def cmd_manage(args, cfg):
         from researcher.summarize import Summarizer
         return Summarizer(cfg).summarize(args.item_key, abstract=args.abstract)
 
-    from researcher.manage import WikiSourceManager
-    m = WikiSourceManager(cfg)
-    if args.manage_cmd == "pull":
-        return m.pull(
-            source_file=args.source_file,
+    from researcher.extensions.zotero.client import ZoteroClient
+    from researcher.extensions.zotero.items import ZoteroItems
+
+    client = ZoteroClient(cfg.get("manage", cfg).get("zotero", {}))
+    items = ZoteroItems(wiki_root(cfg), client)
+    if args.manage_cmd == "add":
+        return items.add(
             item_key=args.item_key,
-            dry_run=args.dry_run or not args.yes,
-            yes=args.yes,
+            slug=args.slug,
+            title=args.title,
+            note_title=args.note_title,
+            fulltext=not args.no_fulltext,
+            overwrite=args.overwrite,
+            dry_run=args.dry_run,
         )
-    if args.manage_cmd == "push":
-        return m.push(
-            source_file=args.source_file,
-            item_key=args.item_key,
-            yes=args.yes,
-            dry_run=args.dry_run or not args.yes,
-            clear_fields=args.clear_field,
-            replace_issn=args.replace_issn,
-        )
-    from researcher.manage.interoperability import InteroperabilityManager
-    interoperability = InteroperabilityManager(m)
-    if args.manage_cmd == "audit":
-        return interoperability.audit(args.scope, args.collection_key, args.report, paths=args.path, item_keys=args.item_key, detailed=args.details)
-    if args.manage_cmd == "remove":
-        return interoperability.remove(args.keep_item_key, args.remove_item_key, dry_run=args.dry_run or not args.yes, yes=args.yes)
     if args.manage_cmd == "reparent":
-        return interoperability.reparent(
+        return items.reparent(
             args.attachment_key,
             args.from_parent_item_key,
             args.parent_item_key,
@@ -208,31 +185,65 @@ def cmd_manage(args, cfg):
             yes=args.yes,
         )
     if args.manage_cmd == "detach":
-        return interoperability.detach(
+        return items.detach(
             args.attachment_key,
             args.from_parent_item_key,
             dry_run=args.dry_run or not args.yes,
             yes=args.yes,
         )
+
+    from researcher.extensions.zotero.bindings import Bindings
+
+    bindings = Bindings(items)
+    if args.manage_cmd in {"pull", "push"}:
+        from researcher.extensions.zotero.property_sync import ItemPropertySync
+
+        sync = ItemPropertySync(bindings)
+        if args.manage_cmd == "pull":
+            return sync.pull(
+                source_file=args.source_file,
+                item_key=args.item_key,
+                dry_run=args.dry_run or not args.yes,
+                yes=args.yes,
+            )
+        return sync.push(
+            source_file=args.source_file,
+            item_key=args.item_key,
+            yes=args.yes,
+            dry_run=args.dry_run or not args.yes,
+            clear_fields=args.clear_field,
+            replace_issn=args.replace_issn,
+        )
+    if args.manage_cmd == "audit":
+        return bindings.audit(args.scope, args.collection_key, args.report, paths=args.path, item_keys=args.item_key, detailed=args.details)
+    if args.manage_cmd == "remove":
+        return items.remove(
+            args.keep_item_key, args.remove_item_key, dry_run=args.dry_run or not args.yes,
+            yes=args.yes, bindings=bindings,
+        )
     if args.manage_cmd == "merge":
-        return interoperability.merge(
+        return items.merge(
             args.keep_item_key,
             args.remove_item_key,
             prefer_keep_fields=args.prefer_keep_field,
             prefer_remove_fields=args.prefer_remove_field,
             dry_run=args.dry_run or not args.yes,
             yes=args.yes,
+            bindings=bindings,
         )
     if args.manage_cmd == "backfill":
-        return interoperability.backfill(args.scope, args.collection_key, args.from_report, args.dry_run or not args.yes, args.yes)
+        return bindings.backfill(args.scope, args.collection_key, args.from_report, args.dry_run or not args.yes, args.yes)
     if args.manage_cmd == "publish":
-        return interoperability.publish(args.source_file, args.ris, args.bibtex, args.dry_run or not args.yes, args.yes)
+        return items.publish(
+            args.source_file, args.ris, args.bibtex, args.dry_run or not args.yes, args.yes,
+            bindings=bindings,
+        )
     if args.manage_cmd == "bind":
-        return interoperability.bind(args.source_file, args.item_key, args.dry_run or not args.yes, args.yes)
+        return bindings.bind(args.source_file, args.item_key, args.dry_run or not args.yes, args.yes)
     if args.manage_cmd == "refresh":
-        return interoperability.refresh(args.source_file, args.item_key, args.from_report, args.dry_run or not args.yes, args.yes)
+        return bindings.refresh(args.source_file, args.item_key, args.from_report, args.dry_run or not args.yes, args.yes)
     if args.manage_cmd == "tag":
-        return interoperability.tag(args.from_report, args.dry_run or not args.yes, args.yes)
+        return bindings.tag(args.from_report, args.dry_run or not args.yes, args.yes)
     return {"success": False, "error": f"unknown manage command: {args.manage_cmd}"}
 
 

@@ -1,18 +1,116 @@
-"""读取、规范化 Zotero 题录和全文信息，生成本地来源页。"""
+"""读写 Zotero 题录、全文和附件关系，生成来源页并核验受控的条目变更。"""
 
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import datetime
+import json
 from pathlib import Path
 import re
+from typing import TYPE_CHECKING, Any
 import urllib.parse
 
 from researcher.extensions.zotero.client import ZoteroClient
-from researcher.paths import wiki_path
+from researcher.paths import local_input, wiki_path
 from researcher.transport import ServiceConfigurationError
-from researcher.wiki.frontmatter import clean
+from researcher.wiki.frontmatter import clean as clean_wiki_value
 from researcher.wiki.notes import atomic_write, slug as note_slug
 from researcher.wiki.query import list_sources
+
+if TYPE_CHECKING:
+    from researcher.extensions.zotero.bindings import Bindings
+
+
+KEY_RE = re.compile(r"^[A-Z0-9]{8}$")
+DOI_RE = re.compile(r"(?:doi:\s*|https?://(?:dx\.)?doi\.org/)?(10\.\d{4,9}/[-._;()/:<>a-z0-9]+)", re.I)
+
+
+def zotero_text(value: object) -> str:
+    """保留 Zotero 里的非空字面值，包括 wiki 清洗时视为空值的 pending 和 n/a。"""
+    return str(value or "").strip()
+
+
+def normalize_key(value: object) -> str:
+    return re.sub(r"\s+", "", zotero_text(value)).upper()
+
+
+def normalize_doi(value: object) -> str:
+    text = zotero_text(value).lower()
+    text = re.sub(r"^(?:doi:\s*|https?://(?:dx\.)?doi\.org/)", "", text)
+    text = text.split("?", 1)[0].rstrip(".,;:)]}>\"'")
+    match = DOI_RE.search(text)
+    return match.group(1).lower().rstrip(".,;:)]}>\"'") if match else ""
+
+
+def normalize_arxiv(value: object) -> str:
+    text = zotero_text(value).lower().replace("arxiv:", "").strip()
+    return re.sub(r"v\d+$", "", text)
+
+
+def normalize_pmid(value: object) -> str:
+    return "".join(re.findall(r"\d", zotero_text(value)))
+
+
+def normalize_isbn(value: object) -> str:
+    text = re.sub(r"[^0-9Xx]", "", zotero_text(value)).upper()
+    if len(text) == 10:
+        total = sum((10 - i) * (10 if char == "X" else int(char)) for i, char in enumerate(text))
+        return text if total % 11 == 0 else ""
+    if len(text) == 13 and text.isdigit():
+        total = sum(int(char) * (1 if i % 2 == 0 else 3) for i, char in enumerate(text))
+        return text if total % 10 == 0 else ""
+    return ""
+
+
+def normalize_issn(value: object) -> str:
+    text = re.sub(r"[^0-9Xx]", "", zotero_text(value)).upper()
+    if len(text) != 8:
+        return ""
+    total = sum((8 - i) * int(char) for i, char in enumerate(text[:7]))
+    check = (11 - total % 11) % 11
+    expected = "X" if check == 10 else str(check)
+    return f"{text[:4]}-{text[4:7]}{text[7]}" if text[7] == expected else ""
+
+
+def normalize_issns(value: object) -> list[str]:
+    parts = re.split(r"[;,|]", zotero_text(value))
+    return sorted({issn for part in parts if (issn := normalize_issn(part))})
+
+
+def normalize_title(value: object) -> str:
+    text = zotero_text(value).casefold()
+    text = re.sub(r"[\W_]+", " ", text, flags=re.UNICODE)
+    return " ".join(text.split())
+
+
+def now() -> str:
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def issue_row(status: str, issue: str, source: dict | None = None, **extra) -> dict:
+    result = {"status": status, "issue": issue}
+    if source:
+        result.update({"file": source["file"], "source_id": source["id"], "title": source["title"], "identifiers": source["identifiers"]})
+    result.update(extra)
+    return result
+
+
+def operation_result(
+    action: str,
+    scope: str,
+    success: bool,
+    dry_run: bool = False,
+    consistent: bool | None = None,
+    items: list | None = None,
+    conflicts: list | None = None,
+    errors: list | None = None,
+    stats: dict | None = None,
+) -> dict:
+    return {
+        "success": success, "action": action, "dry_run": dry_run, "snapshot_at": now(),
+        "scope": scope, "consistent": consistent, "stats": stats or {}, "items": items or [],
+        "conflicts": conflicts or [], "errors": errors or [], "report_path": None,
+    }
 
 
 def quote(value: object) -> str:
@@ -20,7 +118,16 @@ def quote(value: object) -> str:
     return f'"{text}"'
 
 
-def item_kind(item_type: str | None) -> str | None:
+def item_kind(item_type: str | None, existing: str = "") -> str | None:
+    """保留来源页已经核实的细分类型。"""
+    compatible = {
+        "journalArticle": {"paper", "review", "meta-analysis"},
+        "dataset": {"dataset"},
+        "report": {"report", "lecture-notes", "dataset"},
+        "manuscript": {"paper", "review", "meta-analysis", "preprint", "lecture-notes", "report", "thesis"},
+    }
+    if existing in compatible.get(item_type, set()):
+        return existing
     mapping = {
         "journalArticle": "paper",
         "dataset": "dataset",
@@ -226,8 +333,8 @@ class ZoteroItems:
                 "source_id": source_id,
             }
 
-        citekey = clean(data.get("citationKey")) or None
-        doi = clean(data.get("DOI")) or None
+        citekey = clean_wiki_value(data.get("citationKey")) or None
+        doi = clean_wiki_value(data.get("DOI")) or None
         attachment = self.pdf(zotero_key)
         raw_path = None
         fulltext_chars = None
@@ -392,3 +499,589 @@ class ZoteroItems:
         elif url:
             lines.extend(["", f"- [来源记录]({url})"])
         return "\n".join(lines) + "\n"
+
+    def reparent(
+        self,
+        attachment_key: str,
+        from_parent_item_key: str,
+        parent_item_key: str,
+        dry_run: bool = True,
+        yes: bool = False,
+    ) -> dict:
+        """检查当前父项和目标父项后改挂单个附件。"""
+        attachment_key = normalize_key(attachment_key)
+        from_key = normalize_key(from_parent_item_key)
+        parent_key = normalize_key(parent_item_key)
+        keys = (attachment_key, from_key, parent_key)
+        if any(not KEY_RE.fullmatch(key) for key in keys) or len(set(keys)) != 3:
+            return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "invalid-item-keys", "message": "必须提供三个不同的 8 位 Zotero key"}])
+        if not dry_run and not yes:
+            return operation_result("reparent", "zotero-attachments", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "改挂附件前必须显式使用 --yes"}])
+
+        try:
+            attachment = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
+            data = attachment.get("data", attachment) if isinstance(attachment, dict) else {}
+            if not data or data.get("itemType") != "attachment":
+                return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "not-an-attachment", "message": f"{attachment_key} 不是 Zotero 附件"}])
+            current_parent = normalize_key(data.get("parentItem"))
+            if current_parent != from_key:
+                return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "attachment-parent-mismatch", "attachment_key": attachment_key, "expected_parent_item_key": from_key, "actual_parent_item_key": current_parent}])
+
+            old_parent = self.zotero_item(from_key, strict=True)
+            new_parent = self.zotero_item(parent_key, strict=True)
+            if not old_parent or not new_parent:
+                return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "parent-item-not-found", "message": "当前父项或目标父项不存在、已删除或不是顶层书目"}])
+            version = attachment.get("version") if isinstance(attachment, dict) else None
+            if version is None:
+                return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "attachment-version-missing", "message": "附件缺少版本号，无法执行并发安全更新"}])
+
+            preview = {
+                "attachment_key": attachment_key,
+                "attachment_title": data.get("title"),
+                "link_mode": data.get("linkMode"),
+                "from_parent_item_key": from_key,
+                "from_parent_title": old_parent.get("title"),
+                "parent_item_key": parent_key,
+                "parent_title": new_parent.get("title"),
+                "version": version,
+            }
+            if dry_run:
+                return operation_result("reparent", "zotero-attachments", True, dry_run=True, consistent=True, items=[preview])
+
+            self.client.zotero_web_patch(
+                f"/items/{urllib.parse.quote(attachment_key)}",
+                {"parentItem": parent_key},
+                version=version,
+            )
+            updated = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
+            updated_data = updated.get("data", updated) if isinstance(updated, dict) else {}
+            actual_parent = normalize_key(updated_data.get("parentItem"))
+            if actual_parent != parent_key:
+                return operation_result("reparent", "zotero-attachments", False, dry_run=False, consistent=False, items=[preview | {"actual_parent_item_key": actual_parent}], errors=[{"code": "readback-mismatch", "message": "Zotero 回读的附件父项与目标不一致；请人工检查，不要重复提交"}])
+            return operation_result("reparent", "zotero-attachments", True, dry_run=False, consistent=True, items=[preview | {"verified_parent_item_key": actual_parent}])
+        except Exception as exc:
+            return operation_result("reparent", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "reparent-failed", "message": str(exc)}])
+
+    def detach(
+        self,
+        attachment_key: str,
+        from_parent_item_key: str,
+        dry_run: bool = True,
+        yes: bool = False,
+    ) -> dict:
+        """检查文件类型和当前父项后解绑单个附件。"""
+        attachment_key = normalize_key(attachment_key)
+        from_key = normalize_key(from_parent_item_key)
+        if not KEY_RE.fullmatch(attachment_key) or not KEY_RE.fullmatch(from_key) or attachment_key == from_key:
+            return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "invalid-item-keys", "message": "必须提供不同的 8 位 Zotero 附件 key 和当前父项 key"}])
+        if not dry_run and not yes:
+            return operation_result("detach", "zotero-attachments", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "解绑附件前必须显式使用 --yes"}])
+
+        try:
+            attachment = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
+            data = attachment.get("data", attachment) if isinstance(attachment, dict) else {}
+            if not data or data.get("itemType") != "attachment":
+                return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "not-an-attachment", "message": f"{attachment_key} 不是 Zotero 附件"}])
+
+            link_mode = data.get("linkMode")
+            is_file = link_mode in {"imported_file", "linked_file"}
+            is_pdf_snapshot = link_mode == "imported_url" and str(data.get("contentType") or "").lower() == "application/pdf"
+            if not (is_file or is_pdf_snapshot):
+                return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "unsupported-top-level-attachment", "message": "仅支持 Zotero 可作为顶层项的文件附件或 PDF 导入快照"}])
+
+            current_parent_value = data.get("parentItem")
+            current_parent = "" if current_parent_value is None or current_parent_value is False or current_parent_value == "" else normalize_key(current_parent_value)
+            if current_parent != from_key:
+                return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "attachment-parent-mismatch", "attachment_key": attachment_key, "expected_parent_item_key": from_key, "actual_parent_item_key": current_parent or None}])
+
+            old_parent = self.zotero_item(from_key, strict=True)
+            if not old_parent:
+                return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "parent-item-not-found", "message": "当前父项不存在、已删除或不是顶层书目"}])
+            version = attachment.get("version") if isinstance(attachment, dict) else None
+            if version is None:
+                return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "attachment-version-missing", "message": "附件缺少版本号，无法执行并发安全更新"}])
+
+            preview = {
+                "attachment_key": attachment_key,
+                "attachment_title": data.get("title"),
+                "link_mode": link_mode,
+                "from_parent_item_key": from_key,
+                "from_parent_title": old_parent.get("title"),
+                "parent_item_key": None,
+                "version": version,
+            }
+            if dry_run:
+                return operation_result("detach", "zotero-attachments", True, dry_run=True, consistent=True, items=[preview])
+
+            self.client.zotero_web_patch(
+                f"/items/{urllib.parse.quote(attachment_key)}",
+                {"parentItem": False},
+                version=version,
+            )
+            updated = self.client.zotero_web_get(f"/items/{urllib.parse.quote(attachment_key)}")
+            updated_data = updated.get("data", updated) if isinstance(updated, dict) else {}
+            parent_value = updated_data.get("parentItem")
+            actual_parent = "" if parent_value is None or parent_value is False or parent_value == "" else normalize_key(parent_value)
+            if actual_parent:
+                return operation_result("detach", "zotero-attachments", False, dry_run=False, consistent=False, items=[preview | {"actual_parent_item_key": actual_parent}], errors=[{"code": "readback-mismatch", "message": "Zotero 回读的附件仍有关联父项；请人工检查，不要重复提交"}])
+            return operation_result("detach", "zotero-attachments", True, dry_run=False, consistent=True, items=[preview | {"verified_parent_item_key": None}])
+        except Exception as exc:
+            return operation_result("detach", "zotero-attachments", False, dry_run=dry_run, errors=[{"code": "detach-failed", "message": str(exc)}])
+
+    def _delete_and_verify(self, key: str, version: int | None) -> bool:
+        """仅删除给定版本，并从活动项及删除记录双向核对结果。"""
+        self.client.zotero_web_delete(f"/items/{urllib.parse.quote(key)}", version)
+        active = self.client.zotero_web_get(f"/items?itemKey={urllib.parse.quote(key)}")
+        active_keys = {
+            normalize_key(row.get("key") or row.get("data", {}).get("key")) for row in active
+        } if isinstance(active, list) else set()
+        deleted = self.client.zotero_web_get("/deleted?since=0")
+        deleted_keys = {normalize_key(value) for value in (deleted.get("items") or [])} if isinstance(deleted, dict) else set()
+        return key not in active_keys and key in deleted_keys
+
+    def remove(
+        self,
+        keep_item_key: str,
+        remove_item_key: str,
+        dry_run: bool = True,
+        yes: bool = False,
+        *,
+        bindings: Bindings,
+    ) -> dict:
+        """按版本条件删除已证明重复且无依赖的单条 Zotero 记录。"""
+        keep_key, remove_key = normalize_key(keep_item_key), normalize_key(remove_item_key)
+        if not KEY_RE.fullmatch(keep_key) or not KEY_RE.fullmatch(remove_key) or keep_key == remove_key:
+            return operation_result("remove", "zotero-items", False, dry_run=dry_run, errors=[{"code": "invalid-item-keys", "message": "必须提供两个不同的 8 位 Zotero item key"}])
+        if not dry_run and not yes:
+            return operation_result("remove", "zotero-items", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "删除前必须显式使用 --yes"}])
+
+        try:
+            keep = self.zotero_item(keep_key, strict=True)
+            remove = self.zotero_item(remove_key, strict=True)
+            if not keep or not remove:
+                raise RuntimeError("一条或两条 item 不存在、已删除或不是顶层书目")
+            keep_data, remove_data = keep["data"], remove["data"]
+            keep_ids = self._record_identifiers(keep_data)
+            remove_ids = self._record_identifiers(remove_data)
+            shared = {key: value for key, value in keep_ids.items() if value and value == remove_ids.get(key)}
+            if not shared:
+                return operation_result("remove", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "no-shared-strong-identifier", "keep_item_key": keep_key, "remove_item_key": remove_key}])
+            if any(keep_ids.get(key) and remove_ids.get(key) and keep_ids[key] != remove_ids[key] for key in ("doi", "arxiv", "pmid", "isbn")):
+                return operation_result("remove", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "strong-identifier-mismatch", "keep_item_key": keep_key, "remove_item_key": remove_key}])
+
+            ignored = {"key", "version", "dateAdded", "dateModified"}
+            keep_fields = {key: value for key, value in keep_data.items() if key not in ignored}
+            remove_fields = {key: value for key, value in remove_data.items() if key not in ignored}
+            if keep_fields != remove_fields:
+                differing = sorted(key for key in set(keep_fields) | set(remove_fields) if keep_fields.get(key) != remove_fields.get(key))
+                return operation_result("remove", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "editable-fields-differ", "keep_item_key": keep_key, "remove_item_key": remove_key, "evidence": {"fields": differing}}])
+
+            children = self.client.zotero_web_get(f"/items/{urllib.parse.quote(remove_key)}/children")
+            if not isinstance(children, list) or children:
+                return operation_result("remove", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "remove-item-has-children", "remove_item_key": remove_key, "evidence": {"child_count": len(children) if isinstance(children, list) else None}}])
+
+            bound_sources = bindings.bound_files(remove_key)
+            if bound_sources:
+                return operation_result("remove", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "remove-item-still-source-bound", "remove_item_key": remove_key, "evidence": {"sources": bound_sources}}])
+
+            plan = {"keep_item_key": keep_key, "remove_item_key": remove_key, "shared_identifiers": shared, "version": remove.get("version"), "operation": "delete"}
+            if dry_run:
+                return operation_result("remove", "zotero-items", True, dry_run=True, items=[plan])
+            if not self._delete_and_verify(remove_key, remove.get("version")):
+                raise RuntimeError("Zotero 删除回读未能确认活动项已移除且删除记录已登记")
+            return operation_result("remove", "zotero-items", True, dry_run=False, items=[plan | {"verified_deleted": True}])
+        except Exception as exc:
+            return operation_result("remove", "zotero-items", False, dry_run=dry_run, errors=[{"code": "duplicate-preflight-failed", "message": str(exc)}])
+
+    def merge(
+        self,
+        keep_item_key: str,
+        remove_item_key: str,
+        prefer_keep_fields: list[str] | None = None,
+        prefer_remove_fields: list[str] | None = None,
+        dry_run: bool = True,
+        yes: bool = False,
+        *,
+        bindings: Bindings,
+    ) -> dict:
+        """合并明确指定的两个重复顶层条目，再按版本条件删除重复项。"""
+        keep_key, remove_key = normalize_key(keep_item_key), normalize_key(remove_item_key)
+        if not KEY_RE.fullmatch(keep_key) or not KEY_RE.fullmatch(remove_key) or keep_key == remove_key:
+            return operation_result("merge", "zotero-items", False, dry_run=dry_run, errors=[{"code": "invalid-item-keys", "message": "必须提供两个不同的 8 位 Zotero item key"}])
+        if not dry_run and not yes:
+            return operation_result("merge", "zotero-items", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "合并与删除前必须显式使用 --yes"}])
+
+        prefer_keep = set(prefer_keep_fields or [])
+        prefer_remove = set(prefer_remove_fields or [])
+        if prefer_keep & prefer_remove:
+            return operation_result("merge", "zotero-items", False, dry_run=dry_run, errors=[{"code": "field-resolution-conflict", "message": "同一字段不能同时选择保留项和移除项"}])
+
+        try:
+            keep = self.zotero_item(keep_key, strict=True)
+            remove = self.zotero_item(remove_key, strict=True)
+            if not keep or not remove:
+                raise RuntimeError("一条或两条 item 不存在、已删除或不是顶层书目")
+            keep_data, remove_data = keep["data"], remove["data"]
+            if keep_data.get("itemType") != remove_data.get("itemType"):
+                return operation_result("merge", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "item-type-mismatch", "keep_item_key": keep_key, "remove_item_key": remove_key, "evidence": {"keep": keep_data.get("itemType"), "remove": remove_data.get("itemType")}}])
+
+            keep_ids = self._record_identifiers(keep_data)
+            remove_ids = self._record_identifiers(remove_data)
+            shared = {key: value for key, value in keep_ids.items() if value and value == remove_ids.get(key)}
+            if any(keep_ids.get(key) and remove_ids.get(key) and keep_ids[key] != remove_ids[key] for key in ("doi", "arxiv", "pmid", "isbn")):
+                return operation_result("merge", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "strong-identifier-mismatch", "keep_item_key": keep_key, "remove_item_key": remove_key}])
+            if not shared:
+                return operation_result("merge", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "no-shared-strong-identifier", "keep_item_key": keep_key, "remove_item_key": remove_key}])
+
+            children = self.client.zotero_web_get(f"/items/{urllib.parse.quote(remove_key)}/children")
+            if not isinstance(children, list) or children:
+                return operation_result("merge", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "merge-item-has-children", "remove_item_key": remove_key, "evidence": {"child_count": len(children) if isinstance(children, list) else None}}])
+            bound_sources = bindings.bound_files(remove_key)
+            if bound_sources:
+                return operation_result("merge", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "merge-item-still-source-bound", "remove_item_key": remove_key, "evidence": {"sources": bound_sources}}])
+
+            ignored = {"key", "version", "dateAdded", "dateModified", "itemType"}
+            fields = (set(keep_data) | set(remove_data)) - ignored
+            merged = {}
+            conflicts = []
+            used_preferences = set()
+            for field in sorted(fields):
+                left, right = keep_data.get(field), remove_data.get(field)
+                value, issue = self._merge_field(field, left, right)
+                if issue:
+                    if field in prefer_keep:
+                        value = deepcopy(left)
+                        used_preferences.add(field)
+                    elif field in prefer_remove:
+                        value = deepcopy(right)
+                        used_preferences.add(field)
+                    else:
+                        conflicts.append({"field": field, "keep": left, "remove": right})
+                        continue
+                merged[field] = value
+
+            unused_preferences = (prefer_keep | prefer_remove) - used_preferences
+            if unused_preferences:
+                return operation_result("merge", "zotero-items", False, dry_run=dry_run, errors=[{"code": "unused-field-resolution", "message": f"指定的字段不是待裁定冲突字段：{', '.join(sorted(unused_preferences))}"}])
+            if conflicts:
+                return operation_result("merge", "zotero-items", False, dry_run=dry_run, conflicts=[{"status": "conflict", "issue": "merge-field-resolution-required", "keep_item_key": keep_key, "remove_item_key": remove_key, "evidence": {"fields": conflicts}, "recommendation": "逐个使用 --prefer-keep-field 或 --prefer-remove-field 指定字段取值"}])
+
+            patch = {field: value for field, value in merged.items() if value != keep_data.get(field)}
+            plan = {
+                "keep_item_key": keep_key,
+                "remove_item_key": remove_key,
+                "shared_identifiers": shared,
+                "keep_version": keep.get("version"),
+                "remove_version": remove.get("version"),
+                "patch": patch,
+                "operation": "merge-then-delete",
+            }
+            if dry_run:
+                return operation_result("merge", "zotero-items", True, dry_run=True, items=[plan], stats={"fields_merged": len(patch), "written": False})
+            if patch:
+                keep_version = keep.get("version") or keep_data.get("version")
+                if keep_version is None:
+                    return operation_result("merge", "zotero-items", False, dry_run=True, errors=[{"code": "missing-keep-version", "message": "保留 item 缺少版本号，禁止合并写入"}], items=[plan])
+                self.client.zotero_web_patch(f"/items/{urllib.parse.quote(keep_key)}", patch, version=keep_version)
+                kept_after = self.client.zotero_web_get(f"/items/{urllib.parse.quote(keep_key)}")
+                kept_data = kept_after.get("data", kept_after) if isinstance(kept_after, dict) else {}
+                mismatches = [field for field, value in patch.items() if kept_data.get(field) != value]
+                if mismatches:
+                    return operation_result("merge", "zotero-items", False, dry_run=False, items=[plan | {"keep_updated": True, "verified_merged": False, "mismatch_fields": mismatches, "remove_deleted": False}], errors=[{"code": "merge-readback-mismatch", "message": "保留项字段回读不一致；重复项未删除"}])
+
+            remove_version = remove.get("version") or remove_data.get("version")
+            if remove_version is None:
+                return operation_result("merge", "zotero-items", False, dry_run=False, items=[plan | {"keep_updated": bool(patch), "verified_merged": True, "remove_deleted": False}], errors=[{"code": "missing-remove-version", "message": "移除 item 缺少版本号；保留项已合并，重复项未删除"}])
+            if not self._delete_and_verify(remove_key, remove_version):
+                return operation_result("merge", "zotero-items", False, dry_run=False, items=[plan | {"keep_updated": bool(patch), "verified_merged": True, "remove_deleted": False}], errors=[{"code": "merge-delete-readback-failed", "message": "主项合并已回读，重复项删除状态未能验证"}])
+            return operation_result("merge", "zotero-items", True, dry_run=False, items=[plan | {"keep_updated": bool(patch), "verified_merged": True, "verified_deleted": True}], stats={"fields_merged": len(patch), "written": bool(patch)})
+        except Exception as exc:
+            return operation_result("merge", "zotero-items", False, dry_run=dry_run, errors=[{"code": "merge-preflight-or-write-failed", "message": str(exc)}])
+
+    @staticmethod
+    def _merge_field(field: str, keep_value: Any, remove_value: Any) -> tuple[Any, bool]:
+        empty = (None, "", [], {})
+        if keep_value in empty:
+            return deepcopy(remove_value), False
+        if remove_value in empty or keep_value == remove_value:
+            return deepcopy(keep_value), False
+        if field in {"tags", "collections"}:
+            values = []
+            seen = set()
+            for row in [*(keep_value or []), *(remove_value or [])]:
+                marker = json.dumps(row, ensure_ascii=False, sort_keys=True) if isinstance(row, dict) else str(row)
+                if marker not in seen:
+                    values.append(deepcopy(row))
+                    seen.add(marker)
+            return values, False
+        if field == "relations" and isinstance(keep_value, dict) and isinstance(remove_value, dict):
+            merged = deepcopy(keep_value)
+            for relation, values in remove_value.items():
+                left = merged.get(relation, [])
+                left = left if isinstance(left, list) else [left]
+                right = values if isinstance(values, list) else [values]
+                merged[relation] = list(dict.fromkeys([*left, *right]))
+            return merged, False
+        if field == "extra":
+            lines = list(dict.fromkeys([*str(keep_value).splitlines(), *str(remove_value).splitlines()]))
+            return "\n".join(line for line in lines if line.strip()), False
+        if field == "title" and normalize_title(keep_value) == normalize_title(remove_value):
+            return deepcopy(keep_value), False
+        if field == "date":
+            keep_year = re.search(r"\b\d{4}\b", str(keep_value))
+            remove_year = re.search(r"\b\d{4}\b", str(remove_value))
+            if keep_year and remove_year and keep_year.group(0) == remove_year.group(0):
+                return deepcopy(keep_value if len(str(keep_value)) >= len(str(remove_value)) else remove_value), False
+        if field == "creators" and isinstance(keep_value, list) and isinstance(remove_value, list):
+            merged = ZoteroItems._merge_creators(keep_value, remove_value)
+            if merged is not None:
+                return merged, False
+        return deepcopy(keep_value), True
+
+    @staticmethod
+    def _merge_creators(keep_creators: list[dict], remove_creators: list[dict]) -> list[dict] | None:
+        if len(keep_creators) != len(remove_creators):
+            return None
+        merged = []
+        for left, right in zip(keep_creators, remove_creators):
+            if not isinstance(left, dict) or not isinstance(right, dict):
+                return None
+            left_identity = (zotero_text(left.get("creatorType")), normalize_title(left.get("lastName") or left.get("name")))
+            right_identity = (zotero_text(right.get("creatorType")), normalize_title(right.get("lastName") or right.get("name")))
+            if left_identity != right_identity:
+                return None
+            row = deepcopy(left)
+            for field, value in right.items():
+                if row.get(field) in (None, ""):
+                    row[field] = deepcopy(value)
+                elif field == "firstName" and value and row[field] != value:
+                    short, full = sorted((str(row[field]), str(value)), key=len)
+                    short_norm = re.sub(r"[^\w]", "", short, flags=re.UNICODE).casefold()
+                    full_norm = re.sub(r"[^\w]", "", full, flags=re.UNICODE).casefold()
+                    if not short_norm or not full_norm.startswith(short_norm):
+                        return None
+                    row[field] = full
+                elif row[field] != value:
+                    return None
+            merged.append(row)
+        return merged
+
+    @staticmethod
+    def _record_identifiers(data: dict) -> dict[str, str]:
+        return {
+            "doi": normalize_doi(data.get("DOI")),
+            "arxiv": normalize_arxiv(data.get("arXiv")),
+            "pmid": normalize_pmid(data.get("PMID")),
+            "isbn": normalize_isbn(data.get("ISBN")),
+        }
+
+    def publish(
+        self,
+        source_file: str,
+        ris: str | None = None,
+        bibtex: str | None = None,
+        dry_run: bool = True,
+        yes: bool = False,
+        *,
+        bindings: Bindings,
+    ) -> dict:
+        """验证来源页与交换题录，创建条目后将读回的元数据交给绑定服务。"""
+        source = bindings.source_file(source_file)
+        if source.get("success") is False:
+            return source | {"action": "publish", "dry_run": dry_run}
+        if source["zotero_item_key"] and self.zotero_item(source["zotero_item_key"]):
+            return operation_result("publish", "source", False, dry_run=dry_run, conflicts=[issue_row("duplicate", "source-already-has-valid-zotero-item", source=source, key=source["zotero_item_key"], recommendation="无需重复创建；如需修复请使用 refresh 或 bind")])
+        if not (ris or bibtex):
+            return operation_result("publish", "source", False, dry_run=dry_run, errors=[{"code": "verified-metadata-required", "message": "publish 需要经核验的 RIS 或 BibTeX；正文候选标识符不能创建 Zotero 条目"}])
+        external = self._parse_exchange(ris, bibtex)
+        if not external.get("itemType"):
+            return operation_result("publish", "source", False, dry_run=dry_run, errors=[{"code": "unsupported-item-type", "message": "无法识别 RIS/BibTeX 文献类型，已阻止创建 Zotero 条目"}])
+        exchange_conflicts = self._exchange_conflicts(source, external)
+        if exchange_conflicts:
+            return operation_result("publish", "source", False, dry_run=dry_run, conflicts=[issue_row("conflict", "source-exchange-metadata-conflict", source=source, evidence=exchange_conflicts, recommendation="更换与 source 一致的 RIS/BibTeX，或先修正 source 元数据")])
+        ids = source["identifiers"] | external["identifiers"]
+        strong = next((ids[k] for k in ("doi", "arxiv", "pmid", "isbn") if ids.get(k)), "")
+        if not strong:
+            return operation_result("publish", "source", False, dry_run=dry_run, errors=[{"code": "strong-identifier-required", "message": "需要 DOI、arXiv、PMID、ISBN 或正式 RIS/BibTeX"}])
+        try:
+            duplicate = self._find_duplicate_item(ids)
+        except Exception as exc:
+            return operation_result("publish", "source", False, dry_run=dry_run, errors=[{"code": "duplicate-check-failed", "message": f"Zotero 强标识符重复检查失败，已阻止创建：{exc}"}])
+        if duplicate:
+            return operation_result("publish", "source", False, dry_run=dry_run, conflicts=[issue_row("duplicate", "zotero-identifier-exists", source=source, key=duplicate["key"], recommendation="使用 bind 绑定既有条目")])
+        payload = self._zotero_payload(source, external)
+        if not dry_run and not yes:
+            return operation_result("publish", "source", False, dry_run=False, errors=[{"code": "confirmation-required", "message": "写入前必须使用 --yes"}], items=[{"payload": payload}])
+        if dry_run:
+            return operation_result("publish", "source", True, dry_run=True, items=[{"file": source["file"], "payload": payload}])
+        created = self.zotero_create_item(payload)
+        key = normalize_key(created.get("key"))
+        if not key:
+            return operation_result("publish", "source", False, dry_run=False, errors=[{"code": "zotero-create-no-key", "message": "Zotero 已响应但未返回 item key", "response": created}])
+        item = self.zotero_item(key)
+        try:
+            bindings.apply_binding(source, item, dry_run=False)
+        except Exception as exc:
+            return operation_result("publish", "source", False, dry_run=False, errors=[{"code": "source-write-failed", "message": str(exc), "created_item_key": key}])
+        return operation_result("publish", "source", True, dry_run=False, items=[{"file": source["file"], "zotero_item_key": key}])
+
+    def _find_duplicate_item(self, ids: dict) -> dict | None:
+        """按强标识符查询 Zotero；搜索或分页异常时由调用方阻止创建。"""
+        for field in ("doi", "arxiv", "pmid", "isbn"):
+            identifier = zotero_text(ids.get(field))
+            if not identifier:
+                continue
+            start = 0
+            seen_pages: set[tuple[str, ...]] = set()
+            while True:
+                query = urllib.parse.urlencode({"q": identifier, "qmode": "everything", "limit": 100, "start": start})
+                rows = self.client.zotero_web_get(f"/items?{query}")
+                if not isinstance(rows, list):
+                    raise RuntimeError(f"Zotero 对 {field} 查询返回了非列表数据")
+                keys = tuple(zotero_text(row.get("key")) for row in rows if isinstance(row, dict))
+                if keys and keys in seen_pages:
+                    raise RuntimeError(f"Zotero 对 {field} 查询分页重复，无法确认无重复项")
+                seen_pages.add(keys)
+                for row in rows:
+                    if not isinstance(row, dict) or not is_top_level(row):
+                        continue
+                    record = zotero_record(row)
+                    if record["identifiers"].get(field) == identifier:
+                        return record
+                if len(rows) < 100:
+                    break
+                start += len(rows)
+        return None
+
+    def _zotero_payload(self, source, external):
+        ids = source["identifiers"] | external["identifiers"]
+        payload = {
+            "itemType": external.get("itemType") or "journalArticle",
+            "title": external.get("title") or source["title"],
+            "DOI": ids.get("doi", ""),
+            "ISBN": ids.get("isbn", ""),
+            "date": external.get("year") or source.get("year") or "",
+            "creators": external.get("creators") or [],
+        }
+        for key in ("publicationTitle", "volume", "issue", "pages", "numPages", "abstractNote", "url", "publisher", "place", "edition", "series"):
+            if external.get(key):
+                payload[key] = external[key]
+        if external.get("issn"):
+            payload["ISSN"] = external["issn"]
+        return payload
+
+    def _parse_exchange(self, ris, bibtex):
+        text = local_input(ris or bibtex).read_text(encoding="utf-8-sig", errors="ignore") if (ris or bibtex) else ""
+        def values(pattern):
+            return [match.group(1).strip() for match in re.finditer(pattern, text, re.M | re.I)]
+
+        def one(*patterns):
+            for pattern in patterns:
+                found = values(pattern)
+                if found:
+                    return found[0]
+            return ""
+
+        ris_type = one(r"^TY\s*-\s*(.+)$").upper()
+        bibtex_type = one(r"@\s*([a-zA-Z]+)\s*[\{\(]").lower()
+        item_types = {
+            "BOOK": "book",
+            "JOUR": "journalArticle",
+            "CHAP": "bookSection",
+            "CONF": "conferencePaper",
+            "THES": "thesis",
+            "RPRT": "report",
+            "MGZN": "magazineArticle",
+            "NEWS": "newspaperArticle",
+        }
+        bibtex_item_types = {
+            "article": "journalArticle",
+            "book": "book",
+            "inbook": "bookSection",
+            "incollection": "bookSection",
+            "inproceedings": "conferencePaper",
+            "conference": "conferencePaper",
+            "phdthesis": "thesis",
+            "mastersthesis": "thesis",
+            "techreport": "report",
+        }
+        item_type = item_types.get(ris_type) or bibtex_item_types.get(bibtex_type)
+        raw_authors = values(r"^(?:AU|A1)\s*-\s*(.+)$") or values(r"author\s*=\s*[\{\"](.+?)[\}\"]")
+        creators = []
+        for chunk in raw_authors:
+            for name in re.split(r"\s+and\s+|;\s*", chunk):
+                name = name.strip()
+                if not name:
+                    continue
+                if "," in name:
+                    last, _, first = name.partition(",")
+                    creators.append({"creatorType": "author", "firstName": first.strip(), "lastName": last.strip()})
+                else:
+                    creators.append({"creatorType": "author", "name": name})
+        raw_translators = values(r"translator\s*=\s*[\{\"](.+?)[\}\"]")
+        for chunk in raw_translators:
+            for name in re.split(r"\s+and\s+|;\s*", chunk):
+                name = name.strip()
+                if not name:
+                    continue
+                if "," in name:
+                    last, _, first = name.partition(",")
+                    creators.append({"creatorType": "translator", "firstName": first.strip(), "lastName": last.strip()})
+                else:
+                    creators.append({"creatorType": "translator", "name": name})
+        standard_numbers = values(r"^SN\s*-\s*(.+)$")
+        explicit_issns = values(r"^ISN\s*-\s*(.+)$") + values(r"issn\s*=\s*[\{\"](.+?)[\}\"]")
+        explicit_isbns = values(r"^ISBN\s*-\s*(.+)$") + values(r"isbn\s*=\s*[\{\"](.+?)[\}\"]")
+        issns = sorted({issn for value in [*standard_numbers, *explicit_issns] if (issn := normalize_issn(value))})
+        isbns = [isbn for value in [*standard_numbers, *explicit_isbns] if (isbn := normalize_isbn(value))]
+        start_page = one(r"^SP\s*-\s*(.+)$")
+        end_page = one(r"^EP\s*-\s*(.+)$")
+        bibtex_pages = one(r"pages\s*=\s*[\{\"](.+?)[\}\"]")
+        pages = bibtex_pages or start_page
+        if start_page and end_page and not re.search(r"[-–—]", start_page):
+            pages = f"{start_page}-{end_page}"
+        num_pages = one(r"^N1\s*-\s*(.+)$", r"pagetotal\s*=\s*[\{\"](.+?)[\}\"]")
+        if item_type == "book":
+            num_pages = num_pages or pages
+            pages = ""
+        return {
+            "title": one(r"^(?:TI|T1)\s*-\s*(.+)$", r"title\s*=\s*[\{\"](.+?)[\}\"]"),
+            "year": one(r"^PY\s*-\s*(\d{4})", r"year\s*=\s*[\{\"](\d{4})"),
+            "itemType": item_type,
+            "creators": creators,
+            "publicationTitle": one(r"^(?:T2|JO|JF)\s*-\s*(.+)$", r"journal\s*=\s*[\{\"](.+?)[\}\"]"),
+            "volume": one(r"^VL\s*-\s*(.+)$", r"volume\s*=\s*[\{\"](.+?)[\}\"]"),
+            "issue": one(r"^IS\s*-\s*(.+)$", r"number\s*=\s*[\{\"](.+?)[\}\"]"),
+            "pages": pages,
+            "numPages": num_pages,
+            "abstractNote": one(r"^AB\s*-\s*(.+)$", r"abstract\s*=\s*[\{\"](.+?)[\}\"]"),
+            "url": one(r"^UR\s*-\s*(.+)$", r"url\s*=\s*[\{\"](.+?)[\}\"]"),
+            "publisher": one(r"^PB\s*-\s*(.+)$", r"publisher\s*=\s*[\{\"](.+?)[\}\"]"),
+            "place": one(r"^CY\s*-\s*(.+)$", r"address\s*=\s*[\{\"](.+?)[\}\"]"),
+            "edition": one(r"^ET\s*-\s*(.+)$", r"edition\s*=\s*[\{\"](.+?)[\}\"]"),
+            "series": one(r"^T3\s*-\s*(.+)$", r"series\s*=\s*[\{\"](.+?)[\}\"]"),
+            "issn": "; ".join(issns),
+            "identifiers": {
+                "doi": normalize_doi(one(r"^(?:DO)\s*-\s*(.+)$", r"doi\s*=\s*[\{\"](.+?)[\}\"]")),
+                "isbn": isbns[0] if isbns else "",
+                "arxiv": normalize_arxiv(one(r"^(?:AR)\s*-\s*(.+)$", r"eprint\s*=\s*[\{\"](.+?)[\}\"]")),
+                "pmid": normalize_pmid(one(r"^(?:PMID)\s*-\s*(.+)$", r"pmid\s*=\s*[\{\"](.+?)[\}\"]")),
+                "citekey": "",
+            },
+        }
+
+    def _exchange_conflicts(self, source, external):
+        issues = []
+        for field in ("doi", "arxiv", "pmid", "isbn"):
+            left, right = source["identifiers"].get(field), external["identifiers"].get(field)
+            if left and right and left != right: issues.append({"field": field, "source": left, "exchange": right})
+        source_issns = normalize_issns(source["metadata"].get("zotero_issn"))
+        exchange_issns = normalize_issns(external.get("issn"))
+        if source_issns and exchange_issns and source_issns != exchange_issns:
+            issues.append({"field": "issn", "source": source_issns, "exchange": exchange_issns})
+        aliases = {normalize_title(value) for value in source["metadata"].get("aliases") or []}
+        if source["title"] and external["title"] and normalize_title(source["title"]) != normalize_title(external["title"]) and normalize_title(external["title"]) not in aliases:
+            issues.append({"field": "title", "source": source["title"], "exchange": external["title"]})
+        if source.get("year") and external.get("year") and source["year"] != external["year"]:
+            issues.append({"field": "year", "source": source["year"], "exchange": external["year"]})
+        return issues

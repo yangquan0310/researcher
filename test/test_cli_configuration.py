@@ -363,7 +363,7 @@ def test_selected_extension_and_config_checks_still_reject_invalid_settings(home
     legacy(home, {key: value})
     assert execute(["manage", "stats"])[0] == 0
     target = {
-        "audit": "researcher.manage.WikiSourceManager",
+        "audit": "researcher.extensions.zotero.client.ZoteroClient",
         "summarize": "researcher.summarize.Summarizer",
         "upload": "researcher.manage.attachments.AttachmentManager",
     }[command[0]]

@@ -82,12 +82,12 @@ def write(root: Path, name: str, content: str, *, yes: bool = False) -> dict:
     return {"success": True, "dry_run": not yes, "items": [item], "stats": {"created": int(yes)}}
 
 
-def atomic_write(root: Path, path: Path, content: str) -> None:
+def atomic_write(root: Path, path: Path, content: str, *, newline: str | None = None) -> None:
     """以临时文件替换方式写入，避免中途中断损坏 source 页面。"""
     path = wiki_path(root, path, "sources", suffixes={".md"})
     if not path.is_file():
         raise ValueError("来源页不存在")
-    handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False, dir=path.parent, suffix=".tmp")
+    handle = tempfile.NamedTemporaryFile("w", encoding="utf-8", newline=newline, delete=False, dir=path.parent, suffix=".tmp")
     temporary = Path(handle.name)
     try:
         with handle:

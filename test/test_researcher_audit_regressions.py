@@ -17,11 +17,11 @@ from pypdf import PdfWriter
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(ROOT / "src")))
 
+from researcher.extensions.zotero.bindings import Bindings
 from researcher.extensions.zotero.client import ZoteroClient
-from researcher.extensions.zotero.items import ZoteroItems
+from researcher.extensions.zotero.items import ZoteroItems, normalize_doi, normalize_isbn
 from researcher.extensions.zotero.notes import ZoteroNotes
-from researcher.manage.manager import WikiSourceManager
-from researcher.manage.interoperability import InteroperabilityManager, normalize_doi, normalize_isbn
+from researcher.extensions.zotero.property_sync import ItemPropertySync
 from researcher.manage.attachments import AttachmentManager, _OriginScopedRefererRedirectHandler
 from researcher.search.base import Paper
 from researcher.search.manager import SearchManager
@@ -52,9 +52,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         for name in ("sources", "syntheses", "concepts", "entities", "reports", "raw"):
             (root / name).mkdir(exist_ok=True)
 
-    def manager(self, root: Path) -> WikiSourceManager:
+    def zotero_items(self, root: Path) -> ZoteroItems:
         self.prepare_wiki(root)
-        return WikiSourceManager({"wiki_root": str(root)})
+        return ZoteroItems(root, ZoteroClient({}))
 
     def test_lint_reports_broken_link_without_content_audit(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -130,19 +130,21 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
             notes = ZoteroNotes(root, PullClient({}))
             self.prepare_wiki(root)
-            with patch.object(WikiSourceManager, "index", side_effect=AssertionError("pull must not call index")):
-                result = notes.pull_note(note_key="note1")
+            result = notes.pull_note(note_key="note1")
 
             self.assertTrue(result["success"])
             self.assertFalse(any(root.rglob("index.md")))
 
-    def test_index_method_does_not_create_index_files(self):
+    def test_cli_rejects_index_without_creating_index_files(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = self.manager(root)
+            self.prepare_wiki(root)
 
-            result = manager.index()
+            code, result = cli.execute(["manage", "index"], cfg={"wiki_root": str(root)})
 
+            self.assertEqual(code, 2)
+            self.assertEqual(result["action"], "parse")
+            self.assertEqual(result["errors"][0]["code"], "invalid-arguments")
             self.assertFalse(result["success"])
             self.assertFalse(any(root.rglob("index.md")))
 
@@ -287,26 +289,17 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         )
 
     def test_manage_pull_defaults_to_item_property_preview(self):
-        calls = {}
-
-        class FakeManager:
-            def __init__(self, cfg):
-                pass
-
-            def pull(self, **kwargs):
-                calls.update(kwargs)
-                return {"success": True}
-
         args = SimpleNamespace(
             manage_cmd="pull", source_file="sources/example.md", item_key=None,
             dry_run=False, yes=False,
         )
-        with patch("researcher.manage.WikiSourceManager", FakeManager):
+        with patch.object(ItemPropertySync, "pull", return_value={"success": True}) as pull:
             result = cli.cmd_manage(args, {})
 
         self.assertTrue(result["success"])
-        self.assertEqual(calls["source_file"], "sources/example.md")
-        self.assertTrue(calls["dry_run"])
+        pull.assert_called_once_with(
+            source_file="sources/example.md", item_key=None, dry_run=True, yes=False,
+        )
 
     def test_interoperability_normalizes_strong_identifiers(self):
         self.assertEqual(normalize_doi("https://doi.org/10.1000/ABC)."), "10.1000/abc")
@@ -316,7 +309,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
     def test_audit_detects_duplicate_invalid_and_missing_source(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = self.manager(root)
+            items = self.zotero_items(root)
             for name, key, doi in (("one", "ITEM0001", "10.1000/one"), ("two", "ITEM0001", "10.1000/two"), ("three", "BAD00001", "")):
                 (root / "sources" / f"{name}.md").write_text(
                     f"---\npageType: source\nid: source.{name}\ntitle: {name}\nzotero_item_key: {key}\nzotero_doi: {doi}\n---\n# {name}\n",
@@ -331,9 +324,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 "data": {"itemType": "journalArticle", "title": "one", "DOI": "10.1000/one", "tags": []},
                 "identifiers": {"doi": "10.1000/one", "arxiv": "", "pmid": "", "isbn": "", "citekey": "one2026"},
             }
-            manager.zotero_items.zotero_inventory = lambda collection_key=None: ([item, {**item, "key": "ITEM0002", "title": "orphan", "data": {"itemType": "book", "title": "orphan", "tags": []}}], {"zotero_access": "mock", "zotero_total": 2})
+            items.zotero_inventory = lambda collection_key=None: ([item, {**item, "key": "ITEM0002", "title": "orphan", "data": {"itemType": "book", "title": "orphan", "tags": []}}], {"zotero_access": "mock", "zotero_total": 2})
 
-            result = InteroperabilityManager(manager).audit(detailed=True)
+            result = Bindings(items).audit(detailed=True)
 
             self.assertTrue(result["success"])
             self.assertFalse(result["consistent"])
@@ -344,7 +337,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
     def test_audit_exempts_only_explicit_non_academic_sources_without_item_key(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = self.manager(root)
+            items = self.zotero_items(root)
             (root / "sources" / "software.md").write_text(
                 "---\ntitle: 官方软件页面\npageType: source\nid: source.software\n---\n"
                 "## 题录\n\n- 来源性质：官方软件页面，非学术文献\n",
@@ -355,9 +348,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 "zotero_type: paper\n---\n## 题录\n",
                 encoding="utf-8",
             )
-            manager.zotero_items.zotero_inventory = lambda collection_key=None: ([], {"zotero_access": "mock", "zotero_total": 0})
+            items.zotero_inventory = lambda collection_key=None: ([], {"zotero_access": "mock", "zotero_total": 0})
 
-            result = InteroperabilityManager(manager).audit(detailed=True)
+            result = Bindings(items).audit(detailed=True)
 
             self.assertFalse(result["consistent"])
             self.assertEqual(
@@ -388,7 +381,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 "AB  - Verified abstract.\nUR  - https://example.org/paper\nER  - \n",
                 encoding="utf-8",
             )
-            tool = InteroperabilityManager(self.manager(root))
+            tool = self.zotero_items(root)
             external = tool._parse_exchange(str(exchange), None)
             source = {"title": "Example Study", "year": "2026", "identifiers": {"doi": "10.1000/example"}}
             payload = tool._zotero_payload(source, external)
@@ -410,7 +403,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 "DO  - 10.1000/example\nER  - \n",
                 encoding="utf-8",
             )
-            tool = InteroperabilityManager(self.manager(Path(temp)))
+            tool = self.zotero_items(Path(temp))
             external = tool._parse_exchange(str(exchange), None)
             source = {
                 "title": "Example Study",
@@ -433,7 +426,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 "PB  - Example Press\nCY  - Beijing\nET  - 2\nSN  - 9780306406157\nER  - \n",
                 encoding="utf-8",
             )
-            tool = InteroperabilityManager(self.manager(Path(temp)))
+            tool = self.zotero_items(Path(temp))
             external = tool._parse_exchange(str(exchange), None)
             payload = tool._zotero_payload(
                 {"title": "Example Book", "identifiers": {"isbn": "9780306406157"}},
@@ -459,7 +452,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 "isbn={978-7-300-09352-9}}",
                 encoding="utf-8",
             )
-            tool = InteroperabilityManager(self.manager(Path(temp)))
+            tool = self.zotero_items(Path(temp))
             external = tool._parse_exchange(None, str(exchange))
             payload = tool._zotero_payload(
                 {"title": "津巴多普通心理学", "identifiers": {"isbn": "9787300093529"}},
@@ -479,33 +472,33 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
     def test_publish_duplicate_check_uses_exact_identifier_search(self):
         with tempfile.TemporaryDirectory() as temp:
-            manager = self.manager(Path(temp))
+            items = self.zotero_items(Path(temp))
             match = {
                 "key": "DUPL1234",
                 "data": {"key": "DUPL1234", "itemType": "journalArticle", "DOI": "10.1000/example", "title": "Example"},
             }
-            manager.zotero_items.client.zotero_web_get = lambda path: [match]
+            items.client.zotero_web_get = lambda path: [match]
 
-            duplicate = InteroperabilityManager(manager)._find_duplicate_item({"doi": "10.1000/example"})
+            duplicate = items._find_duplicate_item({"doi": "10.1000/example"})
 
             self.assertEqual(duplicate["key"], "DUPL1234")
 
     def test_publish_duplicate_check_fails_on_repeated_search_page(self):
         with tempfile.TemporaryDirectory() as temp:
-            manager = self.manager(Path(temp))
+            items = self.zotero_items(Path(temp))
             rows = [
                 {"key": f"KEY{i:05d}", "data": {"key": f"KEY{i:05d}", "itemType": "journalArticle", "DOI": "10.2000/other"}}
                 for i in range(100)
             ]
-            manager.zotero_items.client.zotero_web_get = lambda path: rows
+            items.client.zotero_web_get = lambda path: rows
 
             with self.assertRaisesRegex(RuntimeError, "分页重复"):
-                InteroperabilityManager(manager)._find_duplicate_item({"doi": "10.1000/example"})
+                items._find_duplicate_item({"doi": "10.1000/example"})
 
     def test_bind_updates_source_without_extra_artifact(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = self.manager(root)
+            items = self.zotero_items(root)
             source_path = root / "sources" / "example.md"
             source_path.write_text(
                 "---\ntitle: 测试页面\npageType: source\nid: source.example\n"
@@ -520,9 +513,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 "data": {"itemType": "journalArticle", "title": "测试页面"},
                 "identifiers": {"doi": "", "arxiv": "", "pmid": "", "isbn": ""},
             }
-            manager.zotero_items.zotero_item = lambda key: item
+            items.zotero_item = lambda key: item
 
-            result = InteroperabilityManager(manager).bind(
+            result = Bindings(items).bind(
                 "sources/example.md", "ABCD1234", dry_run=False, yes=True
             )
 
@@ -533,7 +526,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
     def test_audit_resolves_zotero_refs_to_bound_source(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = self.manager(root)
+            items = self.zotero_items(root)
             (root / "sources" / "one.md").write_text(
                 "---\npageType: source\nid: source.one\ntitle: Example Study\nzotero_item_key: ABCD1234\n---\n",
                 encoding="utf-8",
@@ -543,9 +536,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 encoding="utf-8",
             )
             item = {"key": "ABCD1234", "title": "Example Study", "citekey": "example2026", "tags": [{"tag": "wiki:source.one"}], "data": {"itemType": "journalArticle", "title": "Example Study"}, "identifiers": {"doi": "", "arxiv": "", "pmid": "", "isbn": "", "citekey": "example2026"}}
-            manager.zotero_items.zotero_inventory = lambda collection_key=None: ([item], {"zotero_access": "mock", "zotero_total": 1})
+            items.zotero_inventory = lambda collection_key=None: ([item], {"zotero_access": "mock", "zotero_total": 1})
 
-            result = InteroperabilityManager(manager).audit()
+            result = Bindings(items).audit()
 
             self.assertFalse(any(row["issue"] == "synthesis-citation-without-source" for row in result["items"]))
 
@@ -554,8 +547,8 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = self.manager(root)
-            tool = InteroperabilityManager(manager)
+            items = self.zotero_items(root)
+            tool = Bindings(items)
             report = root / "reports" / "audit.md"
             report.write_text("- key: ABCD1234\n- key: WXYZ5678\n", encoding="utf-8")
             self.assertEqual(tool._keys_from_report(report), {"ABCD1234", "WXYZ5678"})
@@ -569,7 +562,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
     def test_bind_failure_keeps_requested_action(self):
         with tempfile.TemporaryDirectory() as temp:
-            tool = InteroperabilityManager(self.manager(Path(temp)))
+            tool = Bindings(self.zotero_items(Path(temp)))
 
             result = tool.bind("sources/missing.md", "ABCD1234")
 
@@ -579,14 +572,14 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
     def test_synthesis_extracts_strong_identifier_candidates_with_lines(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = self.manager(root)
+            items = self.zotero_items(root)
             (root / "syntheses" / "review.md").write_text(
                 "---\npageType: synthesis\nid: synthesis.review\ntitle: review\n---\n"
                 "arXiv: 2401.12345\nPMID: 12345678\nISBN: 0-306-40615-2\nPMID: 14\n",
                 encoding="utf-8",
             )
 
-            citations = InteroperabilityManager(manager).syntheses()[0]["citations"]
+            citations = Bindings(items).syntheses()[0]["citations"]
 
             self.assertEqual(
                 {(row["kind"], row["line"]) for row in citations},
@@ -650,7 +643,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
             items.zotero_item("ABCD1234", strict=True)
 
     def test_manager_has_no_zotero_local_api(self):
-        for cls in (WikiSourceManager, ZoteroItems, ZoteroClient):
+        for cls in (Bindings, ItemPropertySync, ZoteroItems, ZoteroClient):
             self.assertFalse(hasattr(cls, "zotero"))
 
     def test_pdf_and_fulltext_use_zotero_web_api(self):
@@ -1247,7 +1240,9 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
         self.assertEqual(manager.remote["ATTACH01.prop"], b"old-prop")
 
     def test_source_ids_extract_all_strong_identifier_kinds(self):
-        tool = InteroperabilityManager(self.manager(Path(tempfile.mkdtemp())))
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        tool = Bindings(self.zotero_items(Path(temp.name)))
 
         arxiv = tool._id_from_text("arxiv/2401.12345")
         pmid = tool._id_from_text("pmid/12345678")
@@ -1262,7 +1257,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            manager = self.manager(root)
+            items = self.zotero_items(root)
             page = root / "sources" / "preserve.md"
             page.write_text(
                 "---\npageType: source\nid: source.preserve\ntitle: preserve\nzotero_item_key: OLD00001\n"
@@ -1270,7 +1265,7 @@ class ResearcherAuditRegressionTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            InteroperabilityManager(manager)._update_source(page, {"zotero_item_key": "NEW00001", "sourceIds": ["doi/10.1000/test", "pmid/12345678"]})
+            Bindings(items)._update_source(page, {"zotero_item_key": "NEW00001", "sourceIds": ["doi/10.1000/test", "pmid/12345678"]})
             metadata, _ = frontmatter(page.read_text(encoding="utf-8"))
 
             self.assertEqual(metadata["sourceIds"], ["doi/10.1000/test", "pmid/12345678"])

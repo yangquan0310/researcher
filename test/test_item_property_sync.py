@@ -8,8 +8,10 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
+from researcher.extensions.zotero.bindings import Bindings
 from researcher.extensions.zotero.client import ZoteroClient
-from researcher.manage.manager import WikiSourceManager
+from researcher.extensions.zotero.items import ZoteroItems
+from researcher.extensions.zotero.property_sync import ItemPropertySync
 from researcher.wiki.frontmatter import frontmatter
 
 
@@ -18,8 +20,8 @@ class ItemPropertySyncTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        self.manager = WikiSourceManager({"wiki_root": str(self.root)})
-        self.client = self.manager.zotero_items.client
+        self.client = Mock(spec=ZoteroClient)
+        self.sync = ItemPropertySync(Bindings(ZoteroItems(self.root, self.client)))
         self.source = self.root / "sources" / "example.md"
         self.source.parent.mkdir(parents=True)
         self.source.write_text(
@@ -33,10 +35,77 @@ class ItemPropertySyncTests(unittest.TestCase):
             "key": "ABCDEFGH", "version": 3,
             "data": {"key": "ABCDEFGH", "itemType": "journalArticle", "title": "New title", "publicationTitle": "Journal of Examples", "DOI": "10.1234/new", "PMID": "", "ISSN": "", "url": "", "volume": "", "issue": "", "pages": "", "version": 3, "tags": []},
         }
-        self.client.zotero_web_get = Mock(return_value=self.item)
-        self.client.zotero_web_get_root = Mock(return_value=[])
-        self.client.zotero_web_put = Mock(return_value={})
-        self.client.zotero_web_patch = Mock(return_value={})
+        self.client.zotero_web_get.return_value = self.item
+        self.client.zotero_web_get_root.return_value = []
+        self.client.zotero_web_put.return_value = {}
+        self.client.zotero_web_patch.return_value = {}
+
+    def test_nested_duplicate_blocks_both_directions(self):
+        duplicate = self.source.parent / "nested" / "copy.md"
+        duplicate.parent.mkdir()
+        original = self.source.read_bytes()
+        duplicate.write_bytes(original)
+        for operation in (self.sync.pull, self.sync.push):
+            result = operation(source_file="sources/example.md", yes=True, dry_run=False)
+            self.assertEqual(result["errors"][0]["code"], "source-binding-not-unique")
+        self.client.zotero_web_get.assert_not_called()
+        self.client.zotero_web_patch.assert_not_called()
+        self.assertEqual(self.source.read_bytes(), original)
+
+    def test_rebinding_during_get_stops_pull_and_push_before_writes(self):
+        original = self.source.read_bytes()
+        rebound = original.replace(b"ABCDEFGH", b"OTHER234")
+
+        def fetch(endpoint):
+            self.assertEqual(endpoint, "/items/ABCDEFGH")
+            self.source.write_bytes(rebound)
+            return self.item
+
+        self.client.zotero_web_get.side_effect = fetch
+        for operation in (self.sync.pull, self.sync.push):
+            with self.subTest(operation=operation.__name__):
+                self.source.write_bytes(original)
+                self.client.reset_mock()
+                result = operation(item_key="ABCDEFGH", yes=True, dry_run=False)
+                self.assertFalse(result["success"])
+                self.assertEqual(result["errors"][0]["code"], "item-key-mismatch")
+                self.assertEqual(self.source.read_bytes(), rebound)
+                self.client.zotero_web_get.assert_called_once_with("/items/ABCDEFGH")
+                self.client.zotero_web_patch.assert_not_called()
+
+    def test_new_nested_duplicate_during_get_stops_pull_and_push(self):
+        original = self.source.read_bytes()
+
+        def fetch(endpoint):
+            duplicate.write_bytes(original)
+            return self.item
+
+        self.client.zotero_web_get.side_effect = fetch
+        for operation in (self.sync.pull, self.sync.push):
+            with self.subTest(operation=operation.__name__), tempfile.TemporaryDirectory(dir=self.source.parent) as temp:
+                duplicate = Path(temp) / "copy.md"
+                self.client.reset_mock()
+                result = operation(source_file="sources/example.md", yes=True, dry_run=False)
+                self.assertFalse(result["success"])
+                self.assertEqual(result["errors"][0]["code"], "source-binding-not-unique")
+                self.assertEqual(self.source.read_bytes(), original)
+                self.client.zotero_web_get.assert_called_once_with("/items/ABCDEFGH")
+                self.client.zotero_web_patch.assert_not_called()
+
+    def test_push_readback_requires_same_top_level_item_even_when_fields_match(self):
+        payload = {"title": "Old title", "publicationTitle": "Old Journal", "DOI": "10.1234/old"}
+        for field, value in (("key", "OTHER234"), ("itemType", "note"), ("parentItem", "OTHER234"), ("deleted", True)):
+            with self.subTest(field=field):
+                updated = {**self.item, "version": 4, "data": {**self.item["data"], **payload, "version": 4, field: value}}
+                self.client.reset_mock()
+                self.client.zotero_web_get.side_effect = [self.item, updated]
+                result = self.sync.push(item_key="ABCDEFGH", yes=True, dry_run=False)
+                self.assertFalse(result["success"])
+                self.assertFalse(result["dry_run"])
+                self.assertEqual(result["errors"][0]["code"], "zotero-readback-mismatch")
+                self.assertIn(field, result["errors"][0]["fields"])
+                self.client.zotero_web_patch.assert_called_once_with("/items/ABCDEFGH", payload, version=3)
+                self.assertEqual(self.client.zotero_web_get.call_count, 2)
 
     def test_zotero_web_patch_uses_version_guard_and_patch_method(self):
         client = ZoteroClient({"library_id": "123", "api_key": "test-key"})
@@ -68,7 +137,7 @@ class ItemPropertySyncTests(unittest.TestCase):
 
     def test_pull_previews_mapped_fields_without_editing(self):
         original = self.source.read_text(encoding="utf-8")
-        result = self.manager.pull(source_file="sources/example.md")
+        result = self.sync.pull(source_file="sources/example.md")
         self.assertTrue(result["success"])
         self.assertTrue(result["dry_run"])
         self.assertFalse(result["consistent"])
@@ -81,7 +150,7 @@ class ItemPropertySyncTests(unittest.TestCase):
     def test_pull_maps_book_section_container_title_from_book_title(self):
         self.item["data"].update({"itemType": "bookSection", "bookTitle": "Collected Memory Studies"})
 
-        result = self.manager.pull(source_file="sources/example.md")
+        result = self.sync.pull(source_file="sources/example.md")
 
         self.assertTrue(result["success"])
         self.assertEqual(
@@ -92,7 +161,7 @@ class ItemPropertySyncTests(unittest.TestCase):
     def test_pull_does_not_classify_unsupported_zotero_type_as_paper(self):
         self.item["data"].update({"itemType": "blogPost", "title": "ACT-R software"})
 
-        result = self.manager.pull(source_file="sources/example.md")
+        result = self.sync.pull(source_file="sources/example.md")
 
         self.assertTrue(result["success"])
         self.assertNotIn("zotero_type", result["items"][0]["changes"])
@@ -102,7 +171,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.source.write_text(text, encoding="utf-8")
         self.item["data"].update({"itemType": "report", "title": "Old title"})
 
-        result = self.manager.pull(source_file="sources/example.md")
+        result = self.sync.pull(source_file="sources/example.md")
 
         self.assertTrue(result["success"])
         self.assertNotIn("zotero_type", result["items"][0]["changes"])
@@ -110,7 +179,7 @@ class ItemPropertySyncTests(unittest.TestCase):
     def test_push_maps_book_section_container_title_to_book_title(self):
         self.item["data"].update({"itemType": "bookSection", "bookTitle": "Old Book Title"})
 
-        result = self.manager.push(source_file="sources/example.md")
+        result = self.sync.push(source_file="sources/example.md")
 
         self.assertTrue(result["success"], result)
         changes = result["items"][0]["changes"]
@@ -127,7 +196,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        result = self.manager.push(source_file="sources/example.md")
+        result = self.sync.push(source_file="sources/example.md")
 
         self.assertTrue(result["success"], result)
         self.assertTrue(result["dry_run"])
@@ -141,21 +210,21 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.source.write_text(text, encoding="utf-8")
         self.item["data"]["itemType"] = "manuscript"
 
-        result = self.manager.pull(source_file="sources/example.md")
+        result = self.sync.pull(source_file="sources/example.md")
 
         self.assertTrue(result["success"])
         self.assertNotIn("zotero_type", result["items"][0]["changes"])
 
     def test_pull_previews_pubmed_id(self):
         self.item["data"]["PMID"] = "9248053"
-        result = self.manager.pull(source_file="sources/example.md")
+        result = self.sync.pull(source_file="sources/example.md")
         self.assertTrue(result["success"])
         self.assertEqual(result["items"][0]["changes"]["zotero_pmid"]["after"], "9248053")
 
     def test_pull_accepts_short_numeric_pubmed_id(self):
         self.item["data"]["PMID"] = "14"
 
-        result = self.manager.pull(source_file="sources/example.md")
+        result = self.sync.pull(source_file="sources/example.md")
 
         self.assertTrue(result["success"], result)
         self.assertEqual(result["items"][0]["changes"]["zotero_pmid"]["after"], "14")
@@ -168,7 +237,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        result = self.manager.push(source_file="sources/example.md")
+        result = self.sync.push(source_file="sources/example.md")
 
         self.assertTrue(result["success"], result)
         self.assertEqual(result["items"][0]["changes"]["PMID"]["after"], "14")
@@ -182,7 +251,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        result = self.manager.pull(source_file="sources/example.md")
+        result = self.sync.pull(source_file="sources/example.md")
 
         self.assertEqual(result["items"][0]["changes"]["zotero_date"]["after"], "2021")
 
@@ -195,7 +264,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        result = self.manager.pull(source_file="sources/example.md")
+        result = self.sync.pull(source_file="sources/example.md")
 
         self.assertTrue(result["success"])
         changes = result["items"][0]["changes"]
@@ -209,7 +278,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        result = self.manager.pull(source_file="sources/example.md")
+        result = self.sync.pull(source_file="sources/example.md")
 
         changes = result["items"][0]["changes"]
         self.assertEqual(changes["zotero_proceedings_title"]["after"], "Proceedings")
@@ -225,7 +294,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        result = self.manager.pull(source_file="sources/example.md")
+        result = self.sync.pull(source_file="sources/example.md")
 
         self.assertTrue(result["success"])
         self.assertEqual(result["items"][0]["changes"]["zotero_creators"]["after"], creators)
@@ -242,7 +311,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        result = self.manager.pull(source_file="sources/example.md")
+        result = self.sync.pull(source_file="sources/example.md")
 
         self.assertTrue(result["success"], result)
         self.assertNotIn("zotero_creators", result["items"][0]["changes"])
@@ -257,7 +326,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        result = self.manager.pull(source_file="sources/example.md", yes=True, dry_run=False)
+        result = self.sync.pull(source_file="sources/example.md", yes=True, dry_run=False)
 
         self.assertTrue(result["success"], result)
         meta, body = frontmatter(self.source.read_text(encoding="utf-8"))
@@ -269,7 +338,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         text = text.replace("zotero_doi: 10.1234/old\n", "aliases: [example]\n")
         self.source.write_text(text, encoding="utf-8")
 
-        result = self.manager.pull(source_file="sources/example.md", yes=True, dry_run=False)
+        result = self.sync.pull(source_file="sources/example.md", yes=True, dry_run=False)
 
         self.assertTrue(result["success"], result)
         yaml_text = self.source.read_text(encoding="utf-8").split("---", 2)[1]
@@ -294,7 +363,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        result = self.manager.push(source_file="sources/example.md")
+        result = self.sync.push(source_file="sources/example.md")
 
         self.assertTrue(result["success"], result)
         self.assertEqual(result["items"][0]["changes"]["creators"]["after"], creators)
@@ -316,7 +385,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         updated = {**self.item, "version": 4, "data": {**self.item["data"], "creators": creators, "version": 4}}
         self.client.zotero_web_get.side_effect = [self.item, updated]
 
-        result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
+        result = self.sync.push(source_file="sources/example.md", yes=True, dry_run=False)
 
         self.assertTrue(result["success"], result)
         args, kwargs = self.client.zotero_web_patch.call_args
@@ -340,7 +409,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         updated = {**self.item, "version": 4, "data": {**self.item["data"], "creators": api_creators, "version": 4}}
         self.client.zotero_web_get.side_effect = [self.item, updated]
 
-        result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
+        result = self.sync.push(source_file="sources/example.md", yes=True, dry_run=False)
 
         self.assertTrue(result["success"], result)
         self.assertEqual(result["items"][0]["changes"]["creators"]["after"], api_creators)
@@ -368,7 +437,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        result = self.manager.push(source_file="sources/example.md")
+        result = self.sync.push(source_file="sources/example.md")
 
         self.assertTrue(result["success"], result)
         self.assertEqual(result["items"][0]["changes"], {})
@@ -384,7 +453,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        result = self.manager.push(source_file="sources/example.md")
+        result = self.sync.push(source_file="sources/example.md")
 
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "unsupported-zotero-creator-type")
@@ -393,13 +462,13 @@ class ItemPropertySyncTests(unittest.TestCase):
     def test_pull_rejects_non_numeric_pubmed_id(self):
         original = self.source.read_text(encoding="utf-8")
         self.item["data"]["PMID"] = "PMID: 9248053"
-        result = self.manager.pull(source_file="sources/example.md")
+        result = self.sync.pull(source_file="sources/example.md")
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "invalid-zotero-pmid")
         self.assertEqual(self.source.read_text(encoding="utf-8"), original)
 
     def test_pull_writes_only_frontmatter_after_confirmation(self):
-        result = self.manager.pull(source_file="sources/example.md", yes=True, dry_run=False)
+        result = self.sync.pull(source_file="sources/example.md", yes=True, dry_run=False)
         self.assertTrue(result["success"], result)
         self.assertFalse(result["dry_run"])
         self.assertTrue(result["consistent"])
@@ -419,7 +488,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         text = text.replace("10.1234/old", "10.1234/new")
         self.source.write_text(text, encoding="utf-8")
 
-        result = self.manager.pull(source_file="sources/example.md")
+        result = self.sync.pull(source_file="sources/example.md")
 
         self.assertTrue(result["success"], result)
         self.assertTrue(result["consistent"])
@@ -442,13 +511,13 @@ class ItemPropertySyncTests(unittest.TestCase):
             "ISSN": "",
         })
 
-        preview = self.manager.pull(source_file="sources/example.md")
+        preview = self.sync.pull(source_file="sources/example.md")
         self.assertTrue(preview["success"], preview)
         self.assertFalse(preview["consistent"])
         self.assertEqual(preview["conflicts"][0]["field"], "zotero_issn")
         self.assertEqual(preview["stats"]["fields_changed"], 4)
 
-        result = self.manager.pull(source_file="sources/example.md", yes=True, dry_run=False)
+        result = self.sync.pull(source_file="sources/example.md", yes=True, dry_run=False)
         self.assertTrue(result["success"], result)
         self.assertFalse(result["dry_run"])
         self.assertFalse(result["consistent"])
@@ -463,7 +532,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.assertEqual(meta["zotero_doi"], "10.1234/new")
 
     def test_push_previews_item_fields_without_writing(self):
-        result = self.manager.push(source_file="sources/example.md")
+        result = self.sync.push(source_file="sources/example.md")
         self.assertTrue(result["success"])
         self.assertTrue(result["dry_run"])
         self.assertEqual(result["items"][0]["changes"]["title"]["after"], "Old title")
@@ -480,7 +549,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        result = self.manager.push(source_file="sources/example.md")
+        result = self.sync.push(source_file="sources/example.md")
 
         self.assertTrue(result["success"])
         self.assertEqual(result["items"][0]["changes"]["date"]["after"], "2020-05")
@@ -495,7 +564,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-        result = self.manager.push(source_file="sources/example.md")
+        result = self.sync.push(source_file="sources/example.md")
 
         self.assertTrue(result["success"])
         changes = result["items"][0]["changes"]
@@ -514,7 +583,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         updated = {**self.item, "version": 4, "data": {**self.item["data"], "date": "2020-05", "version": 4}}
         self.client.zotero_web_get.side_effect = [self.item, updated]
 
-        result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
+        result = self.sync.push(source_file="sources/example.md", yes=True, dry_run=False)
 
         self.assertTrue(result["success"], result)
         self.assertTrue(result["stats"]["written"])
@@ -537,7 +606,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             [{"field": field} for field in ("title", "abstractNote", "publicationTitle", "volume", "issue", "pages", "DOI", "ISBN", "url", "ISSN")],
         ]
 
-        result = self.manager.push(source_file="sources/example.md")
+        result = self.sync.push(source_file="sources/example.md")
 
         self.assertTrue(result["success"])
         changes = result["items"][0]["changes"]
@@ -578,7 +647,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             [{"creatorType": role} for role in ("author", "editor")],
         ]
 
-        result = self.manager.push(
+        result = self.sync.push(
             source_file="sources/example.md",
             clear_fields=["zotero_volume", "zotero_issue"],
         )
@@ -609,7 +678,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.client.zotero_web_get.side_effect = [self.item, updated]
         self.client.zotero_web_get_root.side_effect = [target_fields, old_fields]
 
-        result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
+        result = self.sync.push(source_file="sources/example.md", yes=True, dry_run=False)
 
         self.assertTrue(result["success"], result)
         self.assertTrue(result["stats"]["written"])
@@ -631,7 +700,7 @@ class ItemPropertySyncTests(unittest.TestCase):
             [{"field": field} for field in ("title", "publicationTitle", "issue", "pages", "DOI", "ISBN", "url", "ISSN")],
         ]
 
-        result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
+        result = self.sync.push(source_file="sources/example.md", yes=True, dry_run=False)
 
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "item-type-field-loss")
@@ -641,7 +710,7 @@ class ItemPropertySyncTests(unittest.TestCase):
     def test_push_previews_pubmed_id(self):
         text = self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_pmid: 9248053\nzotero_doi:")
         self.source.write_text(text, encoding="utf-8")
-        result = self.manager.push(source_file="sources/example.md")
+        result = self.sync.push(source_file="sources/example.md")
         self.assertTrue(result["success"])
         self.assertEqual(result["items"][0]["changes"]["PMID"]["after"], "9248053")
         self.client.zotero_web_patch.assert_not_called()
@@ -652,7 +721,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.item["data"].update({"title": "Old title", "publicationTitle": "Old Journal", "DOI": "10.1234/old"})
         updated = {**self.item, "version": 4, "data": {**self.item["data"], "PMID": "9248053", "version": 4}}
         self.client.zotero_web_get.side_effect = [self.item, updated]
-        result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
+        result = self.sync.push(source_file="sources/example.md", yes=True, dry_run=False)
         self.assertTrue(result["success"])
         self.assertTrue(result["stats"]["written"])
         args, kwargs = self.client.zotero_web_patch.call_args
@@ -662,14 +731,14 @@ class ItemPropertySyncTests(unittest.TestCase):
     def test_push_rejects_non_numeric_pubmed_id(self):
         text = self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_pmid: 'PMID: 9248053'\nzotero_doi:")
         self.source.write_text(text, encoding="utf-8")
-        result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
+        result = self.sync.push(source_file="sources/example.md", yes=True, dry_run=False)
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "invalid-pmid")
         self.client.zotero_web_patch.assert_not_called()
 
     def test_push_previews_explicit_field_clear(self):
         self.item["data"]["volume"] = "5"
-        result = self.manager.push(source_file="sources/example.md", clear_fields=["zotero_volume"])
+        result = self.sync.push(source_file="sources/example.md", clear_fields=["zotero_volume"])
         self.assertTrue(result["success"])
         self.assertTrue(result["dry_run"])
         self.assertEqual(result["items"][0]["clear_fields"], ["zotero_volume"])
@@ -683,7 +752,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         self.item["data"]["DOI"] = "10.1234/old"
         updated = {**self.item, "version": 4, "data": {**self.item["data"], "version": 4, "volume": ""}}
         self.client.zotero_web_get.side_effect = [self.item, updated]
-        result = self.manager.push(source_file="sources/example.md", clear_fields=["zotero_volume"], yes=True, dry_run=False)
+        result = self.sync.push(source_file="sources/example.md", clear_fields=["zotero_volume"], yes=True, dry_run=False)
         self.assertTrue(result["success"])
         self.assertTrue(result["stats"]["written"])
         args, kwargs = self.client.zotero_web_patch.call_args
@@ -700,7 +769,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         updated = {**self.item, "version": 4, "data": {**self.item["data"], "version": 4, "abstractNote": ""}}
         self.client.zotero_web_get.side_effect = [self.item, updated]
 
-        result = self.manager.push(
+        result = self.sync.push(
             source_file="sources/example.md",
             clear_fields=["zotero_abstract"],
             yes=True,
@@ -715,13 +784,13 @@ class ItemPropertySyncTests(unittest.TestCase):
 
     def test_push_rejects_clearing_nonempty_source_field(self):
         self.source.write_text(self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_volume: '5'\nzotero_doi:"), encoding="utf-8")
-        result = self.manager.push(source_file="sources/example.md", clear_fields=["zotero_volume"])
+        result = self.sync.push(source_file="sources/example.md", clear_fields=["zotero_volume"])
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "clear-field-not-empty-in-source")
         self.client.zotero_web_get.assert_not_called()
 
     def test_push_rejects_unmapped_clear_field(self):
-        result = self.manager.push(source_file="sources/example.md", clear_fields=["zotero_item_key"])
+        result = self.sync.push(source_file="sources/example.md", clear_fields=["zotero_item_key"])
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "unsupported-clear-field")
         self.client.zotero_web_get.assert_not_called()
@@ -729,7 +798,7 @@ class ItemPropertySyncTests(unittest.TestCase):
     def test_push_uses_version_and_verifies_readback(self):
         updated = {**self.item, "version": 4, "data": {**self.item["data"], "title": "Old title", "publicationTitle": "Old Journal", "DOI": "10.1234/old", "version": 4}}
         self.client.zotero_web_get.side_effect = [self.item, updated]
-        result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
+        result = self.sync.push(source_file="sources/example.md", yes=True, dry_run=False)
         self.assertTrue(result["success"])
         self.assertTrue(result["stats"]["written"])
         args, kwargs = self.client.zotero_web_patch.call_args
@@ -742,34 +811,34 @@ class ItemPropertySyncTests(unittest.TestCase):
 
     def test_push_rejects_duplicate_source_binding_before_remote_read(self):
         (self.source.parent / "duplicate.md").write_text(self.source.read_text(encoding="utf-8"), encoding="utf-8")
-        result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
+        result = self.sync.push(source_file="sources/example.md", yes=True, dry_run=False)
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "source-binding-not-unique")
         self.client.zotero_web_get.assert_not_called()
 
     def test_push_rejects_unsupported_item_field(self):
         del self.item["data"]["DOI"]
-        result = self.manager.push(source_file="sources/example.md", yes=True, dry_run=False)
+        result = self.sync.push(source_file="sources/example.md", yes=True, dry_run=False)
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "unsupported-zotero-fields")
         self.client.zotero_web_patch.assert_not_called()
 
     def test_note_item_cannot_be_used_for_property_sync(self):
         self.item["data"]["itemType"] = "note"
-        result = self.manager.pull(item_key="ABCDEFGH")
+        result = self.sync.pull(item_key="ABCDEFGH")
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "invalid-zotero-item")
 
     def test_child_item_cannot_be_used_for_property_sync(self):
         self.item["data"]["parentItem"] = "PARENT12"
-        result = self.manager.push(item_key="ABCDEFGH", yes=True, dry_run=False)
+        result = self.sync.push(item_key="ABCDEFGH", yes=True, dry_run=False)
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "invalid-zotero-item")
         self.client.zotero_web_patch.assert_not_called()
 
     def test_pull_rejects_invalid_remote_doi(self):
         self.item["data"]["DOI"] = "not-a-doi"
-        result = self.manager.pull(item_key="ABCDEFGH", yes=True, dry_run=False)
+        result = self.sync.pull(item_key="ABCDEFGH", yes=True, dry_run=False)
         self.assertFalse(result["success"])
         self.assertEqual(result["errors"][0]["code"], "invalid-zotero-doi")
         self.assertIn("zotero_doi: 10.1234/old", self.source.read_text(encoding="utf-8"))
@@ -780,7 +849,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         original = self.source.read_text(encoding="utf-8")
         self.source.write_text(original.replace("10.1234/old", doi), encoding="utf-8")
 
-        result = self.manager.pull(source_file="sources/example.md")
+        result = self.sync.pull(source_file="sources/example.md")
 
         self.assertTrue(result["success"], result)
         self.assertNotIn("zotero_doi", result["items"][0]["changes"])
@@ -789,14 +858,14 @@ class ItemPropertySyncTests(unittest.TestCase):
     def test_pull_preserves_one_issn_already_in_zotero_multivalue(self):
         self.source.write_text(self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_issn: 0965-8211\nzotero_doi:"), encoding="utf-8")
         self.item["data"]["ISSN"] = "0965-8211, 1464-0686"
-        result = self.manager.pull(item_key="ABCDEFGH")
+        result = self.sync.pull(item_key="ABCDEFGH")
         self.assertTrue(result["success"])
         self.assertNotIn("zotero_issn", result["items"][0]["changes"])
 
     def test_push_preserves_other_zotero_issn(self):
         self.source.write_text(self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_issn: 0965-8211\nzotero_doi:"), encoding="utf-8")
         self.item["data"]["ISSN"] = "0965-8211, 1464-0686"
-        result = self.manager.push(item_key="ABCDEFGH")
+        result = self.sync.push(item_key="ABCDEFGH")
         self.assertTrue(result["success"])
         self.assertNotIn("ISSN", result["items"][0]["changes"])
         self.client.zotero_web_patch.assert_not_called()
@@ -804,7 +873,7 @@ class ItemPropertySyncTests(unittest.TestCase):
     def test_push_blocks_loss_of_multivalue_issn(self):
         self.source.write_text(self.source.read_text(encoding="utf-8").replace("zotero_doi:", "zotero_issn: 9999-9999\nzotero_doi:"), encoding="utf-8")
         self.item["data"]["ISSN"] = "0965-8211, 1464-0686"
-        result = self.manager.push(item_key="ABCDEFGH", yes=True, dry_run=False)
+        result = self.sync.push(item_key="ABCDEFGH", yes=True, dry_run=False)
         self.assertFalse(result["success"])
         self.assertEqual(result["conflicts"][0]["issue"], "multivalue-issn-loss")
         self.client.zotero_web_patch.assert_not_called()
@@ -818,7 +887,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         )
         self.item["data"]["ISSN"] = "0965-8211; 1464-0686"
 
-        preview = self.manager.push(item_key="ABCDEFGH", replace_issn=True)
+        preview = self.sync.push(item_key="ABCDEFGH", replace_issn=True)
 
         self.assertTrue(preview["success"])
         self.assertEqual(
@@ -835,7 +904,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         )
         self.item["data"]["ISSN"] = "2640-7922, 2640-7922"
 
-        preview = self.manager.push(item_key="ABCDEFGH", replace_issn=True)
+        preview = self.sync.push(item_key="ABCDEFGH", replace_issn=True)
 
         self.assertTrue(preview["success"])
         self.assertEqual(
@@ -852,7 +921,7 @@ class ItemPropertySyncTests(unittest.TestCase):
         )
         self.item["data"]["ISSN"] = "2640-7922, 2640-7922"
 
-        preview = self.manager.push(item_key="ABCDEFGH")
+        preview = self.sync.push(item_key="ABCDEFGH")
 
         self.assertTrue(preview["success"])
         self.assertNotIn("ISSN", preview["items"][0]["changes"])

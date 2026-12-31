@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -7,9 +8,9 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(ROOT / "src")))
 
-from researcher.manage.interoperability import InteroperabilityManager
+from researcher.extensions.zotero.items import ZoteroItems
 
 
 class ZoteroPublishPageMappingTests(unittest.TestCase):
@@ -17,7 +18,7 @@ class ZoteroPublishPageMappingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             exchange = Path(directory) / "record.bib"
             exchange.write_text(record, encoding="utf-8")
-            tool = InteroperabilityManager(MagicMock())
+            tool = ZoteroItems(Path(directory), MagicMock())
             external = tool._parse_exchange(None, str(exchange))
             source = {"identifiers": external["identifiers"], "title": external["title"]}
             return external, tool._zotero_payload(source, external)
