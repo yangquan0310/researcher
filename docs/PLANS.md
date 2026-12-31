@@ -6,12 +6,12 @@
 
 | 工作项 | 执行者与独立核查人 | 输入与权限 | 验收与交接 | 状态 |
 |---|---|---|---|---|
-| P0 计划准备 | 协调人、交付核查人 | 从 `alpha` 创建 `docs/architecture-refactor`，仅写 `.worktree/architecture-refactor` 的本登记、设计和实施计划 | Windows Python 3.12 隔离回归 898 项、36 个子测试和公开文件检查通过。用户审阅下列设计和计划 | 待决策 |
+| P0 计划准备 | 协调人、交付核查人 | 从 `alpha` 创建 `docs/architecture-refactor`，仅写 `.worktree/architecture-refactor` 的本登记、设计和实施计划 | Windows Python 3.12 隔离回归 898 项、36 个子测试和公开文件检查通过。用户确认成稿 `ff2415f` 后执行，交付核查通过 | 已验收 |
 | P1 阅读与摘要 | 阅读核查人、协调人 | 只读上述工作树基线的摘要、解析和相关测试 | 已核实证据优先级、伴随文本、条件 OCR、模型调用及测试查找位置，已签收至 T2、T3、T8 | 已验收 |
 | P2 知识库与外部服务 | 知识库核查人、协调人 | 只读同一基线的本地管理、传输、同步和配置 | 已核实九条本地命令、递归绑定、版本保护、传输回滚及摘要前置依赖，已签收至 T4–T7 | 已验收 |
 | P3 交付约束 | 交付核查人、协调人 | 只读同一基线的 Git 规则、打包、测试及安装检查 | 已复现 Git 与归档检查对 Wiki 包的拦截，核对模板映射、构建基线和双安装要求，已签收至 T1、T4、T9 | 已验收 |
 
-见[设计与验收范围](superpowers/specs/2026-12-31-researcher-refactor.md)和[分步实施计划](superpowers/plans/2026-12-31-researcher-refactor.md)。已选用多代理执行，用户确认实施计划后再启动代码任务。计划内清单用于指导步骤，各项实际进度、核查与接收以本表为准。
+见[设计与验收范围](superpowers/specs/2026-12-31-researcher-refactor.md)和[分步实施计划](superpowers/plans/2026-12-31-researcher-refactor.md)。用户已确认多代理执行，先在本地 alpha 集成再验收本地 beta。计划内清单用于指导步骤，各项实际进度、核查与接收以本表为准。
 
 ### 开发与验收安排
 
