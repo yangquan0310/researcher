@@ -68,7 +68,7 @@ researcher manage lint --path "raw/notes/阅读记录.md" --strict
 | `manage query` | `--keyword` 按字面搜索六个目录的标题和正文，忽略大小写。可加正整数 `--limit` 限制返回页数 | 每页返回首条匹配的 `path`、`title`、`snippet`。数量见 `stats.count` |
 | `manage query` | `--path` 读取指定 Markdown 笔记，不能同时给出 `--keyword` 或 `--limit` | `items[0].content` 提供脱敏后的页面内容 |
 | `manage stats` | 本机统计 | `stats` 含来源页数量、Zotero 键和 DOI 覆盖、目录计数及计算时间 |
-| `manage list` | 列出本地来源页 | `count` 和 `sources`，含 ID、文件、标题及已填的标识符 |
+| `manage list` | 只列出 `sources/` 直属且有 `id` 的 Markdown 页面，跳过 `index.md` 和文件名以 `_` 开头的页面。`get`、`filter` 和 `stats` 的来源页统计使用同一份清单 | `count` 和 `sources`，含 ID、文件、标题及已填的标识符 |
 | `manage get` | `--source-id source.example`，按 YAML 的 ID 查询 | `source` 含元数据、完整 frontmatter 和前 500 个字符的正文预览 |
 | `manage filter` | 可组合 `--has-zotero-key`、`--has-doi` 与 `--page-type`。前两者取 `true` 或 `false` | `count`、`sources` |
 | `manage validate` | 检查六个核心目录、根目录指南和禁用项。可用 `--source-wiki` 对照另一库的相对文件路径 | `consistent`、`missing_dirs`、`missing_files`、`forbidden_present`、`source_file_missing` |
@@ -111,16 +111,16 @@ researcher manage audit --scope all
 | 命令 | 参数与行为 |
 |---|---|
 | `manage add` | 指定 `--item-key` 从已支持的 Zotero 顶层条目新建来源页。可选 `--slug`、`--title`、`--note-title`、`--no-fulltext` 和 `--overwrite`。**默认可写入，预览必须加 `--dry-run`**。已有来源页需先核对，覆盖单独授权 |
-| `manage summarize` | 指定 `--item-key`，可用 `--abstract` 提供已核验摘要。读取条目并将摘要证据发送给配置的模型服务，可能计费。返回候选 YAML、题录、一句话总结和关键内容，不写入页面或条目。证据不足时报告具体缺口。见[摘要工具参考](summarize-tool-reference.md) |
+| `manage summarize` | 指定 `--item-key`，可用 `--abstract` 提供已核验摘要。命令递归检查 `sources/`，只从唯一绑定的来源页取用本地证据。若条目身份不符或只有损坏文本，不请求模型。提交摘要可能计费。返回候选 YAML、题录、一句话总结和关键内容，不写入页面或条目。见[摘要工具参考](summarize-tool-reference.md) |
 | `manage bind` | 用 `--source-file` 和 `--item-key` 指定来源页及已核验条目，检查身份与字段冲突 |
 | `manage backfill` | 依据绑定审计补建来源页。`--scope` 是范围标签，`--collection-key` 可限定审计集合。`--from-report` 将报告中的键与本次审计发现的缺页条目键取并集，即使限定了集合，也要另查报告中加入的键 |
-| `manage refresh` | 从 Zotero 刷新允许的来源页字段。无筛选时遍历全部来源页。按 `--source-file` 或 `--item-key` 缩小范围。若同时给出 `--from-report`，以报告中的键重新选页，未匹配时返回错误 |
-| `manage tag` | 为已核验的绑定补反向标签。仅当 `--from-report` 解析出条目键时，才按键筛选。未指定报告、报告文件缺失或未解析出键时，范围是本次全库审计中**全部缺少反向标签的条目** |
+| `manage refresh` | 从 Zotero 刷新允许的来源页字段。无筛选时遍历全部来源页。`--from-report` 优先于 `--source-file`，后者优先于 `--item-key`。指定的报告缺失、无可识别的键或未匹配到页面时，返回 `source-not-found`，不刷新任何页。 |
+| `manage tag` | 省略 `--from-report` 时，按全库审计结果补齐缺少的反向标签。指定报告后，只给报告列出且审计确认缺标签的条目补标签。报告不存在或没有可识别的键时，不执行审计或补标签。 |
 | `manage publish` | 用 `--source-file` 与已核验的 `--ris` 或 `--bibtex` 文件预览创建 Zotero 顶层条目。确认创建成功后将唯一键写回来源页 YAML，保留正文 |
 
 `bind`、`backfill`、`refresh`、`tag`、`publish` 和下文的属性对齐、重复项及附件关系命令均默认预览。可显式指定 `--dry-run`。逐项检查目标、版本、变更字段和冲突，经用户明确确认后保留原参数，移除 `--dry-run` 并加 `--yes`。目标、范围或数据发生变化时重新预览。
 
-`publish` 要求可识别的条目类型与 DOI、arXiv、PMID 或 ISBN 等强标识符。按标识符逐页查询并精确比对，查重失败、分页重复或身份冲突时停止。图书总页数写入 `numPages`，期刊或章节页码写入 `pages`。核对出版地、版次、译者角色以及 ISBN 与 ISSN 的区别。创建响应不明确时先按标识符只读核查远端状态，避免重复提交。
+`publish` 先核查已有绑定。若绑定有效、返回的键不符、书目已删除或带有父条目，命令会停止。认证或服务请求失败同样会阻止创建。新条目须有可识别的类型及 DOI、arXiv、PMID 或 ISBN 等强标识符。命令按标识符逐页查重，查重失败、分页重复或身份冲突时停止。图书总页数写入 `numPages`，期刊或章节页码写入 `pages`。核对出版地、版次、译者角色以及 ISBN 与 ISSN 的区别。创建响应不明确时先按标识符只读核查远端状态，避免重复提交。
 
 批量操作的 `--from-report` 接受 `reports/` 内的 `.md` 或 `.json` 文件。Markdown 会提取独立的八位字母数字组合，可能包含与任务无关的值。JSON 读取 `items` 和 `conflicts` 中的 `key`。若用户只授权一份报告中的目标，先确认报告存在并逐条比对预览清单。遇到范围扩张、未识别出键或其他差异时，停止写入。
 
@@ -133,8 +133,9 @@ researcher manage pull --item-key ABCDEFGH
 researcher manage push --source-file "sources/example.md"
 ```
 
+- 两个命令都在联网前递归核对 `sources/` 中的绑定。其他目录层级出现重复绑定、目标页 YAML 分隔行含义不明或来源页身份无效时，命令会停止。写入前会重查绑定和来源页属性，若有变化，须重新预览。
 - `manage pull` 从 Zotero 对齐来源页 YAML。若来源页已有值而 Zotero 为空，保留原值并报告冲突。其他无冲突字段仍可在确认后写入。查看 `consistent` 和 `conflicts` 确认是否还有差异。
-- `manage push` 只在已核实的证据和用户授权范围内更新 Zotero。按版本条件提交变更字段，写后回读验证。它不改条目键、citekey、标签、正文、子笔记或附件。绑定不唯一、标识符无效或字段类型不兼容时停止。
+- `manage push` 只在已核实的证据和用户授权范围内更新 Zotero。标识符无效、字段类型不兼容或试图改为子条目时，命令会停止。提交变更须有正整数版本，外层与 `data` 都提供版本时必须一致。读取和写后回读都要核对条目键与顶层书目身份，回读时还要核对变更字段。它不改条目键、citekey、标签、正文、子笔记或附件。
 - 仅需预览时也可用 MCP 的 `preview_pull` 或 `preview_push`，参数为 `item_key`。实际执行仍需在 CLI 对同一范围重新核查并确认。
 - 空值默认不清除另一端的属性。只有来源页相应字段为空且用户明确批准时，才可在 `push` 中重复使用 `--clear-field` 指定待清字段。先预览清单，写后回读。
 - 处理多值 ISSN 时保留完整集合。Zotero 已包含来源页编号时，通常视为对齐。只有确认来源页具备完整权威编号并获准替换整组时，才可用 `--replace-issn` 预览，确认后再加 `--yes`。显式替换会比较重复项数量。
@@ -174,7 +175,7 @@ researcher manage push --source-file "sources/example.md"
 
 ## 文件与附件传输
 
-传输前单独确认来源、目的路径、文件身份和覆盖范围。普通 HTTPS 下载不要求 Zotero。使用 WebDAV 或 Zotero 附件键时按[安装说明](distribution.md)配置相应扩展。
+传输前单独确认来源、目的路径、文件身份和覆盖范围。公开 HTTPS 下载无需配置 Zotero 或 WebDAV。使用 WebDAV 或 Zotero 附件键时按[安装说明](distribution.md)配置相应扩展。
 
 | 命令 | 预览和写入方式 |
 |---|---|
@@ -182,7 +183,7 @@ researcher manage push --source-file "sources/example.md"
 | `manage upload --file-path <本地文件> --attachment-key <附件键>` | 已有 Zotero 存储型附件使用此模式。不能同时指定 `--remote-path`。当前 CLI 要求附件模式带 `--yes`，预览用 **`--yes --dry-run`**。核对后另行授权，移除 `--dry-run` 才会实际提交 |
 | `manage download --target-path raw/<文件>` | 指定 `--remote-url` 或 `--attachment-key`，二选一。**无预览开关**。运行前先核对目标和覆盖权限。成功后在 `downloaded_path` 查看保存位置 |
 
-- 附件上传可用 `--attachment-filename` 指定单一文件名，不能包含路径。预览会检查 Zotero 和 WebDAV 的当前状态。提交时写入 `.zip` 与 `.prop`，回读验证后更新 Zotero 附件元数据。WebDAV 地址应直接指向附件目录。部分上传失败时检查 `recovered` 并核对两端状态。
+- 附件上传可用 `--attachment-filename` 指定单一文件名，不能包含路径。预览会检查 Zotero 和 WebDAV 的当前状态。提交时写入 `.zip` 与 `.prop`，回读验证后更新 Zotero 附件元数据。WebDAV 地址应直接指向附件目录。中途失败时，命令会尝试还原这两个文件，逐一回读核对原始字节或原本缺失的状态。检查 `recovered` 并单独核对 Zotero 条目。
 - 按键下载读取 WebDAV 上的 Zotero 附件包，不依赖 Zotero Desktop 或本机存储目录。缺包时先核查远端同步状态，不能据此推断条目或本地附件不存在。
-- 普通 URL 下载只接受无用户信息的 HTTPS 地址。可选的 `--referer` 必须与目标同源，跨源重定向时移除该请求头。仅在配置的 WebDAV 地址范围内使用对应认证。不要把签名链接、认证头或密码传入命令行。
+- 普通 URL 下载只接受无用户信息的 HTTPS 地址。可选的 `--referer` 必须与目标同源，跨源重定向时移除该请求头。公开请求不带 WebDAV 凭据，也不能跳转到受保护的目录。目标与 WebDAV 同源且位于配置目录内时须认证，认证请求不跟随跳转。同源路径含上级目录段、编码斜杠等歧义时，命令会拒绝下载。不要把签名链接、认证头或密码传入命令行。
 - 普通 URL 遇到连接中断、超时或响应不完整时最多重试两次。PDF 校验文件头、可解析结构及页面数量。可用 `--expected-title` 核对前两页题名，避免误收补充材料。XML 校验要求内容可解析并排除 HTML。检查失败时不写入或覆盖目标文件。通过格式检查后，仍须人工确认原件身份和实际版本。

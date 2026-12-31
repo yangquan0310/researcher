@@ -5,7 +5,7 @@ Researcher 采用方案 C，组合通用 Skill、独立 CLI 和本地 MCP 服务
 ## 已实现的使用方式
 
 - 只安装基础 Python 包即可创建 wiki、写入本地笔记、检索本地 Markdown、读取来源页和检查链接。这些操作不需要在线账户或后台服务。
-- 搜索论文直接连接所选的数据源。网络和对应服务的凭据是在线检索的条件。只使用 arXiv 时可显式指定 `--source arxiv`。
+- 搜索论文需要联网。显式指定 `--source arxiv` 时只查询 arXiv，无需密钥。选择万方或 Semantic Scholar 时需要相应的凭据。
 - 按需启用 Zotero、WebDAV、摘要服务、Obsidian 或 gbrain。即使没有这些扩展，也可以用正式题名、出版方链接和原文标识符整理来源证据。
 
 ## 组件分工
@@ -20,13 +20,15 @@ Researcher 采用方案 C，组合通用 Skill、独立 CLI 和本地 MCP 服务
 
 文献检索直接使用所选数据源。`manage init`、`manage write` 和 `manage query` 直接操作本地 Markdown 文件。Zotero 同步、WebDAV 传输、Obsidian 编辑、gbrain 嵌入和 RAG、Quarto 与 Office CLI 文档处理均为可选扩展。外部检索工具使用各自的连接与凭据，缺少扩展时仍可使用基础功能。
 
-## 分层迁移目标
+## 源码分工与依赖方向
 
-CLI 和 MCP 共用 `researcher.main.execute`。迁移期间保留检索命令 `search`、`config` 的 3 条子命令和 `manage` 的 25 条子命令，以及下表中的 11 个只读工具。命令参数、退出码、JSON 格式和各项写入确认条件保持不变。
+CLI 和 MCP 共用 `researcher.main.execute`。CLI 提供检索命令 `search`、`config` 的 3 条子命令和 `manage` 的 25 条子命令。MCP 把 11 个只读工具映射到对应命令。
 
-基础模块分别处理检索、文献解析和本地笔记。检索只检查所选来源的凭据。文献解析从本地材料提取文本和证据，笔记操作按用户指定的 wiki 目录读写文件。扩展按需调用这些能力，处理 Zotero 条目、WebDAV 附件和在线摘要。基础模块不导入扩展，两层都不依赖 CLI 或 MCP 入口。
+在 [Python 源码目录](../src/researcher/)中，`search/` 选择检索来源并合并结果，`reading/` 从本地文献提取文本和摘要，`download.py` 处理公开 HTTPS 下载和文件校验。`wiki/` 负责 `manage` 下的 `init`、`write`、`query`、`validate`、`lint`、`list`、`get`、`filter` 和 `stats`。这九条命令和四个本地只读工具可以独立运行。
 
-文献解析已迁入 `reading/`。`wiki/` 负责 `manage` 下的 `init`、`write`、`query`、`validate`、`lint`、`list`、`get`、`filter` 和 `stats`。这九条命令与四个本地只读工具可在不加载扩展的环境中运行。后续将拆分 Zotero、附件传输和在线摘要服务。每步用[入口与依赖测试](../test/test_architecture.py)核对命令集合、工具映射和已迁移模块的导入方向。写作、Obsidian 与 gbrain 的使用方法继续由 Skill 提供。
+`extensions/zotero/` 处理书目、来源页绑定、属性同步、笔记和附件包。`extensions/webdav.py` 负责目录认证和文件传输。`extensions/summarize.py` 按条目选择证据，由 `extensions/deepseek.py` 向模型请求摘要。写作、Obsidian 和 gbrain 的使用方法由 Skill 提供。
+
+扩展可以调用基础模块。基础模块不导入扩展，两层都不依赖 CLI 或 MCP 入口。[入口与依赖测试](../test/test_architecture.py)核对命令集合、工具映射和模块的导入方向。
 
 ## 从命令到工具
 

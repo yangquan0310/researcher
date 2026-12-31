@@ -112,7 +112,7 @@ def test_add_preserves_preview_and_overwrite_semantics(tmp_path):
 
 
 @pytest.fixture
-def bound_notes(tmp_path):
+def note_source(tmp_path):
     from researcher.extensions.zotero.client import ZoteroClient
     from researcher.extensions.zotero.notes import ZoteroNotes
 
@@ -122,7 +122,12 @@ def bound_notes(tmp_path):
     client = ZoteroClient({})
     remote = {"/items/ABCD1234": {"key": "ABCD1234", "data": {"title": "父条目"}}}
     client.zotero_web_get = Mock(side_effect=remote.__getitem__)
-    notes = ZoteroNotes(tmp_path, client)
+    return ZoteroNotes(tmp_path, client), page, remote
+
+
+@pytest.fixture
+def bound_notes(note_source):
+    notes, page, remote = note_source
     for key, title in (("NOTE0001", "甲"), ("NOTE0002", "乙")):
         remote[f"/items/{key}"] = {
             "key": key,
@@ -134,6 +139,63 @@ def bound_notes(tmp_path):
                 file.write("\n## 人工说明\n\n保留这段文字。\n")
     remote["/items/NOTE0002"]["data"]["note"] = "<h1>乙修订</h1><p>新版内容</p>"
     return notes, page
+
+
+@pytest.mark.parametrize("suffix", ["", "\n## 人工说明\n\n保留这段文字。\n"], ids=["last", "before-heading"])
+def test_refresh_empty_note_preserves_whole_page(note_source, suffix):
+    notes, page, remote = note_source
+    remote["/items/NOTE0001"] = {
+        "key": "NOTE0001", "data": {"itemType": "note", "parentItem": "ABCD1234", "note": "<p></p>"},
+    }
+    first = notes.pull_note(note_key="NOTE0001")
+    assert first["written"][0]["note_key"] == "NOTE0001"
+    with page.open("a", encoding="utf-8") as file:
+        file.write(suffix)
+    original = page.read_bytes()
+    assert original.count(b"<!-- researcher:zotero-note:NOTE0001 -->") == 1
+
+    assert not notes.pull_note(note_key="NOTE0001")["written"]
+    assert page.read_bytes() == original
+    assert notes.pull_note(note_key="NOTE0001", overwrite=True, dry_run=True)["written"][0]["dry_run"]
+    assert page.read_bytes() == original
+    for _ in range(3):
+        assert notes.pull_note(note_key="NOTE0001", overwrite=True) == first
+        assert page.read_bytes() == original
+
+
+@pytest.mark.parametrize("intro", ["", "<h1>Title</h1><h2>First</h2><p>Opening.</p>"], ids=["h2", "h1-two-h2"])
+def test_refresh_note_with_headings_stays_inside_target(note_source, tmp_path, intro):
+    notes, page, remote = note_source
+    html = intro + "<h2>Section</h2><p>New content.</p>"
+    for key, body in (("NOTE0001", "<p>前文</p>"), ("NOTE0002", html), ("NOTE0003", "<p>后文</p>")):
+        remote[f"/items/{key}"] = {
+            "key": key, "data": {"itemType": "note", "parentItem": "ABCD1234", "note": body},
+        }
+        assert notes.pull_note(note_key=key)["written"][0]["note_key"] == key
+        if key == "NOTE0002":
+            with page.open("a", encoding="utf-8") as file:
+                file.write("\n## 人工说明\n\n保留这段文字。\n")
+
+    original = page.read_bytes()
+    for key in ("NOTE0001", "NOTE0002", "NOTE0003"):
+        assert original.count(f"<!-- researcher:zotero-note:{key} -->".encode()) == 1
+    for text in ("前文", "## 人工说明", "保留这段文字。", "后文"):
+        assert original.count(text.encode()) == 1
+    assert original.count(b"New content.") == original.count(b"Section") == 1
+    if intro:
+        assert original.index(b"First") < original.index(b"Opening.") < original.index(b"Section")
+    for _ in range(3):
+        assert notes.pull_note(note_key="NOTE0002", overwrite=True)["written"][0]["note_key"] == "NOTE0002"
+        assert page.read_bytes() == original
+
+    remote["/items/NOTE0002"]["data"]["note"] = html.replace("New content.", "Revised.")
+    assert notes.pull_note(note_key="NOTE0002", overwrite=True)["written"][0]["note_key"] == "NOTE0002"
+    assert page.read_bytes() == original.replace(b"New content.", b"Revised.")
+
+    assert "## Section" in notes.html_to_markdown(html).splitlines()
+    result = notes.pull_note(note_key="NOTE0002", as_synthesis=True)
+    synthesis = tmp_path / result["written"][0]["file"]
+    assert "\n## Section\n\nRevised." in synthesis.read_text(encoding="utf-8")
 
 
 @pytest.mark.parametrize("separator", ["", "\n"], ids=["single-newline", "blank-line"])

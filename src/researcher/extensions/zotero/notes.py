@@ -17,6 +17,9 @@ from researcher.wiki.notes import atomic_write, slug as note_slug
 from researcher.wiki.query import list_sources
 
 
+_SOURCE_HEADING = re.compile(r"^ {0,3}##(?=[ \t]|$)", re.M)
+
+
 def note_title(path: Path) -> str:
     try:
         lines = path.read_text(encoding="utf-8-sig", errors="ignore").splitlines()[:80]
@@ -110,7 +113,10 @@ class ZoteroNotes:
                     skipped.append({"note_key": key, "file": path.relative_to(self.root).as_posix(), "reason": "note already imported"})
                     continue
                 note_body = self.html_to_markdown(data.get("note", "")).strip()
-                section = f"## Zotero 笔记：{title}\n\n{marker}\n\n{note_body}"
+                section = f"## Zotero 笔记：{title}\n\n{marker}"
+                if note_body:
+                    # 仅在嵌入来源页时把内部二级标题降为三级，避免刷新时误判为下一节。
+                    section += "\n\n" + _SOURCE_HEADING.sub(r"\g<0>#", note_body)
                 if marker_count:
                     # 只允许覆盖紧邻唯一标记的笔记标题，遇到下一二级标题即停止。
                     header = re.search(
@@ -124,7 +130,7 @@ class ZoteroNotes:
                         })
                         continue
                     tail = current[header.end():]
-                    following = re.search(r"^ {0,3}##(?:[ \t]|$)", tail, re.M)
+                    following = _SOURCE_HEADING.search(tail)
                     old_body = tail[:following.start()] if following else tail
                     # 保留下一节前原有的换行，单换行也能分隔标题。
                     suffix = tail[len(old_body.rstrip("\n")):]
