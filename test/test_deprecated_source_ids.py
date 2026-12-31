@@ -12,6 +12,9 @@ sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).
 from researcher.main import json_default
 from researcher.manage.manager import WikiSourceManager
 from researcher.manage.interoperability import InteroperabilityManager
+from researcher.reading.abstract import abstract_section
+from researcher.reading.quality import abstract_appears_truncated, is_non_substantive_abstract
+from researcher.reading.text import unlabelled_text_front_page_abstract
 from researcher.summarize.summarizer import Summarizer
 
 
@@ -723,7 +726,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "The introduction continues with background on Internet access."
         )
 
-        extracted = Summarizer._unlabelled_text_front_page_abstract(text, title)
+        extracted = unlabelled_text_front_page_abstract(text, title)
 
         self.assertEqual(extracted, abstract)
 
@@ -792,24 +795,24 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         call_deepseek.assert_not_called()
 
     def test_balanced_parentheses_and_complete_hyphenated_ending_are_not_truncated(self):
-        self.assertFalse(Summarizer._abstract_appears_truncated(
+        self.assertFalse(abstract_appears_truncated(
             "Coffee (n = 500) and tea were compared in the cohort."
         ))
-        self.assertFalse(Summarizer._abstract_appears_truncated(
+        self.assertFalse(abstract_appears_truncated(
             "A follow-up study found an association with long-term outcomes."
         ))
 
     def test_link_only_zotero_abstract_is_non_substantive(self):
-        self.assertTrue(Summarizer._is_non_substantive_abstract(
+        self.assertTrue(is_non_substantive_abstract(
             "http://linkinghub.elsevier.com/retrieve/pii/S0278262610001673"
         ))
-        self.assertTrue(Summarizer._is_non_substantive_abstract(
+        self.assertTrue(is_non_substantive_abstract(
             "[Publisher page](https://example.org/article)"
         ))
-        self.assertTrue(Summarizer._is_non_substantive_abstract(
+        self.assertTrue(is_non_substantive_abstract(
             '<a href="https://example.org/article">Read article</a>'
         ))
-        self.assertFalse(Summarizer._is_non_substantive_abstract(
+        self.assertFalse(is_non_substantive_abstract(
             "The study is available at https://example.org/article and tests recall."
         ))
 
@@ -1242,7 +1245,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
 绪论正文不属于摘要。
 """
 
-        result = Summarizer._abstract_section(text)
+        result = abstract_section(text)
 
         self.assertEqual(
             result,
@@ -1262,7 +1265,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         for sample in samples:
             with self.subTest(sample=sample):
                 self.assertEqual(
-                    Summarizer._abstract_section(sample),
+                    abstract_section(sample),
                     "This review represents one's own actions versus others' actions.",
                 )
 
@@ -1535,7 +1538,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
 引言正文不属于摘要。
 """
 
-        result = Summarizer._abstract_section(text)
+        result = abstract_section(text)
 
         self.assertEqual(
             result,
@@ -1551,7 +1554,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
 引言正文不属于摘要。
 """
 
-        result = Summarizer._abstract_section(text)
+        result = abstract_section(text)
 
         self.assertEqual(
             result,
@@ -1567,7 +1570,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
 正文不属于摘要。
 """
 
-        result = Summarizer._abstract_section(text)
+        result = abstract_section(text)
 
         self.assertEqual(
             result,
@@ -1582,7 +1585,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "1 问题提出\n正文不属于摘要。"
         )
 
-        result = Summarizer._abstract_section(text)
+        result = abstract_section(text)
 
         self.assertEqual(
             result,
@@ -1600,7 +1603,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
             "【Abstract】 English abstract must not be appended."
         )
 
-        result = Summarizer._abstract_section(text)
+        result = abstract_section(text)
 
         self.assertEqual(
             result,
@@ -1617,7 +1620,7 @@ class DeprecatedSourceIdsTests(unittest.TestCase):
         )
         text = "Abstract\n" + abstract + "\nself-knowledge | fMRI | personality judgement | traits | social networks\nIntroduction\nBody text."
 
-        self.assertEqual(Summarizer._abstract_section(text), abstract)
+        self.assertEqual(abstract_section(text), abstract)
 
     def test_abstract_section_removes_thesis_running_header_and_roman_page_number(self):
         text = """摘要
@@ -1629,7 +1632,7 @@ II
 英文摘要不应进入结果。
 """
 
-        result = Summarizer._abstract_section(text)
+        result = abstract_section(text)
 
         self.assertEqual(
             result,
@@ -1650,7 +1653,7 @@ II
             "4.24.1 Introduction\nThe chapter continues here."
         )
 
-        result = Summarizer._abstract_section(text)
+        result = abstract_section(text)
 
         self.assertEqual(result, abstract)
 
@@ -1658,7 +1661,7 @@ II
         abstract = "This review surveys memory offloading research and its consequences for remembering."
         text = "Abstract\n" + abstract + "\n4.24.1 Introduction\nThe chapter continues here."
 
-        result = Summarizer._abstract_section(text)
+        result = abstract_section(text)
 
         self.assertEqual(result, abstract)
 
@@ -1677,7 +1680,7 @@ II
             "The main text begins here."
         )
 
-        result = Summarizer._abstract_section(text)
+        result = abstract_section(text)
 
         self.assertEqual(result, abstract)
         self.assertNotIn("1.1", result)
@@ -1700,7 +1703,7 @@ II
             "1.1\nReview in Advance first posted on \nJuly 5, 2019.\nContents\n"
         )
 
-        result = Summarizer._abstract_section(text)
+        result = abstract_section(text)
 
         self.assertEqual(result, abstract)
         self.assertNotIn("Copyright", result)
@@ -1718,7 +1721,7 @@ digital hoarding; fatigue; mindfulness
 The main text begins here and is not part of the abstract.
 """
 
-        result = Summarizer._abstract_section(text)
+        result = abstract_section(text)
 
         self.assertIsNotNone(result)
         self.assertIn("Introduction: Digital collections", result)
@@ -1741,7 +1744,7 @@ The main text begins here and is not part of the abstract.
             + "\nI. INTRODUCTION\nSince its introduction by Samuelson in 1937, the discounted utility model has dominated analysis."
         )
 
-        result = Summarizer._unlabelled_text_front_page_abstract(
+        result = unlabelled_text_front_page_abstract(
             text,
             "Anomalies in intertemporal choice: Evidence and an interpretation",
         )
@@ -1766,7 +1769,7 @@ The main text begins here and is not part of the abstract.
             "Humans have long externalized their personal memories by creating representations outside of their minds."
         )
 
-        result = Summarizer._unlabelled_text_front_page_abstract(
+        result = unlabelled_text_front_page_abstract(
             text,
             "Externalizing autobiographical memories in the digital age",
         )
@@ -1791,7 +1794,7 @@ The main text begins here and is not part of the abstract.
             "Humans have long externalized their personal memories."
         )
 
-        result = Summarizer._unlabelled_text_front_page_abstract(
+        result = unlabelled_text_front_page_abstract(
             text,
             "Externalizing autobiographical memories in the digital age",
         )
@@ -1818,7 +1821,7 @@ The main text begins here and is not part of the abstract.
             + "\nMethods\nThe article methods begin here."
         )
 
-        result = Summarizer._unlabelled_text_front_page_abstract(text, title)
+        result = unlabelled_text_front_page_abstract(text, title)
 
         self.assertEqual(result, abstract)
 
@@ -1828,7 +1831,7 @@ The main text begins here and is not part of the abstract.
             "This is the article body and should not be returned as an abstract."
         )
 
-        result = Summarizer._unlabelled_text_front_page_abstract(text, "Test article")
+        result = unlabelled_text_front_page_abstract(text, "Test article")
 
         self.assertIsNone(result)
 

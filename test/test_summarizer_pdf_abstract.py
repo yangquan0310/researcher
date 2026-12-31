@@ -7,6 +7,20 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
+from researcher.reading.abstract import (
+    abstract_section,
+    pdf_text_abstract,
+    select_pdf_page_abstract,
+    select_pdf_text_abstract,
+    structured_abstract_section,
+)
+from researcher.reading.quality import (
+    abstract_appears_ocr_corrupted,
+    abstract_text_quality,
+    has_suspicious_latin_letter_spacing,
+    is_non_substantive_abstract,
+)
+from researcher.reading.text import unlabelled_text_front_page_abstract
 from researcher.summarize.summarizer import Summarizer
 
 
@@ -23,7 +37,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "The study of the self in social psychology has evolved over time.\n"
         )
 
-        self.assertEqual(Summarizer._abstract_section(text), self.ABSTRACT)
+        self.assertEqual(abstract_section(text), self.ABSTRACT)
 
     def test_uses_standard_copyright_line_as_abstract_boundary(self):
         text = (
@@ -32,7 +46,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "Introduction\nThe article then discusses the theoretical background.\n"
         )
 
-        self.assertEqual(Summarizer._abstract_section(text), self.ABSTRACT)
+        self.assertEqual(abstract_section(text), self.ABSTRACT)
 
     def test_uses_numbered_introduction_heading_as_abstract_boundary(self):
         text = (
@@ -40,7 +54,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "1. Introduction\nThe article then discusses the theoretical background.\n"
         )
 
-        self.assertEqual(Summarizer._abstract_section(text), self.ABSTRACT)
+        self.assertEqual(abstract_section(text), self.ABSTRACT)
 
     def test_uses_first_paragraph_boundary_when_labeled_abstract_has_no_end_marker(self):
         abstract = (
@@ -52,7 +66,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         )
         text = f"Abstract\n{abstract}\n\nFascination with celebrities is a ubiquitous part of our society.\n"
 
-        self.assertEqual(Summarizer._abstract_section(text), abstract)
+        self.assertEqual(abstract_section(text), abstract)
 
     def test_does_not_treat_lowercase_abstract_at_body_line_start_as_inline_label(self):
         body = (
@@ -63,12 +77,12 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "The following paragraph continues the discussion."
         )
 
-        self.assertIsNone(Summarizer._abstract_section(body))
+        self.assertIsNone(abstract_section(body))
 
     def test_accepts_explicit_inline_abstract_label_with_colon(self):
         text = f"Abstract: {self.ABSTRACT}\nKeywords: memory\n"
 
-        self.assertEqual(Summarizer._abstract_section(text), self.ABSTRACT)
+        self.assertEqual(abstract_section(text), self.ABSTRACT)
 
     def test_prefers_layout_candidate_when_text_candidate_splits_words(self):
         text_candidate = (
@@ -82,11 +96,11 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "Several suggestions may help researchers carry out nudge research."
         )
         self.assertGreater(
-            Summarizer._abstract_text_quality(text_candidate)[0],
-            Summarizer._abstract_text_quality(layout_candidate)[0],
+            abstract_text_quality(text_candidate)[0],
+            abstract_text_quality(layout_candidate)[0],
         )
 
-        selected = Summarizer._select_pdf_text_abstract(
+        selected = select_pdf_text_abstract(
             [f"Abstract\n{text_candidate}\nKeywords: nudge"],
             [f"Abstract\n{layout_candidate}\nKeywords: nudge"],
         )
@@ -105,7 +119,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "The more flexible visual memory representation contains semantic information. "
         )
 
-        selected = Summarizer._select_pdf_text_abstract(
+        selected = select_pdf_text_abstract(
             [f"Abstract\n{split_words}\nKeywords: memory"],
             [f"Abstract\n{clean_words}\nKeywords: memory"],
         )
@@ -114,12 +128,12 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
 
     def test_detects_long_run_of_split_latin_letters(self):
         self.assertTrue(
-            Summarizer._has_suspicious_latin_letter_spacing(
+            has_suspicious_latin_letter_spacing(
                 "The m o r e f l e x i b l e representation remains clear."
             )
         )
         self.assertFalse(
-            Summarizer._has_suspicious_latin_letter_spacing(
+            has_suspicious_latin_letter_spacing(
                 "This is a clear abstract with a and the common words."
             )
         )
@@ -128,7 +142,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         text_candidate = "Thisstudy examines memory retrieval. Thefindings show stable effects."
         layout_candidate = "This study examines memory retrieval. The findings show stable effects."
 
-        selected = Summarizer._select_pdf_text_abstract(
+        selected = select_pdf_text_abstract(
             [f"Abstract\n{text_candidate}\nKeywords: memory"],
             [f"Abstract\n{layout_candidate}\nKeywords: memory"],
         )
@@ -143,7 +157,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         )
         layout_candidate = "This study examines memory retrieval."
 
-        selected = Summarizer._select_pdf_text_abstract(
+        selected = select_pdf_text_abstract(
             [f"Abstract\n{text_candidate}\nKeywords: memory"],
             [f"Abstract\n{layout_candidate}\nKeywords: memory"],
         )
@@ -168,7 +182,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "affect and motivation into the causal chain of psychological distance, construal level, preference and choice."
         )
 
-        selected = Summarizer._pdf_text_abstract(
+        selected = pdf_text_abstract(
             [
                 f"摘  要\n{chinese}\n关键词：解释水平；心理距离",
                 f"Abstract\n{later_english}\nKeywords: construal level",
@@ -196,10 +210,10 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         layout_pages = [f"题名\n摘 要\n{chinese}\n关键词：注意捕获"] + [""] * 11
 
         self.assertGreater(
-            Summarizer._abstract_text_quality(english)[0],
-            Summarizer._abstract_text_quality(chinese)[0],
+            abstract_text_quality(english)[0],
+            abstract_text_quality(chinese)[0],
         )
-        selected = Summarizer._select_pdf_text_abstract(text_pages, layout_pages)
+        selected = select_pdf_text_abstract(text_pages, layout_pages)
 
         self.assertEqual(selected, chinese)
 
@@ -212,7 +226,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         )
         text = f"Article title\nAuthors\nAbstract {abstract}\nKeywords ADHD; Circadian\n1. Introduction\nBody text."
 
-        self.assertEqual(Summarizer._abstract_section(text), abstract)
+        self.assertEqual(abstract_section(text), abstract)
 
     def test_does_not_treat_sentence_starting_with_abstract_as_label(self):
         text = (
@@ -221,7 +235,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "Further discussion examines how semantic knowledge changes across development."
         )
 
-        self.assertIsNone(Summarizer._abstract_section(text))
+        self.assertIsNone(abstract_section(text))
 
     def test_extracts_abstract_from_its_column_when_pdf_text_interleaves_columns(self):
         abstract = (
@@ -300,10 +314,10 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "These results make extensions of the model computationally tractable."
         )
         damaged = clean.replace("no more than eight terms", "nomorethan8terms")
-        self.assertTrue(Summarizer._abstract_appears_ocr_corrupted(damaged))
-        self.assertFalse(Summarizer._abstract_appears_ocr_corrupted(clean))
+        self.assertTrue(abstract_appears_ocr_corrupted(damaged))
+        self.assertFalse(abstract_appears_ocr_corrupted(clean))
 
-        selected = Summarizer._select_pdf_page_abstract(
+        selected = select_pdf_page_abstract(
             [f"Abstract\n{damaged}\nKeywords: diffusion"],
             [f"Abstract\n{damaged}\nKeywords: diffusion"],
             [clean],
@@ -365,7 +379,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "Methods Data from adolescents were analyzed. Results Anxiety and craving was the core symptom and daytime func"
         )
 
-        selected = Summarizer._select_pdf_page_abstract(
+        selected = select_pdf_page_abstract(
             [f"Abstract\n{complete}\nKeywords: sleep"],
             [f"Abstract\n{complete}\nKeywords: sleep"],
             [truncated],
@@ -378,8 +392,8 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         methods = "Methods: " + "The analysis compares neural signals across task stages. " * 12
         results = "Results: " + "The findings indicate a stable representation in memory. " * 12
 
-        self.assertIsNotNone(Summarizer._structured_abstract_section("\n".join([introduction, methods, results])))
-        self.assertIsNone(Summarizer._pdf_text_abstract([introduction, methods + "\n" + results]))
+        self.assertIsNotNone(structured_abstract_section("\n".join([introduction, methods, results])))
+        self.assertIsNone(pdf_text_abstract([introduction, methods + "\n" + results]))
 
     def test_extracts_inline_structured_abstract_sections_after_sentence_boundaries(self):
         text = (
@@ -390,7 +404,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "Keywords: ageing; filial piety"
         )
 
-        abstract = Summarizer._structured_abstract_section(text)
+        abstract = structured_abstract_section(text)
 
         self.assertIsNotNone(abstract)
         self.assertIn("Introduction:", abstract)
@@ -453,7 +467,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             f"References\nChen (2023) cited the title: {title}.\n"
         )
 
-        extracted = Summarizer._unlabelled_text_front_page_abstract(text, title)
+        extracted = unlabelled_text_front_page_abstract(text, title)
 
         self.assertEqual(extracted, abstract)
 
@@ -476,7 +490,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "1. Introduction\n"
         )
 
-        extracted = Summarizer._unlabelled_text_front_page_abstract(text, title)
+        extracted = unlabelled_text_front_page_abstract(text, title)
 
         self.assertEqual(extracted, abstract)
 
@@ -565,7 +579,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "As a result, researchers have begun to realize the advantages of structural equation models.\n"
         )
 
-        self.assertEqual(Summarizer._unlabelled_text_front_page_abstract(text, title), abstract)
+        self.assertEqual(unlabelled_text_front_page_abstract(text, title), abstract)
 
     def test_unlabelled_apa_abstract_excludes_multiple_authors_on_one_line(self):
         title = "Memory for Serial Order Across Domains: An Overview of the Literature"
@@ -589,7 +603,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             ]
         )
 
-        candidate = Summarizer._unlabelled_text_front_page_abstract(text, title)
+        candidate = unlabelled_text_front_page_abstract(text, title)
 
         self.assertEqual(candidate, abstract)
 
@@ -604,7 +618,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         )
         text = f"{introduction}\n{title}\nAlex Morgan\nIntroduction\nBody text follows.\n"
 
-        self.assertIsNone(Summarizer._unlabelled_text_front_page_abstract(text, title))
+        self.assertIsNone(unlabelled_text_front_page_abstract(text, title))
 
     def test_extracts_frontiers_abstract_after_editor_and_reviewer_metadata(self):
         title = "The dynamics of decision making in risky choice: an eye-tracking analysis"
@@ -627,7 +641,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             f"{abstract}\nKeywords: risky choice, eye tracking\nINTRODUCTION\nBody text follows.\n"
         )
 
-        self.assertEqual(Summarizer._unlabelled_text_front_page_abstract(text, title), abstract)
+        self.assertEqual(unlabelled_text_front_page_abstract(text, title), abstract)
 
     def test_rejects_festinger_style_future_intent_introduction_as_abstract(self):
         title = "A Theory of Social Comparison Processes"
@@ -641,7 +655,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "Such theories and hypotheses in the area of social psychology are frequently viewed in terms of how plausible they seem.\n"
         )
 
-        self.assertIsNone(Summarizer._unlabelled_text_front_page_abstract(text, title))
+        self.assertIsNone(unlabelled_text_front_page_abstract(text, title))
         layout_text = (
             f"                 {title}\n"
             "                     Leon Festinger\n"
@@ -694,7 +708,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            Summarizer._unlabelled_text_front_page_abstract(text, title),
+            unlabelled_text_front_page_abstract(text, title),
             abstract,
         )
 
@@ -720,7 +734,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "The article then discusses prior work.\n"
         )
 
-        extracted = Summarizer._unlabelled_text_front_page_abstract(text, title)
+        extracted = unlabelled_text_front_page_abstract(text, title)
 
         self.assertEqual(extracted, abstract)
 
@@ -745,7 +759,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "The article then discusses prior work.\n"
         )
 
-        extracted = Summarizer._unlabelled_text_front_page_abstract(text, title)
+        extracted = unlabelled_text_front_page_abstract(text, title)
 
         self.assertEqual(extracted, abstract)
 
@@ -770,7 +784,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "INTRODUCTION\nIn recent years empirical research on ego identity has been dominated by Marcia's concept.\n"
         )
 
-        extracted = Summarizer._unlabelled_text_front_page_abstract(text, title)
+        extracted = unlabelled_text_front_page_abstract(text, title)
 
         self.assertEqual(extracted, abstract)
 
@@ -788,7 +802,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            Summarizer._unlabelled_text_front_page_abstract(text, title),
+            unlabelled_text_front_page_abstract(text, title),
             abstract,
         )
 
@@ -799,13 +813,13 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "曾任伯克利分校社会学教授和美国社会学协会主席。"
         )
 
-        self.assertTrue(Summarizer._is_non_substantive_abstract(biography))
+        self.assertTrue(is_non_substantive_abstract(biography))
 
     def test_rejects_publisher_only_book_description_as_abstract(self):
         description = '"The Oxford Handbook of the Self" published on by Oxford University Press.'
 
         self.assertTrue(
-            Summarizer._is_non_substantive_abstract(
+            is_non_substantive_abstract(
                 description,
                 title="The Oxford Handbook of the Self",
             )
@@ -817,7 +831,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "作者讨论前台、后台和表演团队如何影响互动情境，并说明自我形象在社会互动中形成。"
         )
 
-        self.assertFalse(Summarizer._is_non_substantive_abstract(abstract))
+        self.assertFalse(is_non_substantive_abstract(abstract))
 
     def test_rejects_unlabelled_intro_paragraph_without_outcome_signal(self):
         title = "A Study of Social Judgement in Everyday Settings"
@@ -833,7 +847,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "1. Introduction\nThe article continues with prior literature.\n"
         )
 
-        self.assertIsNone(Summarizer._unlabelled_text_front_page_abstract(text, title))
+        self.assertIsNone(unlabelled_text_front_page_abstract(text, title))
 
     def test_recovers_letter_spaced_abstract_label_after_elsevier_front_matter(self):
         abstract = (
@@ -854,7 +868,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "1. Introduction\nThe article then discusses the theoretical background.\n"
         )
 
-        self.assertEqual(Summarizer._abstract_section(text), abstract)
+        self.assertEqual(abstract_section(text), abstract)
 
     def test_extracts_abstract_after_published_as_citation_on_same_line(self):
         abstract = (
@@ -868,7 +882,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             f"{abstract}"
         )
 
-        self.assertEqual(Summarizer._abstract_section(text), abstract)
+        self.assertEqual(abstract_section(text), abstract)
 
     def test_recovers_chinese_abstract_heading_split_across_lines(self):
         abstract = (
@@ -877,7 +891,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         )
         text = f"博士学位论文\r\n题名\r\n摘\r\n\r\n要 ‘版面残留\ue5d2\ue5cf\r\n{abstract}\r\n关键词：网络；自我扩展\r\n正文\r\n"
 
-        self.assertEqual(Summarizer._abstract_section(text), abstract)
+        self.assertEqual(abstract_section(text), abstract)
 
     def test_long_text_fallback_does_not_rescan_growing_prefixes(self):
         title = "前页边界扫描测试题名"
@@ -885,7 +899,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
         text = f"{title}\n{body}"
 
         with patch("researcher.summarize.summarizer.re.findall", wraps=re.findall) as findall:
-            self.assertIsNone(Summarizer._unlabelled_text_front_page_abstract(text, title))
+            self.assertIsNone(unlabelled_text_front_page_abstract(text, title))
 
         scanned_lengths = [len(call.args[1]) for call in findall.call_args_list if len(call.args) > 1]
         self.assertTrue(scanned_lengths)
@@ -900,7 +914,7 @@ class SummarizerPdfAbstractTests(unittest.TestCase):
             "Contents\n1. Introduction\nThe article then discusses the theoretical background.\n"
         )
 
-        self.assertEqual(Summarizer._abstract_section(text), self.ABSTRACT)
+        self.assertEqual(abstract_section(text), self.ABSTRACT)
 
     def test_uses_last_title_when_a_running_title_precedes_the_article(self):
         title = "Social Networks, Support, and Integration"
@@ -945,7 +959,7 @@ Support Bank - People build reserves by providing more support than they receive
 
 Introduction
 Social relations are a critical element in adaptation and well-being. This article provides an overview of theories, methods, and empirical evidence."""
-        self.assertIsNone(Summarizer._unlabelled_text_front_page_abstract(glossary_text, title))
+        self.assertIsNone(unlabelled_text_front_page_abstract(glossary_text, title))
 
         layout_text = f"""                                               SocialNetworks,Support,andIntegration 531
 
@@ -986,7 +1000,7 @@ Social relations are a critical element in adaptation and well-being. This artic
             "Erikson described identity formation as a slow process of ego growth."
         )
 
-        self.assertEqual(Summarizer._abstract_section(text), abstract)
+        self.assertEqual(abstract_section(text), abstract)
 
     def test_extracts_kraut_unlabelled_abstract_before_interleaved_body_text(self):
         title = "Internet Paradox: A Social Technology That Reduces Social Involvement and Psychological Well-Being"
@@ -1007,7 +1021,7 @@ Social relations are a critical element in adaptation and well-being. This artic
             "Many scholars debated whether the Internet would improve or harm social life."
         )
 
-        self.assertEqual(Summarizer._unlabelled_text_front_page_abstract(text, title), abstract)
+        self.assertEqual(unlabelled_text_front_page_abstract(text, title), abstract)
 
     def test_skips_researchgate_author_metadata_before_labeled_abstract_text(self):
         title = "It’s About Time: How Integral Affect Increases Impatience"
@@ -1025,7 +1039,7 @@ Social relations are a critical element in adaptation and well-being. This artic
             "Imagine the following scenario: You have an important exam coming up tomorrow."
         )
 
-        self.assertEqual(Summarizer._unlabelled_text_front_page_abstract(text, title), abstract)
+        self.assertEqual(unlabelled_text_front_page_abstract(text, title), abstract)
 
 
 if __name__ == "__main__":

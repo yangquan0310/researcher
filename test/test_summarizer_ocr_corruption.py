@@ -8,6 +8,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, os.environ.get("RESEARCHER_PACKAGE_ROOT", str(Path(__file__).resolve().parents[1] / "src")))
 
+from researcher.reading.abstract import select_pdf_abstract_candidate_pair
+from researcher.reading.quality import abstract_appears_ocr_corrupted, repair_pdf_glyph_artifacts
 from researcher.summarize.summarizer import Summarizer
 from researcher.summarize.summarizer import WikiSourceManager
 
@@ -58,28 +60,28 @@ class SummarizerOcrCorruptionTests(unittest.TestCase):
         return result, model
 
     def test_flags_the_observed_ocr_corruption_pattern(self):
-        self.assertTrue(Summarizer._abstract_appears_ocr_corrupted(CORRUPTED_ABSTRACT))
+        self.assertTrue(abstract_appears_ocr_corrupted(CORRUPTED_ABSTRACT))
 
     def test_does_not_flag_common_alphanumeric_terms(self):
         clean = (
             "The model3based analysis examined COVID19-related outcomes, p53 expression, and B2B behavior. "
             "Participants completed a valid measure, and the results were replicated in an independent sample."
         )
-        self.assertFalse(Summarizer._abstract_appears_ocr_corrupted(clean))
+        self.assertFalse(abstract_appears_ocr_corrupted(clean))
 
     def test_flags_pdf_text_layer_number_insertions(self):
         extracted = (
             "The self2identity and char2acteristics of stu2dents were examined in this study. "
             "Results indicate meaningful differences across the measured personality dimensions."
         )
-        self.assertTrue(Summarizer._abstract_appears_ocr_corrupted(extracted))
+        self.assertTrue(abstract_appears_ocr_corrupted(extracted))
 
     def test_flags_pdf_font_mapping_marker_before_sample_count(self):
         extracted = (
             "Study 1 recruited N/H1100523 participants and Study 2 recruited N/H1100556 participants. "
             "The researchers measured relevant outcomes and reported the results in a journal article."
         )
-        self.assertTrue(Summarizer._abstract_appears_ocr_corrupted(extracted))
+        self.assertTrue(abstract_appears_ocr_corrupted(extracted))
 
     def test_prefers_clean_layout_candidate_over_font_mapping_text_candidate(self):
         corrupted = (
@@ -91,14 +93,14 @@ class SummarizerOcrCorruptionTests(unittest.TestCase):
             "that future time perspective was associated with impatience."
         )
 
-        selected = Summarizer._select_pdf_abstract_candidate_pair(corrupted, readable)
+        selected = select_pdf_abstract_candidate_pair(corrupted, readable)
 
         self.assertEqual(selected, readable)
-        self.assertFalse(Summarizer._abstract_appears_ocr_corrupted(selected))
+        self.assertFalse(abstract_appears_ocr_corrupted(selected))
 
     def test_repairs_pdf_sample_count_separator(self):
         self.assertEqual(
-            Summarizer._repair_pdf_glyph_artifacts("Across studies (N!23 and N!56)."),
+            repair_pdf_glyph_artifacts("Across studies (N!23 and N!56)."),
             "Across studies (N=23 and N=56).",
         )
 
