@@ -16,7 +16,7 @@ from researcher.extensions import deepseek
 from researcher.extensions.summarize import Summarizer
 from researcher.extensions.zotero.items import ZoteroItems
 from researcher.main import execute
-from researcher.reading import pdf
+from researcher.reading import pdf, quality
 from researcher.wiki.query import list_sources
 
 
@@ -229,6 +229,26 @@ def test_replacement_thresholds(tmp_path, reference_size, reference_sentences, s
     assert result["zotero_abstract_incomplete_vs_source"] is use_file
     assert result["abstract_evidence_path"] == (_COMPANION if use_file else None)
     model.assert_called_once_with(bound if use_file else reference, _SETTINGS)
+
+
+@pytest.mark.parametrize("reference_sentences, bound_sentences, separator, use_file", [
+    (1, 3, "", True),
+    (3, 5, " ", False),
+])
+def test_chinese_replacement_without_spaces(tmp_path, reference_sentences, bound_sentences, separator, use_file):
+    reference = ("文" * 20 + "。") * reference_sentences
+    bound = separator.join(["文" * 60 + "。"] * bound_sentences)
+    _bind(tmp_path, "study.md", _COMPANION)
+    _text(tmp_path, _COMPANION, bound)
+    result, model = _run(tmp_path, zotero=reference)
+    assert result["zotero_abstract_incomplete_vs_source"] is use_file
+    assert result["abstract_evidence_path"] == (_COMPANION if use_file else None)
+    model.assert_called_once_with(bound if use_file else reference, _SETTINGS)
+
+
+def test_sentence_count_preserves_english_boundaries_and_groups_punctuation():
+    assert quality.abstract_sentence_count("甲！？乙！！丙。") == 3
+    assert quality.abstract_sentence_count("One?Two! 1.25. Three...") == 3
 
 
 @pytest.mark.parametrize("path", ["raw/../other.txt", "sources/other.txt", "../other.txt"])

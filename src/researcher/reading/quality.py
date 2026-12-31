@@ -144,7 +144,7 @@ def is_non_substantive_abstract(text: str, title: str | None = None) -> bool:
 
 
 def abstract_sentence_count(text: str) -> int:
-    return len(re.findall(r"[.!?。！？](?:\s|$)", str(text or "").strip()))
+    return len(re.findall(r"[。！？][。！？.!?]*|[.!?](?=\s|$)", str(text or "")))
 
 
 def is_brief_abstract(text: str) -> bool:
