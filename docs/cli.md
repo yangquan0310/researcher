@@ -219,7 +219,7 @@ researcher manage tag --from-report reports/zotero-audit.md --dry-run
 | `bind` | 必须同时提供 `--source-file` 和 `--item-key`。核对题名与标识符后，将已有来源页绑定到已核实的顶层条目。先确认该条目没有绑定其他来源页。 |
 | `refresh` | 按 `--from-report`、`--source-file`、`--item-key` 的优先顺序选择来源页。指定的报告不存在、没有可识别的键或未匹配到页面时，返回 `source-not-found`，不刷新任何页。**不加筛选会遍历全部来源页。** 与 `bind` 一样，仅更新可用的题名、条目键、类型、citekey、DOI 和更新时间，保留人工正文。 |
 | `backfill` | 先按 `--scope all` 或指定的 `--collection-key` 审计，再逐项调用导入逻辑补建缺页。`--from-report` 提取的键与本次缺页键取**并集**，可能扩大范围。核对 `stats.planned` 和每个条目的 `file`、`raw_path`。 |
-| `tag` | 未指定报告时，为全库审计中缺少反向标签的条目补加 `wiki:source.example` 一类标签。指定 `--from-report` 后，只处理报告列出且审计确认缺标签的条目。报告不存在或没有可识别的键时，不执行审计或补标签。 |
+| `tag` | 未指定报告时，为全库审计中缺少反向标签的条目补加 `wiki:source.example` 一类标签。指定 `--from-report` 后，只处理报告列出且审计确认缺标签的条目。报告不存在或没有可识别的键时，不执行审计或补标签。写入保留已有标签，必须取得有效的条目版本并按该版本提交。 |
 
 `--from-report` 读取 `reports/` 下的 `.md` 或 `.json`。Markdown 按八位字母数字串提取候选键，JSON 读取 `items` 和 `conflicts` 各行的 `key`。使用前核对文件内容和实际预览范围。批量操作可能部分完成，失败时先查逐条结果。
 

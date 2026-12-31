@@ -115,7 +115,7 @@ researcher manage audit --scope all
 | `manage bind` | 用 `--source-file` 和 `--item-key` 指定来源页及已核验条目，检查身份与字段冲突 |
 | `manage backfill` | 依据绑定审计补建来源页。`--scope` 是范围标签，`--collection-key` 可限定审计集合。`--from-report` 将报告中的键与本次审计发现的缺页条目键取并集，即使限定了集合，也要另查报告中加入的键 |
 | `manage refresh` | 从 Zotero 刷新允许的来源页字段。无筛选时遍历全部来源页。`--from-report` 优先于 `--source-file`，后者优先于 `--item-key`。指定的报告缺失、无可识别的键或未匹配到页面时，返回 `source-not-found`，不刷新任何页。 |
-| `manage tag` | 省略 `--from-report` 时，按全库审计结果补齐缺少的反向标签。指定报告后，只给报告列出且审计确认缺标签的条目补标签。报告不存在或没有可识别的键时，不执行审计或补标签。 |
+| `manage tag` | 省略 `--from-report` 时，按全库审计结果补齐缺少的反向标签。指定报告后，只给报告列出且审计确认缺标签的条目补标签。报告不存在或没有可识别的键时，不执行审计或补标签。写入时保留原标签，条目版本必须是正整数。响应外层和 `data` 都包含版本时，两者须一致。 |
 | `manage publish` | 用 `--source-file` 与已核验的 `--ris` 或 `--bibtex` 文件预览创建 Zotero 顶层条目。确认创建成功后将唯一键写回来源页 YAML，保留正文 |
 
 `bind`、`backfill`、`refresh`、`tag`、`publish` 和下文的属性对齐、重复项及附件关系命令均默认预览。可显式指定 `--dry-run`。逐项检查目标、版本、变更字段和冲突，经用户明确确认后保留原参数，移除 `--dry-run` 并加 `--yes`。目标、范围或数据发生变化时重新预览。

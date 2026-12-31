@@ -308,12 +308,14 @@ class ZoteroItems:
         current = self.zotero_item(item_key)
         if not current:
             raise RuntimeError(f"invalid Zotero item key: {item_key}")
+        version = item_version(current)
+        if version is None:
+            raise RuntimeError("Zotero 条目版本号缺失、无效或不一致，无法更新标签")
         data = dict(current["data"])
         tags = list(data.get("tags") or [])
         if tag not in {str(row.get("tag") if isinstance(row, dict) else row) for row in tags}:
             tags.append({"tag": tag})
         data["tags"] = tags
-        version = current.get("version") or data.get("version")
         return self.client.zotero_web_put(f"/items/{urllib.parse.quote(item_key)}", data, version=version)
 
     def pdf(self, item_key: str) -> dict | None:
